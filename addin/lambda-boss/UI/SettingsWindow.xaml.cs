@@ -154,6 +154,7 @@ public partial class SettingsWindow
         ChannelStableRadio.IsChecked = settings.LibraryChannel == LibraryChannel.Stable;
         ChannelLabsRadio.IsChecked = settings.LibraryChannel == LibraryChannel.Labs;
         ArgumentHintsCheckbox.IsChecked = settings.ArgumentHints;
+        LambdaSkeletonCheckbox.IsChecked = settings.LambdaSkeleton;
         OpensOnCommandsRadio.IsChecked = settings.PopupOpensOn == PopupOpensOn.Commands;
         OpensOnLibrariesRadio.IsChecked = settings.PopupOpensOn == PopupOpensOn.Libraries;
         var mode = ExampleCheckModes.Normalize(settings.ExampleCheckMode);
@@ -224,6 +225,19 @@ public partial class SettingsWindow
         settings.Save();
         SettingsChanged?.Invoke(this, EventArgs.Empty);
         StatusText.Text = $"Argument hints: {(on ? "on" : "off")}";
+    }
+
+    private void LambdaSkeleton_Click(object sender, RoutedEventArgs e)
+    {
+        var on = LambdaSkeletonCheckbox.IsChecked == true;
+        var settings = Settings.Current;
+        if (settings.LambdaSkeleton == on)
+            return;
+
+        // Read at each press, so it needs no restart.
+        settings.LambdaSkeleton = on;
+        settings.Save();
+        StatusText.Text = $"LAMBDA skeleton: {(on ? "on" : "off")}";
     }
 
     private void LabsSwitch_Click(object sender, RoutedEventArgs e)

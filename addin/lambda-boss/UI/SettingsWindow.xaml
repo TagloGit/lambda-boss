@@ -292,6 +292,13 @@
                       Foreground="#cccccc"
                       Margin="0,10,0,0"
                       Click="ArgumentHints_Click" />
+            <CheckBox x:Name="LambdaSkeletonCheckbox"
+                      Content="LAMBDA skeleton: Ctrl+Shift+J on a LAMBDA argument"
+                      ToolTip="While you type a formula, with the cursor on an argument that takes a LAMBDA (MAZE's Mazelam, WALK's Walklam, CLUSTERAGG's link_fn, ...), the popup's key types LAMBDA(p1, p2, ..., ) with the parameter names from the function's help, and leaves the cursor where the body goes."
+                      AutomationProperties.AutomationId="lambda-skeleton"
+                      Foreground="#cccccc"
+                      Margin="0,6,0,0"
+                      Click="LambdaSkeleton_Click" />
         </StackPanel>
 
         <!-- Labs switches -->

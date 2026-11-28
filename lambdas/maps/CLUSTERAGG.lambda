@@ -1,22 +1,24 @@
 /*  FUNCTION NAME:      CLUSTERAGG
     DESCRIPTION:*//**Groups the cells of a grid into connected clusters - by membership predicate, by a pairwise link rule between neighbours, or both - and aggregates a value per cluster, returning a {clusterId, cellCount, aggregate} table sorted largest aggregate first.*/
-/*  RETURNS:            3-column array {clusterId, cellCount, aggregate}, sorted by aggregate descending
+/*  RETURNS:            3-column array {clusterId, cellCount, aggregate}, sorted by aggregate descending (a text aggregate sorts Z to A, not by size)
     PARAMETERS:
         grid            (Required) A 2D range or array of values (e.g. a map named range).
         predicate       (Optional) LAMBDA(v, ...) returning TRUE for the cells that may belong to clusters, e.g. LAMBDA(v, NOT(ISNUMBER(v))). Omitted: every cell is eligible (useful with link_fn).
         link_fn         (Optional) LAMBDA(a, b, ...) returning TRUE when two adjacent eligible cells with values a and b belong to the same cluster, e.g. LAMBDA(a, b, a = b) for same-value regions or LAMBDA(a, b, ABS(a - b) <= 1) for smooth regions. Linking is transitive. Omitted: all adjacent eligible cells are joined.
-        value_fn        (Optional) LAMBDA(v, ...) mapping an eligible cell's value to a number, e.g. LAMBDA(v, CODE(v) - 64). Omitted: every cell counts 1, so the aggregate is the cluster size.
-        agg_fn          (Optional) Aggregator applied to each cluster's column of mapped values. Pass a built-in by name (SUM, MAX, AVERAGE, ...) or a LAMBDA(values, ...). Default SUM.
+        value_fn        (Optional) LAMBDA(v, ...) mapping an eligible cell's value to what agg_fn aggregates: a number, e.g. LAMBDA(v, CODE(v) - 64), or the value itself, LAMBDA(v, v), text included. Omitted: every cell counts 1, so the aggregate is the cluster size.
+        agg_fn          (Optional) Aggregator applied to each cluster's column of mapped values. Pass a built-in by name (SUM, MAX, AVERAGE, ...) or a LAMBDA(values, ...), which may return text: LAMBDA(vs, INDEX(vs, 1)) with value_fn LAMBDA(v, v) and link_fn LAMBDA(a, b, a = b) gives each cluster's label (the table then sorts by label, Z to A). Default SUM.
         dir_deltas      (Optional) Adjacency stencil in any direction notation - packed deltas (_dirOrthog), arrow glyphs (_arrowsOrthog), compass codes or screen directions; normalised via DIRDELTA. Default: 4-way orthogonal (_dirOrthog); pass _dirAll for 8-way.
         min_size        (Optional) Clusters with fewer cells than this are dropped before the table is built. Pass 2 to keep only cells that link to at least one neighbour. Default 1 (keep all). Ids are not renumbered after dropping.
         headers         (Optional) TRUE prepends the header row {clusterId, cellCount, aggregate}. Default FALSE.
     EXAMPLE:            =CLUSTERAGG(mp, , LAMBDA(a, b, a = b), , , , 2, TRUE) -> {"clusterId", "cellCount", "aggregate"; 3, 17, 17; ...} - same-value regions of two or more cells, largest first
+                        =CLUSTERAGG(mp, LAMBDA(v, v <> ""), LAMBDA(a, b, a = b), LAMBDA(v, v), LAMBDA(vs, INDEX(vs, 1))) -> {clusterId, cellCount, label} - each same-value island with its text label; sorted by label (Z to A), not size
     REVISIONS:          Date        Developer   Description
                         2026-08-22  Claude      Initial version
                         2026-08-24  Claude      Eta-wrap the user function before passing it as a MAP/SCAN/REDUCE/GROUPBY callback, so relative cell refs in lambda closures survive (#343)
                         2026-09-12  Claude      Added link_fn (pairwise neighbour rule), min_size and headers; predicate now optional; deltas renamed dir_deltas, default now 4-way (_dirOrthog); params re-ordered
                         2026-11-06  Claude      Multiplier read from the _mult constant (1000000), was a literal 100000; default stencil is _dirOrthog (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-11-28  Claude      Help: value_fn need not return a number; agg_fn may return text (the cluster-label idiom) and the sort caveat (#519)
 */
 CLUSTERAGG = LAMBDA(
 //  Parameter Declarations

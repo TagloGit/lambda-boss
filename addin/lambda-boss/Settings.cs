@@ -142,6 +142,14 @@ public sealed class Settings
     public bool ArgumentHints { get; set; } = true;
 
     /// <summary>
+    ///     The LAMBDA skeleton (spec 0021): the popup's key, pressed while editing a formula with the
+    ///     caret on a LAMBDA argument of a library function, types <c>LAMBDA(p1, p2, …, )</c> there.
+    ///     On by default; read at each press. A settings file written before it has no value here,
+    ///     so it reads as on.
+    /// </summary>
+    public bool LambdaSkeleton { get; set; } = true;
+
+    /// <summary>
     ///     How the example check (spec 0020, Labs) shows a finding: "status" (status bar and a drawn
     ///     outline), "toast" (a panel beside the cells that doesn't take focus; the default) or
     ///     "prompt" (a window that takes focus until Enter or Esc).

@@ -1,0 +1,22 @@
+tests:
+  # dirs is WALK's default Dirs (down, right, left, up) unless a test says otherwise; dirOK / dirCost line up with it
+  - name: heading right with right open keeps going right even though down is open
+    args: ['="B2"', "=1", "=0", "=1", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: 1
+
+  - name: straight blocked falls back to the first open direction in Dirs order
+    args: ['="B2"', "=1", "=0", "=1", "={FALSE,FALSE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -1
+
+  - name: first step (prevDir 0) takes the first open direction
+    args: ['="B2"', "=0", "=0", "=0", "={FALSE,TRUE,TRUE,FALSE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: 1
+
+  - name: nothing open returns #N/A so WALK halts
+    args: ['="B2"', "=1000000", "=0", "=1", "={FALSE,FALSE,FALSE,FALSE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -2146826246
+
+  # dirs up, left, right, down: the first open direction is read from dirs, not a fixed list (the old hard-coded D,R,L,U gave right)
+  - name: custom dirs order - first step takes the first open direction in that order
+    args: ['="B2"', "=0", "=0", "=0", "={FALSE,TRUE,TRUE,FALSE}", "={1,1,1,1}", "={-1000000,-1,1,1000000}"]
+    expected: -1

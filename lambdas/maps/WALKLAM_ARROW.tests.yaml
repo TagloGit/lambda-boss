@@ -1,0 +1,28 @@
+tests:
+  - name: reads the arrow glyph in the cell
+    setup:
+      cells:
+        - address: "E5"
+          values: "←"
+    args: ['="E5"', "=0", "=0", "=0", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -1
+
+  - name: reads a compass code in the cell
+    setup:
+      cells:
+        - address: "E5"
+          values: "NE"
+    args: ['="E5"', "=0", "=0", "=0", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -999999
+
+  - name: a cell with no direction returns #N/A so WALK halts
+    setup:
+      cells:
+        - address: "E5"
+          values: "X"
+    args: ['="E5"', "=0", "=0", "=0", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -2146826246
+
+  - name: a blank cell returns #N/A rather than a zero move
+    args: ['="E6"', "=0", "=0", "=0", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}", "={1000000,1,-1,-1000000}"]
+    expected: -2146826246

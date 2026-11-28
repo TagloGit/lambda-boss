@@ -40,6 +40,10 @@ Every change is marked `LAMBDA BOSS PATCH` in the code.
    move the argument index. `Properties/AssemblyInfo.cs` adds `InternalsVisibleTo("lambda-boss.Tests")`
    for the parser tests (`HintFormulaParserTests`).
 
+6. **`FormulaParser` visible to lambda-boss.** `Properties/AssemblyInfo.cs` adds
+   `InternalsVisibleTo("lambda-boss")`, so the LAMBDA skeleton (lambda-boss spec 0021) finds the
+   function and argument under the caret with the parser the hints use. No behaviour change.
+
 UI Automation isn't involved: 1.9.0 makes no UI Automation calls (WinEvents and Win32 messages
 to Excel's own edit windows only).
 

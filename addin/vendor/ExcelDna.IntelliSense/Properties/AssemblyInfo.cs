@@ -11,3 +11,7 @@
 
 // LAMBDA BOSS PATCH (hints after a line break): lets lambda-boss.Tests unit-test FormulaParser.
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("lambda-boss.Tests")]
+
+// LAMBDA BOSS PATCH (LAMBDA skeleton, spec 0021): lets lambda-boss read the function and argument
+// under the caret with the same parser the hints use.
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("lambda-boss")]
