@@ -28,7 +28,7 @@ from the function's header and leaves the cursor where the body goes:
   `value_fn` and `agg_fn`, LABELCLUSTERS `link_fn`, the loops' `fn`/`stop`/`continue`, and the rest.
   Nothing is listed in code: it is read from the header text the argument hints show. A `...` in
   the header (`LAMBDA(v, ...)`, more arguments allowed) is left out.
-- **Mid-formula**: after line breaks (Alt+Enter, the last line of a LET), inside other calls, after
+- **Mid-formula**: with the caret moved back into an earlier argument (F2, arrows), after line breaks (Alt+Enter, the last line of a LET), inside other calls, after
   arguments holding brackets, strings or arrays. It finds the function and argument the way the
   hints do, with the same parser.
 - **A partly typed `L`, `LAM` … `LAMBDA`** in the argument is replaced. If the argument already holds
@@ -46,8 +46,9 @@ from the function's header and leaves the cursor where the body goes:
 - **Trigger.** Excel runs no macros, OnKey commands or COM while a cell is edited, so the key is
   caught by a keyboard hook on Excel's main thread (`LambdaSkeletonCommand`), the way Check
   Formula catches Ctrl+Shift+C mid-edit (spec 0014). The hook reads the edit with
-  `xlGetFmlaInfo`: the text up to the caret (`max(ichCaret, ichLast)`, as ExcelDna.IntelliSense
-  reads it) and Excel's mode. Outside edit mode, or when there's no skeleton to insert, it passes
+  `xlGetFmlaInfo`: the text up to `ichCaret` and Excel's mode. (ExcelDna.IntelliSense reads
+  `max(ichCaret, ichLast)`, but `ichLast` is the last character shown, which would read past a caret
+  moved back mid-formula and insert the wrong argument's skeleton.) Outside edit mode, or when there's no skeleton to insert, it passes
   the key on untouched, so the popup's OnKey still fires in Ready mode.
 - **Why Ctrl+Shift+J.** It is already "Lambda Boss" in Tim's hands, has no Excel action while editing
   (where it did nothing), and costs one chord from mid-formula. The key follows the popup's

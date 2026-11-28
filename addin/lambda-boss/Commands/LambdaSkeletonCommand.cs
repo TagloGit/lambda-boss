@@ -104,7 +104,9 @@ internal static class LambdaSkeletonCommand
                 var edit = LambdaSkeleton.TryBuild(prefix, LambdaHints.Catalog.TryGetDoc);
                 if (edit is not null)
                 {
-                    if (Interlocked.Exchange(ref _busy, 1) == 0)
+                    if (Interlocked.Exchange(ref _busy, 1) != 0)
+                        Logger.Info("LambdaSkeleton: an insert is still being typed; this press is ignored");
+                    else
                     {
                         var hwnd = _excelHwnd;
                         FormulaFixer.RunSta(() =>
@@ -115,7 +117,7 @@ internal static class LambdaSkeletonCommand
                             }
                             finally
                             {
-                                Interlocked.Exchange(ref _busy, 0);
+                                Interlocked.Exchange(ref _busy, 0); // usually already clear once the keys are sent
                             }
                         });
                     }
@@ -142,8 +144,12 @@ internal static class LambdaSkeletonCommand
         if (rc != 0 || info.wPointMode == 0 || info.lpch == IntPtr.Zero || info.cch <= 0)
             return false;
 
-        // Where ExcelDna.IntelliSense reads the caret (XlCallHelper.GetFormulaEditPrefix).
-        var length = Math.Min(Math.Max(info.ichCaret, info.ichLast), info.cch);
+        // The text before the caret. ExcelDna.IntelliSense reads max(ichCaret, ichLast), but ichLast is
+        // the last character shown, so with the caret moved back mid-formula that would read past it
+        // and insert the wrong argument's skeleton (PR #522 review). A caret Excel doesn't report does nothing.
+        if (info.ichCaret <= 0 || info.ichCaret > info.cch)
+            return false;
+        var length = info.ichCaret;
         prefix = Marshal.PtrToStringUni(info.lpch, length) ?? "";
         mode = (short)info.wPointMode;
         return prefix.Length > 0 && prefix[0] is '=' or '+' or '-';
@@ -163,12 +169,14 @@ internal static class LambdaSkeletonCommand
         if (FormulaFixer.AnyModifierDown())
         {
             Logger.Info("LambdaSkeleton: a modifier key is still down; nothing inserted");
+            Interlocked.Exchange(ref _busy, 0);
             return;
         }
 
         if (FormulaFixer.GetForegroundWindow() != excelHwnd)
         {
             Logger.Info("LambdaSkeleton: Excel isn't in front; nothing inserted");
+            Interlocked.Exchange(ref _busy, 0);
             return;
         }
 
@@ -184,7 +192,10 @@ internal static class LambdaSkeletonCommand
         }
 
         if (!FormulaFixer.SetClipboard(edit.Text))
+        {
+            Interlocked.Exchange(ref _busy, 0);
             return;
+        }
 
         var inputs = new List<FormulaFixer.Input>();
         if (mode != ModeEdit)
@@ -195,6 +206,7 @@ internal static class LambdaSkeletonCommand
         for (var i = 0; i < edit.CaretFromEnd; i++)
             FormulaFixer.Key(inputs, VkLeft);
         FormulaFixer.Send(inputs);
+        Interlocked.Exchange(ref _busy, 0); // the next press may come while the clipboard waits
         Logger.Info($"LambdaSkeleton: {edit.FunctionName} {edit.ParameterName} -> {edit.Text} "
                     + $"(mode {mode}, {edit.Backspaces} removed, {watch.ElapsedMilliseconds} ms)");
 

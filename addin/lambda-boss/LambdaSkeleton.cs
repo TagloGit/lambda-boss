@@ -66,8 +66,11 @@ internal static class LambdaSkeleton
     }
 
     /// <summary><c>LAMBDA(a, b, c, )</c>: the parameters, then an empty body.</summary>
-    internal static string Text(IReadOnlyList<string> parameters) =>
-        "LAMBDA(" + string.Join(", ", parameters) + ", )";
+    internal static string Text(IReadOnlyList<string> parameters)
+    {
+        var separator = HintParser.ListSeparator + " ";
+        return "LAMBDA(" + string.Join(separator, parameters) + separator + ")";
+    }
 
     /// <summary>
     ///     The edit for a formula whose text up to the caret is <paramref name="formulaPrefix"/>,
