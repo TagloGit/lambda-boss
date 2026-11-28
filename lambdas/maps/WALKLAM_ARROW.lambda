@@ -1,0 +1,31 @@
+/*  FUNCTION NAME:      WALKLAM_ARROW
+    DESCRIPTION:*//**Stock Walklam for WALK: follow the arrow printed in the current cell. Reads the cell on the sheet with INCEL, so WALK's frame must be the arrow grid's: pass the arrow range as origin (or as Costs/AllowMp when that is a reference). A cell with no direction in it (blank, "X", water) halts the walk. Arrows on another sheet: INCEL(cell, "Map").*/
+/*  RETURNS:            direction delta (number, row*_mult+col) read from the current cell, or #N/A when the cell holds no direction (WALK halts)
+    PARAMETERS:
+        cell            (Required) A1 address of the current cell (e.g. "C3"), in the sheet frame. Its content is read as a direction in any DIRDELTA spelling (arrow glyph, N/NE, U/D/L/R, ...).
+        prevDir         (Required) Direction of the step that reached this cell; 0 on the first step. (Unused by this Walklam.)
+        distSoFar       (Required) Cumulative cost to reach this cell. (Unused.)
+        stepNum         (Required) Steps taken so far (0 on the first step). (Unused.)
+        dirOK           (Required) Row aligned with Dirs: TRUE where that direction's cell is walkable. (Unused: WALK itself halts a move into an unwalkable or off-grid cell.)
+        dirCost         (Required) Row aligned with Dirs: the cost of each direction's cell. (Unused.)
+    EXAMPLE:            =WALK("F2", , arrows<>"#", , , TRUE, WALKLAM_ARROW, arrows) -> Step grid: the walker follows each cell's arrow until a wall, the edge or a cell with no arrow
+    REVISIONS:          Date        Developer   Description
+                        2026-11-28  Claude      Initial version
+*/
+WALKLAM_ARROW = LAMBDA(
+//  Parameter Declarations
+    [cell],
+    [prevDir],
+    [distSoFar],
+    [stepNum],
+    [dirOK],
+    [dirCost],
+    LET(
+    //  Procedure
+        arrow, INCEL(cell),
+        move, DIRDELTA(arrow),
+    //  A blank or numeric 0 would stand still: halt instead
+        result, IF(move = 0, NA(), move),
+        result
+)
+);

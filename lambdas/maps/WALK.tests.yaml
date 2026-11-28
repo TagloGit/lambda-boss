@@ -78,3 +78,67 @@ tests:
   - name: _dirKnight passed as Dirs with no conversion - knight tour in priority order
     args: ['="A1"', "=", "={1,1,1;1,1,1;1,1,1}", "=", "=_dirKnight", "=TRUE"]
     expected: [[0, 3, 8], [5, "", 1], [2, 9, 4]]
+
+  # Stock Walklams passed by name (default Dirs: down, right, left, up). Step numbers, last visit wins.
+  # WALKLAM_STRAIGHT: A1 -R-> B1 (down shut) -R-> C1 (straight, though B2 is open) -D-> C2 (right off grid)
+  # -L-> B2 (down off grid, right off grid) -R-> C2 (left A2 shut) -L-> B2 entered left again: halts.
+  # The default rule would turn down at B1 and never reach C1.
+  - name: stock WALKLAM_STRAIGHT - straight until blocked, then the first open direction
+    args: ['="A1"', "=", "={1,1,1;0,1,1}", "=", "=", "=TRUE", "=WALKLAM_STRAIGHT"]
+    expected: [[0, 1, 2], ["", 6, 5]]
+
+  # One row: A1 -R-> B1 -R-> C1, edge: first open is left -> B1 -> A1, edge: first open is right -> B1 entered right again: halts.
+  - name: stock WALKLAM_STRAIGHT - turns at the grid edge
+    args: ['="A1"', "=", "={1,1,1}", "=", "=", "=TRUE", "=WALKLAM_STRAIGHT"]
+    expected: [[4, 5, 2]]
+
+  # Right-hand rule round a ring (B2 shut): A1 first open is down; then right, straight, left, back each step:
+  # A2 A3 B3 C3 C2 C1 B1 A1, then A2 entered down again: halts. The default rule would bounce at C3.
+  - name: stock WALKLAM_TURN - right-hand wall-follower goes round a ring
+    args: ['="A1"', "=", "={1,1,1;1,0,1;1,1,1}", "=", "=", "=TRUE", "=WALKLAM_TURN"]
+    expected: [[8, 7, 6], [9, "", 5], [2, 3, 4]]
+
+  # S-shaped corridor ending in a dead end at A3: A1 B1 C1 C2 C3 B3 A3, back B3 C3 C2 C1 B1 A1,
+  # then B1 entered right again: halts.
+  - name: stock WALKLAM_TURN - follows a corridor and turns back out of the dead end
+    args: ['="A1"', "=", "={1,1,1;0,0,1;1,1,1}", "=", "=", "=TRUE", "=WALKLAM_TURN"]
+    expected: [[12, 13, 10], ["", "", 9], [6, 7, 8]]
+
+  # Arrows read off the sheet; origin anchors the frame so the Walklam's cell is the sheet cell.
+  # F2 -> G2 -> G3 -> H3, whose arrow points at the wall H4: halts.
+  - name: stock WALKLAM_ARROW - follows the arrow in each cell until a wall
+    setup:
+      cells:
+        - address: "F2:H4"
+          values:
+            - ["→", "↓", "#"]
+            - ["#", "→", "↓"]
+            - ["#", "#", "#"]
+      names:
+        - { name: "arrowRng", refers_to: "F2:H4" }
+    args: ['="F2"', "=", '=arrowRng<>"#"', "=", "=", "=TRUE", "=WALKLAM_ARROW", "=arrowRng"]
+    expected: [[0, 1, ""], ["", 2, 3], ["", "", ""]]
+
+  - name: stock WALKLAM_ARROW - halts on a cell with no arrow in it
+    setup:
+      cells:
+        - address: "F2:F4"
+          values:
+            - ["↓"]
+            - ["↓"]
+            - ["X"]
+      names:
+        - { name: "arrowCol", refers_to: "F2:F4" }
+    args: ['="F2"', "=", '=arrowCol<>"#"', "=", "=", "=TRUE", "=WALKLAM_ARROW", "=arrowCol"]
+    expected: [[0], [1], [2]]
+
+  - name: stock WALKLAM_ARROW - halts at the grid edge
+    setup:
+      cells:
+        - address: "F2:G2"
+          values:
+            - ["→", "→"]
+      names:
+        - { name: "arrowRow", refers_to: "F2:G2" }
+    args: ['="F2"', "=", '=arrowRow<>"#"', "=", "=", "=TRUE", "=WALKLAM_ARROW", "=arrowRow"]
+    expected: [[0, 1]]

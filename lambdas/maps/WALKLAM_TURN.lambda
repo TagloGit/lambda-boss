@@ -1,0 +1,40 @@
+/*  FUNCTION NAME:      WALKLAM_TURN
+    DESCRIPTION:*//**Stock Walklam for WALK: turns relative to the walker's heading. Tries right turn, straight on, left turn, then back (the right-hand wall-follower), taking the first that is walkable. The first step (prevDir 0) takes the first walkable direction in Dirs order. Reorder the tryOrder step for other rules: left, straight, right, back is the left-hand rule; straight, right, left, back turns right only when blocked. Orthogonal moves only. Assumes WALK's default Dirs (down, right, left, up): if you pass Dirs, copy the same list into the dirs step.*/
+/*  RETURNS:            direction delta (number, row*_mult+col) for the next step, or #N/A when nothing is walkable (WALK halts)
+    PARAMETERS:
+        cell            (Required) A1 address of the current cell (e.g. "C3"). (Unused by this Walklam.)
+        prevDir         (Required) Direction of the step that reached this cell, encoded row*_mult+col; 0 on the first step. The heading the turns are taken from: right of (dRow, dCol) is (dCol, -dRow).
+        distSoFar       (Required) Cumulative cost to reach this cell. (Unused.)
+        stepNum         (Required) Steps taken so far (0 on the first step). (Unused.)
+        dirOK           (Required) Row aligned with Dirs: TRUE where that direction's cell is walkable. Read against the dirs step, so dirs must list WALK's Dirs in the same order and include all four orthogonal moves.
+        dirCost         (Required) Row aligned with Dirs: the cost of each direction's cell. (Unused.)
+    EXAMPLE:            =WALK("A1", , mask, , , TRUE, WALKLAM_TURN) -> Step grid: the walker keeps its right hand on the wall, round the corridor and back out of dead ends
+    REVISIONS:          Date        Developer   Description
+                        2026-11-28  Claude      Initial version
+*/
+WALKLAM_TURN = LAMBDA(
+//  Parameter Declarations
+    [cell],
+    [prevDir],
+    [distSoFar],
+    [stepNum],
+    [dirOK],
+    [dirCost],
+    LET(
+    //  Procedure
+    //  dirs must be WALK's Dirs, same order (the default is down, right, left, up)
+        dirs, DIRDELTA({"D", "R", "L", "U"}),
+        firstOpen, INDEX(dirs, XMATCH(TRUE, dirOK)),
+        dRow, ROUND(prevDir / _mult, 0),
+        dCol, prevDir - dRow * _mult,
+        turnRight, dCol * _mult - dRow,
+        ahead, prevDir,
+        turnLeft, dRow - dCol * _mult,
+        turnBack, -prevDir,
+    //  Priority order: edit to change the rule
+        tryOrder, HSTACK(turnRight, ahead, turnLeft, turnBack),
+        tryOK, IFERROR(INDEX(dirOK, 1, XMATCH(tryOrder, dirs)), FALSE),
+        result, IF(prevDir = 0, firstOpen, INDEX(tryOrder, XMATCH(TRUE, tryOK))),
+        result
+)
+);

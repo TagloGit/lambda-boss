@@ -1,0 +1,32 @@
+/*  FUNCTION NAME:      WALKLAM_STRAIGHT
+    DESCRIPTION:*//**Stock Walklam for WALK: keep going straight (the previous direction) while that cell is walkable; when blocked, take the first walkable direction in Dirs order. The first step (prevDir 0) takes the first walkable direction. Assumes WALK's default Dirs (down, right, left, up): if you pass Dirs, copy the same list into the dirs step.*/
+/*  RETURNS:            direction delta (number, row*_mult+col) for the next step, or #N/A when nothing is walkable (WALK halts)
+    PARAMETERS:
+        cell            (Required) A1 address of the current cell (e.g. "C3"). (Unused by this Walklam.)
+        prevDir         (Required) Direction of the step that reached this cell, encoded row*_mult+col; 0 on the first step. Kept while its cell is walkable.
+        distSoFar       (Required) Cumulative cost to reach this cell. (Unused.)
+        stepNum         (Required) Steps taken so far (0 on the first step). (Unused.)
+        dirOK           (Required) Row aligned with Dirs: TRUE where that direction's cell is walkable. Read against the dirs step, so dirs must list WALK's Dirs in the same order.
+        dirCost         (Required) Row aligned with Dirs: the cost of each direction's cell. (Unused.)
+    EXAMPLE:            =WALK("A1", , mask, , , TRUE, WALKLAM_STRAIGHT) -> Step grid: the walker runs straight to each wall, then turns to the first open direction in down, right, left, up order
+    REVISIONS:          Date        Developer   Description
+                        2026-11-28  Claude      Initial version
+*/
+WALKLAM_STRAIGHT = LAMBDA(
+//  Parameter Declarations
+    [cell],
+    [prevDir],
+    [distSoFar],
+    [stepNum],
+    [dirOK],
+    [dirCost],
+    LET(
+    //  Procedure
+    //  dirs must be WALK's Dirs, same order (the default is down, right, left, up)
+        dirs, DIRDELTA({"D", "R", "L", "U"}),
+        firstOpen, INDEX(dirs, XMATCH(TRUE, dirOK)),
+        straightOK, IFERROR(INDEX(dirOK, XMATCH(prevDir, dirs)), FALSE),
+        result, IF(straightOK, prevDir, firstOpen),
+        result
+)
+);
