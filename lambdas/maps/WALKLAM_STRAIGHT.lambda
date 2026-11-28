@@ -1,5 +1,5 @@
 /*  FUNCTION NAME:      WALKLAM_STRAIGHT
-    DESCRIPTION:*//**Stock Walklam for WALK: keep going straight (the previous direction) while that cell is walkable; when blocked, take the first walkable direction in Dirs order. The first step (prevDir 0) takes the first walkable direction. Assumes WALK's default Dirs (down, right, left, up): if you pass Dirs, copy the same list into the dirs step.*/
+    DESCRIPTION:*//**Stock Walklam for WALK: keep going straight (the previous direction) while that cell is walkable; when blocked, take the first walkable direction in Dirs order. The first step (prevDir 0) takes the first walkable direction. Assumes WALK's default Dirs (down, right, left, up): if you pass Dirs, copy the same list into the dirs step. To stop when blocked rather than turn (walk south until a tree, slide until off the ice), use no Walklam and pass Dirs={dir}.*/
 /*  RETURNS:            direction delta (number, row*_mult+col) for the next step, or #N/A when nothing is walkable (WALK halts)
     PARAMETERS:
         cell            (Required) A1 address of the current cell (e.g. "C3"). (Unused by this Walklam.)
