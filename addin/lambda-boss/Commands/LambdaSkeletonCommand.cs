@@ -36,7 +36,6 @@ internal static class LambdaSkeletonCommand
 
     private static HookProc? _proc; // kept alive while the hook is installed
     private static IntPtr _hook;
-    private static IntPtr _excelHwnd;
     private static ShortcutKey? _key;
     private static int _busy; // one insert at a time
 
@@ -48,8 +47,6 @@ internal static class LambdaSkeletonCommand
 
         try
         {
-            dynamic app = ExcelDnaUtil.Application;
-            _excelHwnd = new IntPtr(app.Hwnd);
             _key = ShortcutKey.ParseOr(Settings.Current.KeyboardShortcut, Settings.DefaultPopupShortcut);
             _proc = Proc;
             _hook = SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, GetCurrentThreadId());
@@ -108,12 +105,11 @@ internal static class LambdaSkeletonCommand
                         Logger.Info("LambdaSkeleton: an insert is still being typed; this press is ignored");
                     else
                     {
-                        var hwnd = _excelHwnd;
                         FormulaFixer.RunSta(() =>
                         {
                             try
                             {
-                                Type(hwnd, edit, mode, watch);
+                                Type(edit, mode, watch);
                             }
                             finally
                             {
@@ -161,7 +157,7 @@ internal static class LambdaSkeletonCommand
     private const ushort VkF2 = 0x71;
 
     /// <summary>On an STA thread: waits for Ctrl and Shift to come up, then types the edit.</summary>
-    private static void Type(IntPtr excelHwnd, LambdaSkeletonEdit edit, short mode, Stopwatch watch)
+    private static void Type(LambdaSkeletonEdit edit, short mode, Stopwatch watch)
     {
         // Ctrl+Shift are still held from the key: Ctrl+V with Shift down is another command.
         for (var i = 0; i < 150 && FormulaFixer.AnyModifierDown(); i++)
@@ -173,7 +169,10 @@ internal static class LambdaSkeletonCommand
             return;
         }
 
-        if (FormulaFixer.GetForegroundWindow() != excelHwnd)
+        // Excel in front: any of its windows. Each workbook has its own top-level window, so the
+        // handle Excel gave at load matched only that session's first book (v0.2.6 card run).
+        GetWindowThreadProcessId(FormulaFixer.GetForegroundWindow(), out var foregroundPid);
+        if (foregroundPid != (uint)Process.GetCurrentProcess().Id)
         {
             Logger.Info("LambdaSkeleton: Excel isn't in front; nothing inserted");
             Interlocked.Exchange(ref _busy, 0);
@@ -239,4 +238,7 @@ internal static class LambdaSkeletonCommand
 
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }
