@@ -95,6 +95,13 @@ internal sealed class LambdaHintCatalog
         }
     }
 
+    /// <summary>The metadata for a name as typed in a cell (bare or prefixed), or null (the LAMBDA skeleton, spec 0021).</summary>
+    public LambdaDoc? TryGetDoc(string typedName)
+    {
+        lock (_gate)
+            return _aliases.TryGetValue(typedName, out var bare) && _docs.TryGetValue(bare, out var doc) ? doc : null;
+    }
+
     /// <summary>Every name the catalogue knows, bare and prefixed (Check Formula's "not loaded" list).</summary>
     public IReadOnlyList<string> Names()
     {
