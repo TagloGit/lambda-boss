@@ -75,6 +75,11 @@ tests:
     args: ['="A1"', "=", "={1,1}", "=", "=", "=TRUE", '=LAMBDA(cell,prevDir,dist,stepNum,dirOK,dirCost,dirs,"X")']
     expected: [[0, ""]]
 
+  # A Walklam written before dirs (six parameters) still walks: WALK calls it with six arguments when seven fail.
+  - name: custom 6-parameter Walklam (no dirs) still walks
+    args: ['="A1"', "=", "={1,1,1}", "=", "=", "=TRUE", '=LAMBDA(cell,prevDir,dist,stepNum,dirOK,dirCost,"R")']
+    expected: [[0, 1, 2]]
+
   # TAKE gives a 1x1 array holding text: read as its value, then as a spelling.
   - name: custom Walklam returning a 1x1 array of text walks
     args: ['="B1"', "=", "={1,1,1;1,1,1;1,1,1}", "=", "=", "=", '=LAMBDA(cell,prevDir,dist,stepNum,dirOK,dirCost,dirs,TAKE({"D","R"},,1))']

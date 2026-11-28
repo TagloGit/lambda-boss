@@ -85,5 +85,5 @@ unknown functions, a filled argument). Proved in real Excel in the VM: see the P
 - **A Walklam gets WALK's move list as a 7th parameter, `dirs`** (Tim's request, 28 Nov), and may
   return any DIRDELTA spelling ("R", "↓", "NE") as well as a delta; junk text or NA() halts. The
   stock WALKLAM_STRAIGHT / TURN / ARROW take `dirs` instead of a hard-coded down, right, left, up
-  list, so they work with any Dirs. A 6-parameter Walklam no longer works. To reverse: drop
+  list, so they work with any Dirs. A 6-parameter Walklam still works: WALK calls it with six arguments when seven fail (PR #529 review: otherwise it halted silently at the start). To reverse: drop
   `moveSet` from WALK's Walklam call, the `[dirs]` parameter, and put the stocks' `dirs` step back.
