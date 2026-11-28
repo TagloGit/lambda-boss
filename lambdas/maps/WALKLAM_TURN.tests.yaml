@@ -1,0 +1,21 @@
+tests:
+  # dirOK / dirCost are rows in WALK's default Dirs order: down, right, left, up
+  - name: heading right with everything open turns right (down)
+    args: ['="B2"', "=1", "=0", "=1", "={TRUE,TRUE,TRUE,TRUE}", "={1,1,1,1}"]
+    expected: 1000000
+
+  - name: heading right with the right turn blocked goes straight on
+    args: ['="B2"', "=1", "=0", "=1", "={FALSE,TRUE,TRUE,TRUE}", "={1,1,1,1}"]
+    expected: 1
+
+  - name: heading down the right turn is left - blocked, so straight on down
+    args: ['="B2"', "=1000000", "=0", "=1", "={TRUE,TRUE,FALSE,TRUE}", "={1,1,1,1}"]
+    expected: 1000000
+
+  - name: heading up into a dead end turns back (down)
+    args: ['="B2"', "=-1000000", "=0", "=1", "={TRUE,FALSE,FALSE,FALSE}", "={1,1,1,1}"]
+    expected: 1000000
+
+  - name: first step (prevDir 0) takes the first open direction in Dirs order
+    args: ['="B2"', "=0", "=0", "=0", "={FALSE,FALSE,TRUE,TRUE}", "={1,1,1,1}"]
+    expected: -1
