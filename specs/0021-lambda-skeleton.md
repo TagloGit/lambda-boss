@@ -7,8 +7,8 @@ doesn't review it; the choices he can reverse are listed at the end.
 
 Some library functions take a LAMBDA with a long signature: MAZE's `Mazelam` is
 `LAMBDA(costFrom, costTo, cellFrom, cellTo, distFrom, dirDelta, prevDir)`, WALK's `Walklam` is
-`LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost)`. Under the clock they are hard to get
-right. Excel's own tip shows the outer function's signature, but it is replaced by LAMBDA's own tip
+`LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, dirs)`. Under the clock they are hard to
+get right. Excel's own tip shows the outer function's signature, but it is replaced by LAMBDA's own tip
 as soon as he starts typing `LAMBDA(`. Today he copies a stock MAZELAM_* and edits it with Edit
 Lambda; for a Walklam there was nothing to start from.
 
@@ -20,7 +20,7 @@ from the function's header and leaves the cursor where the body goes:
 
 ```
 =WALK("C3", costs, mask, , , , |                      press Ctrl+Shift+J
-=WALK("C3", costs, mask, , , , LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, |))
+=WALK("C3", costs, mask, , , , LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, dirs, |))
 ```
 
 - **Any library function whose header describes an argument as `LAMBDA(p1, p2, …)`** gets it: MAZE
@@ -82,3 +82,8 @@ unknown functions, a filled argument). Proved in real Excel in the VM: see the P
 - **The skeleton ends `, )`** with the cursor after the comma's space, ready for the body.
 - **Excel is left in Edit mode** after the insert.
 - **Library LAMBDAs only.** Native functions (MAP, REDUCE, BYROW…) and user LAMBDAs get nothing.
+- **A Walklam gets WALK's move list as a 7th parameter, `dirs`** (Tim's request, 28 Nov), and may
+  return any DIRDELTA spelling ("R", "↓", "NE") as well as a delta; junk text or NA() halts. The
+  stock WALKLAM_STRAIGHT / TURN / ARROW take `dirs` instead of a hard-coded down, right, left, up
+  list, so they work with any Dirs. A 6-parameter Walklam still works: WALK calls it with six arguments when seven fail (PR #529 review: otherwise it halted silently at the start). To reverse: drop
+  `moveSet` from WALK's Walklam call, the `[dirs]` parameter, and put the stocks' `dirs` step back.

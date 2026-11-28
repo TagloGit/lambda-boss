@@ -8,7 +8,7 @@
         Targets         (Optional) A1 address(es). The walk halts the moment it steps onto any target, so at most one target is ever reached; the rest return NA.
         Dirs            (Optional) ORDERED move list. Entries are numeric deltas encoded rowDelta*_mult+colDelta (down=_mult, right=1, left=-1, up=-_mult) or any DIRDELTA spelling (arrows, "NE", "UL", "down", ...). Order is the rule: each step takes the first direction in the list whose destination is walkable. Default {_mult,1,-1,-_mult} (down, right, left, up) - a deliberate priority rule, not the library listing order.
         Show_Steps      (Optional) TRUE shows step numbers (0,1,2,...) instead of cumulative cost. A cell crossed more than once shows its last visit.
-        Walklam         (Optional) Custom step rule: LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost) returning the chosen direction delta (one number; a 1x1 array is read as its value), or NA() to halt. cell is the A1 address of the current cell; dirOK/dirCost are rows aligned with Dirs giving each candidate's walkability and destination cost. The returned move is validated — off-grid or unwalkable halts as blocked.
+        Walklam         (Optional) Custom step rule: LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, dirs) returning the direction to take, in any DIRDELTA spelling ("R", "↓", "NE", "down" or a delta number; a 1x1 array is read as its value), or NA() to halt (so does any error or text that is not a direction). E.g. LAMBDA(cell, prevDir, d, n, ok, cost, dirs, INDEX(dirs, XMATCH(TRUE, ok))) is the default rule. cell is the A1 address of the current cell; prevDir is the delta that reached it (0 on the first step); dirs is WALK's move list (Dirs as delta numbers, in order) and dirOK/dirCost are rows aligned with it giving each candidate's walkability and destination cost. The returned move is validated: off-grid or unwalkable halts as blocked. A 6-parameter Walklam from before 2026-11-28 (no dirs) still works: it is called with six arguments when seven fail.
         origin          (Optional) Top-left anchor as a workbook reference (a range's top-left is used). Overrides the anchor inferred from Costs/AllowMp. Defaults to the first of Costs, AllowMp that is a reference; (1,1) when both are in-memory arrays.
     EXAMPLE:            =WALK("C3", costs, walkMask, , {"D","L","R"}) -> Route grid: try down, else left, else right (up impossible); each visited cell shows cumulative cost, blanks elsewhere
     REVISIONS:          Date        Developer   Description
@@ -17,6 +17,7 @@
                         2026-11-06  Claude      Multiplier read from the _mult constant (1000000), was a literal 100000 (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
                         2026-11-28  Claude      A Walklam move returned as a 1x1 array (DIRDELTA, INDEX(col, n)) walks instead of giving #NUM! (#512)
+                        2026-11-28  Claude      Walklam gets WALK's move list as a 7th parameter, dirs, and may return any DIRDELTA spelling ("R", "↓", "NE"); a 6-parameter Walklam still works
 */
 WALK = LAMBDA(
 //  Parameter Declarations
@@ -57,12 +58,15 @@ WALK = LAMBDA(
                 safeCol, IF(candIn, candCol, 1),
                 dirOK, IFERROR(INDEX(walkMask, safeRow, safeCol) * candIn, 0) > 0,
                 dirCost, IFERROR(INDEX(costGrid, safeRow, safeCol) * candIn, 0),
-            //  INDEX(..., 1, 1) reads a 1x1 array (DIRDELTA, INDEX(col, n)) as its number (#512)
-                chosenDir, INDEX(IF(
+            //  INDEX(..., 1, 1) reads a 1x1 array (DIRDELTA, INDEX(col, n)) as its value (#512)
+                picked, INDEX(IF(
                     ISOMITTED(Walklam),
                     IFERROR(INDEX(moveSet, XMATCH(TRUE, dirOK)), NA()),
-                    IFERROR(Walklam(ADDRESS(INT(pos / M), MOD(pos, M), 4), prevDir, dist, stepNum, dirOK, dirCost), NA())
+                    IFERROR(Walklam(ADDRESS(INT(pos / M), MOD(pos, M), 4), prevDir, dist, stepNum, dirOK, dirCost, moveSet),
+                        IFERROR(Walklam(ADDRESS(INT(pos / M), MOD(pos, M), 4), prevDir, dist, stepNum, dirOK, dirCost), NA()))
                 ), 1, 1),
+            //  A spelling ("R", "↓", "NE") becomes its delta; junk text or an error stays an error and halts
+                chosenDir, IF(ISNUMBER(picked), picked, INDEX(DIRDELTA(picked), 1, 1)),
                 IF(
                     NOT(ISNUMBER(chosenDir)),
                     walkLog,

@@ -62,7 +62,7 @@ public class LambdaSkeletonTests
         "LAMBDA(costFrom, costTo, cellFrom, cellTo, distFrom, dirDelta, prevDir, )")]
     // WALK's Walklam, the 7th.
     [InlineData("=WALK(\"C3\", costs, mask, , , , ", "Walklam",
-        "LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, )")]
+        "LAMBDA(cell, prevDir, distSoFar, stepNum, dirOK, dirCost, dirs, )")]
     [InlineData("=EXPANDFRONTIER(A1, ", "getNext", "LAMBDA(node, )")]
     [InlineData("=CLUSTERAGG(grid, ", "predicate", "LAMBDA(v, )")]
     [InlineData("=CLUSTERAGG(grid, , ", "link_fn", "LAMBDA(a, b, )")]

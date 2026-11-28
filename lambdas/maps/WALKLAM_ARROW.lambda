@@ -6,11 +6,13 @@
         prevDir         (Required) Direction of the step that reached this cell; 0 on the first step. (Unused by this Walklam.)
         distSoFar       (Required) Cumulative cost to reach this cell. (Unused.)
         stepNum         (Required) Steps taken so far (0 on the first step). (Unused.)
-        dirOK           (Required) Row aligned with Dirs: TRUE where that direction's cell is walkable. (Unused: WALK itself halts a move into an unwalkable or off-grid cell.)
-        dirCost         (Required) Row aligned with Dirs: the cost of each direction's cell. (Unused.)
+        dirOK           (Required) Row aligned with dirs: TRUE where that direction's cell is walkable. (Unused: WALK itself halts a move into an unwalkable or off-grid cell.)
+        dirCost         (Required) Row aligned with dirs: the cost of each direction's cell. (Unused.)
+        dirs            (Required) WALK's move list: its Dirs as delta numbers, in order (the default is down, right, left, up). (Unused.)
     EXAMPLE:            =WALK("F2", , arrows<>"#", , , TRUE, WALKLAM_ARROW, arrows) -> Step grid: the walker follows each cell's arrow until a wall, the edge or a cell with no arrow
     REVISIONS:          Date        Developer   Description
                         2026-11-28  Claude      Initial version
+                        2026-11-28  Claude      Takes WALK's move list as the 7th parameter, dirs (unused here), to match WALK's 7-parameter Walklam
 */
 WALKLAM_ARROW = LAMBDA(
 //  Parameter Declarations
@@ -20,6 +22,7 @@ WALKLAM_ARROW = LAMBDA(
     [stepNum],
     [dirOK],
     [dirCost],
+    [dirs],
     LET(
     //  Procedure
         arrow, INCEL(cell),
