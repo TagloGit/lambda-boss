@@ -140,7 +140,7 @@ internal static class FormulaFixer
     private const ushort VkF2 = 0x71;
     private const uint KeyUp = 0x0002;
 
-    private static void RunSta(Action action)
+    internal static void RunSta(Action action)
     {
         var t = new Thread(() =>
         {
@@ -228,7 +228,7 @@ internal static class FormulaFixer
         }
     }
 
-    private static bool SetClipboard(string text)
+    internal static bool SetClipboard(string text)
     {
         for (var i = 0; i < 10; i++)
         {
@@ -247,12 +247,12 @@ internal static class FormulaFixer
         return false;
     }
 
-    private static bool AnyModifierDown() =>
+    internal static bool AnyModifierDown() =>
         (GetAsyncKeyState(VkControl) & 0x8000) != 0 || (GetAsyncKeyState(VkShift) & 0x8000) != 0
         || (GetAsyncKeyState(VkMenu) & 0x8000) != 0 || (GetAsyncKeyState(0x5B) & 0x8000) != 0
         || (GetAsyncKeyState(0x5C) & 0x8000) != 0;
 
-    private static void Chord(List<Input> inputs, ushort vk, params ushort[] modifiers)
+    internal static void Chord(List<Input> inputs, ushort vk, params ushort[] modifiers)
     {
         foreach (var m in modifiers)
             inputs.Add(Vk(m, 0));
@@ -261,7 +261,7 @@ internal static class FormulaFixer
             inputs.Add(Vk(modifiers[i], KeyUp));
     }
 
-    private static void Key(List<Input> inputs, ushort vk)
+    internal static void Key(List<Input> inputs, ushort vk)
     {
         inputs.Add(Vk(vk, 0));
         inputs.Add(Vk(vk, KeyUp));
@@ -270,7 +270,7 @@ internal static class FormulaFixer
     private static Input Vk(ushort vk, uint flags) =>
         new() { Type = 1, U = new InputUnion { Ki = new KeyboardInput { Vk = vk, Flags = flags } } };
 
-    private static void Send(List<Input> inputs)
+    internal static void Send(List<Input> inputs)
     {
         const int chunk = 400;
         var size = Marshal.SizeOf(typeof(Input));
@@ -284,7 +284,7 @@ internal static class FormulaFixer
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct KeyboardInput
+    internal struct KeyboardInput
     {
         public ushort Vk;
         public ushort Scan;
@@ -294,7 +294,7 @@ internal static class FormulaFixer
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput
+    internal struct MouseInput
     {
         public int Dx;
         public int Dy;
@@ -306,14 +306,14 @@ internal static class FormulaFixer
 
     // INPUT's union: MOUSEINPUT is its largest member, so it sets the size on 32- and 64-bit alike.
     [StructLayout(LayoutKind.Explicit)]
-    private struct InputUnion
+    internal struct InputUnion
     {
         [FieldOffset(0)] public MouseInput Mi;
         [FieldOffset(0)] public KeyboardInput Ki;
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Input
+    internal struct Input
     {
         public uint Type;
         public InputUnion U;
@@ -323,7 +323,7 @@ internal static class FormulaFixer
     private static extern uint SendInput(uint count, Input[] inputs, int size);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    internal static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);

@@ -4,6 +4,9 @@ using ExcelDna.IntelliSense;
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
 
+// ExcelDna.IntelliSense has an internal Logger too, visible here since spec 0021.
+using Logger = LambdaBoss.Common.Logger;
+
 namespace LambdaBoss;
 
 /// <summary>

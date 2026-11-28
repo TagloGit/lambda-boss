@@ -39,6 +39,7 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         }
 
         CheckFormulaCommand.Stop(excelShuttingDown: _isExcelShutdown);
+        LambdaSkeletonCommand.Stop();
         ShowLambdaPopupCommand.Cleanup();
 
         _disposed = true;
@@ -80,6 +81,9 @@ public sealed class AddIn : IExcelAddIn, IDisposable
             // Check Formula (Labs, spec 0014): shortcut, edit-mode hook, name snapshot.
             CheckFormulaCommand.StartIfEnabled();
             ShowLambdaPopupCommand.SettingsSaved += CheckFormulaCommand.ApplySwitch;
+
+            // The LAMBDA skeleton (spec 0021, on by default): the popup's key mid-edit, a keyboard hook.
+            LambdaSkeletonCommand.Start();
 
             // The example check (Labs, spec 0020): a read-only SheetChange watcher.
             ExampleCheckCommand.StartIfEnabled();
