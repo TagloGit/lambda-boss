@@ -267,8 +267,19 @@ internal static class FormulaFixer
         inputs.Add(Vk(vk, KeyUp));
     }
 
+    // The navigation keys are extended keys. Sent without the flag they are the number pad's, and
+    // with Num Lock on, Shift+number-pad Home moves without selecting: the fix's Ctrl+Shift+Home
+    // selected nothing and the fix was pasted in front of an existing formula (VM, #527).
+    private const uint ExtendedKey = 0x0001;
+
+    internal static bool IsExtended(ushort vk) => vk is >= 0x21 and <= 0x28 or 0x2D or 0x2E; // PgUp..Down, Ins, Del
+
     private static Input Vk(ushort vk, uint flags) =>
-        new() { Type = 1, U = new InputUnion { Ki = new KeyboardInput { Vk = vk, Flags = flags } } };
+        new()
+        {
+            Type = 1,
+            U = new InputUnion { Ki = new KeyboardInput { Vk = vk, Flags = IsExtended(vk) ? flags | ExtendedKey : flags } }
+        };
 
     internal static void Send(List<Input> inputs)
     {

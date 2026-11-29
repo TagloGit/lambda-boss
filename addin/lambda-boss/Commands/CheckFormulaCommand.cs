@@ -445,7 +445,7 @@ internal static class FormulaEditHook
                 && IsDown(VkControl) == key.Ctrl && IsDown(VkShift) == key.Shift && IsDown(VkMenu) == key.Alt
                 && TryGetEditedFormula(out var text))
             {
-                _handler?.Invoke(text, _excelHwnd);
+                _handler?.Invoke(text, EditWindow());
                 return new IntPtr(1); // swallow: don't type the key into the formula
             }
         }
@@ -456,6 +456,23 @@ internal static class FormulaEditHook
 
         return CallNextHookEx(_hook, code, wParam, lParam);
     }
+
+    /// <summary>
+    ///     The workbook window being edited: the one in front when the key is pressed. Each workbook
+    ///     has its own top-level window, so the handle Excel gave at load is right only for the book
+    ///     that was active then. With it, a mid-edit Fix did nothing once that book was closed, and
+    ///     closing the window brought that book to the front (#527; the skeleton's #526).
+    /// </summary>
+    private static IntPtr EditWindow()
+    {
+        var foreground = GetForegroundWindow();
+        GetWindowThreadProcessId(foreground, out var pid);
+        return PickEditWindow(foreground, pid, (uint)System.Diagnostics.Process.GetCurrentProcess().Id, _excelHwnd);
+    }
+
+    /// <summary>The foreground window when it is Excel's own; otherwise the handle saved at load.</summary>
+    internal static IntPtr PickEditWindow(IntPtr foreground, uint foregroundPid, uint excelPid, IntPtr fallback) =>
+        foreground != IntPtr.Zero && foregroundPid == excelPid ? foreground : fallback;
 
     /// <summary>The formula being edited, or false when Excel isn't editing a cell.</summary>
     internal static bool TryGetEditedFormula(out string text)
@@ -488,4 +505,10 @@ internal static class FormulaEditHook
 
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }
