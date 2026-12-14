@@ -1,0 +1,321 @@
+using LambdaBoss.Commands;
+using LambdaBoss.FormulaBar.Editor;
+
+using Xunit;
+
+namespace LambdaBoss.Tests;
+
+/// <summary>The formula bar POC editor's pure parts (spec 0023, #543).</summary>
+public class FormulaBarColoringTests
+{
+    private static FormulaSpanKind KindOf(string formula, string token, int occurrence = 0)
+    {
+        var start = -1;
+        for (var i = 0; i <= occurrence; i++)
+            start = formula.IndexOf(token, start + 1, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"'{token}' not in {formula}");
+        var span = FormulaColoring.Classify(formula).Single(s => s.Start == start);
+        Assert.Equal(token.Length, span.Length);
+        return span.Kind;
+    }
+
+    [Fact]
+    public void Functions_references_strings_numbers_errors()
+    {
+        const string f = "=SUM(A1:B2,Sheet2!$C$3,\"x\",1.5,#N/A,TRUE,rate)";
+        Assert.Equal(FormulaSpanKind.Function, KindOf(f, "SUM"));
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "A1"));
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "B2"));
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "Sheet2!$C$3"));
+        Assert.Equal(FormulaSpanKind.String, KindOf(f, "\"x\""));
+        Assert.Equal(FormulaSpanKind.Number, KindOf(f, "1.5"));
+        Assert.Equal(FormulaSpanKind.Error, KindOf(f, "#N/A"));
+        Assert.Equal(FormulaSpanKind.Boolean, KindOf(f, "TRUE"));
+        Assert.Equal(FormulaSpanKind.DefinedName, KindOf(f, "rate"));
+        Assert.Equal(FormulaSpanKind.Bracket, KindOf(f, "("));
+        Assert.Equal(FormulaSpanKind.Operator, KindOf(f, "="));
+    }
+
+    [Fact]
+    public void Let_and_lambda_names_are_let_names_everywhere()
+    {
+        const string f = "=LET(x,A1,f,LAMBDA(n,n*x),f(2)+x)";
+        Assert.Equal(FormulaSpanKind.LetName, KindOf(f, "x"));
+        Assert.Equal(FormulaSpanKind.LetName, KindOf(f, "f"));
+        Assert.Equal(FormulaSpanKind.LetName, KindOf(f, "n"));
+        Assert.Equal(FormulaSpanKind.LetName, KindOf(f, "n", 1));
+        Assert.Equal(FormulaSpanKind.LetName, KindOf(f, "f", 1)); // f(2): a LET-bound LAMBDA called
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "A1"));
+        Assert.Equal(FormulaSpanKind.Function, KindOf(f, "LAMBDA"));
+    }
+
+    [Fact]
+    public void Whole_columns_and_structured_references_are_references()
+    {
+        const string f = "=SUM(A:C)+SUM(Table1[Amount])";
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "A"));
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "C"));
+        Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "Table1[Amount]"));
+    }
+
+    [Fact]
+    public void Unfinished_string_still_colours_what_is_before_it()
+    {
+        const string f = "=CONCAT(A1,\"abc";
+        var spans = FormulaColoring.Classify(f);
+        Assert.Contains(spans, s => s.Kind == FormulaSpanKind.Function && s.Start == 1);
+        var str = spans.Single(s => s.Kind == FormulaSpanKind.String);
+        Assert.Equal(f.Length, str.End); // clipped to the real text
+    }
+
+    [Fact]
+    public void Multi_line_formula_offsets_are_document_offsets()
+    {
+        const string f = "=LET(\n  x, 1,\n  x)";
+        var spans = FormulaColoring.Classify(f);
+        Assert.Contains(spans, s => s.Kind == FormulaSpanKind.Number && s.Start == f.IndexOf('1'));
+    }
+
+    [Fact]
+    public void Constants_get_no_colour()
+    {
+        Assert.Empty(FormulaColoring.Classify("hello world"));
+        Assert.Empty(FormulaColoring.Classify("123"));
+        Assert.Empty(FormulaColoring.Classify(""));
+    }
+}
+
+public class FormulaBarBracketTests
+{
+    [Fact]
+    public void Matches_the_bracket_before_the_caret()
+    {
+        const string f = "=SUM(A1,MAX(B1))";
+        // Caret just after MAX's "(".
+        var m = BracketMatcher.At(f, f.IndexOf("MAX(", StringComparison.Ordinal) + 4);
+        Assert.Equal(new BracketMatch(11, 14), m);
+    }
+
+    [Fact]
+    public void Matches_the_bracket_after_the_caret_when_none_before()
+    {
+        const string f = "=SUM(A1)";
+        var m = BracketMatcher.At(f, 4); // caret before "("
+        Assert.Equal(new BracketMatch(4, 7), m);
+    }
+
+    [Fact]
+    public void Brackets_in_strings_and_sheet_names_do_not_count()
+    {
+        const string f = "=LEN(\")\")+'a(b'!A1";
+        var m = BracketMatcher.At(f, 5); // after LEN's "("
+        Assert.Equal(new BracketMatch(4, 8), m);
+    }
+
+    [Fact]
+    public void Lone_bracket_has_no_partner()
+    {
+        var m = BracketMatcher.At("=SUM(A1", 5);
+        Assert.Equal(new BracketMatch(4, -1), m);
+        Assert.False(m!.Value.IsMatched);
+    }
+
+    [Fact]
+    public void No_bracket_near_the_caret()
+    {
+        Assert.Null(BracketMatcher.At("=A1+B1", 3));
+    }
+}
+
+public class FormulaBarPointingTests
+{
+    [Theory]
+    [InlineData("A1", "Book1.xlsx", "Sheet1", "A1")]
+    [InlineData("A1:B3", "Book1.xlsx", "Sheet1", "A1:B3")]
+    [InlineData("A1", "Book1.xlsx", "Data", "Data!A1")]
+    [InlineData("A1", "Book1.xlsx", "My Sheet", "'My Sheet'!A1")]
+    [InlineData("A1", "Book1.xlsx", "Tim's", "'Tim''s'!A1")]
+    [InlineData("A1", "Book1.xlsx", "Q1", "'Q1'!A1")]
+    [InlineData("A1", "Book1.xlsx", "2024", "'2024'!A1")]
+    [InlineData("A1,C3", "Book1.xlsx", "Data", "Data!A1,Data!C3")]
+    [InlineData("A1", "Book2.xlsx", "Sheet1", "[Book2.xlsx]Sheet1!A1")]
+    [InlineData("A1", "Book 2.xlsx", "Sheet1", "'[Book 2.xlsx]Sheet1'!A1")]
+    public void Formats_the_reference_relative_to_the_source(string address, string book, string sheet, string expected)
+    {
+        Assert.Equal(expected, PointingText.FormatReference(address, book, sheet, "Book1.xlsx", "Sheet1"));
+    }
+
+    [Fact]
+    public void Inserts_at_the_caret()
+    {
+        var r = PointingText.Insert("=SUM()", 5, 5, 0, null, "A1");
+        Assert.Equal("=SUM(A1)", r.Text);
+        Assert.Equal(7, r.Caret);
+        Assert.Equal(new PointedReference(5, "A1"), r.Inserted);
+    }
+
+    [Fact]
+    public void Clicking_again_replaces_the_pointed_reference()
+    {
+        var first = PointingText.Insert("=SUM()", 5, 5, 0, null, "A1");
+        var second = PointingText.Insert(first.Text, first.Caret, first.Caret, 0, first.Inserted, "A1:B4");
+        Assert.Equal("=SUM(A1:B4)", second.Text);
+        Assert.Equal(10, second.Caret);
+    }
+
+    [Fact]
+    public void Typing_after_a_pointed_reference_makes_the_next_one_append()
+    {
+        var first = PointingText.Insert("=", 1, 1, 0, null, "A1");
+        var typed = first.Text + "+"; // the user typed "+"
+        var second = PointingText.Insert(typed, typed.Length, typed.Length, 0, first.Inserted, "B1");
+        Assert.Equal("=A1+B1", second.Text);
+    }
+
+    [Fact]
+    public void Replaces_a_selection()
+    {
+        var r = PointingText.Insert("=SUM(X9)", 7, 5, 2, null, "A1");
+        Assert.Equal("=SUM(A1)", r.Text);
+    }
+}
+
+public class FormulaBarGeometryTests
+{
+    private static readonly PixelRect Bar = new(220, 179, 1382, 41);
+
+    [Fact]
+    public void Not_growing_covers_the_bar_exactly()
+    {
+        Assert.Equal(Bar, OverlayGeometry.Docked(Bar, 500, 1.5, grow: false, screenBottom: 2000));
+    }
+
+    [Fact]
+    public void Growing_converts_dips_to_pixels_and_keeps_the_top()
+    {
+        // 10 lines of 16 DIPs + 4 at 150 %: 246 px.
+        var content = OverlayGeometry.ContentHeight(10, 16, 4);
+        var r = OverlayGeometry.Docked(Bar, content, 1.5, grow: true, screenBottom: 2000);
+        Assert.Equal(new PixelRect(220, 179, 1382, 246), r);
+    }
+
+    [Fact]
+    public void Growing_never_goes_below_the_bar_height()
+    {
+        var r = OverlayGeometry.Docked(Bar, 10, 1.0, grow: true, screenBottom: 2000);
+        Assert.Equal(41, r.Height);
+    }
+
+    [Fact]
+    public void Growing_stops_at_the_screen_bottom()
+    {
+        var r = OverlayGeometry.Docked(Bar, 2000, 1.0, grow: true, screenBottom: 600);
+        Assert.Equal(600 - 179, r.Height);
+    }
+
+    [Fact]
+    public void Content_height_caps_at_fifteen_lines()
+    {
+        Assert.Equal(15 * 16 + 4, OverlayGeometry.ContentHeight(40, 16, 4));
+        Assert.Equal(16 + 4, OverlayGeometry.ContentHeight(0, 16, 4));
+    }
+
+    [Theory]
+    [InlineData(10.0, 1.0, 10)]
+    [InlineData(10.0, 1.25, 13)]
+    [InlineData(16.0, 1.5, 24)]
+    public void Dips_to_pixels_rounds_up(double dips, double scale, int expected)
+    {
+        Assert.Equal(expected, OverlayGeometry.ToPixels(dips, scale));
+    }
+}
+
+public class FormulaBarKeyTests
+{
+    // VkKeyScan('=') on US/UK: VK_OEM_PLUS (0xBB), no modifiers. On German: VK_0 (0x30) with Shift.
+    private const short UsEquals = 0xBB;
+    private const short GermanEquals = 0x130;
+
+    [Fact]
+    public void F2_alone_opens_the_overlay()
+    {
+        Assert.Equal(OverlayKey.F2, OverlayKeys.Classify(OverlayKeys.VkF2, false, false, false, UsEquals, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(OverlayKeys.VkF2, false, true, false, UsEquals, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(OverlayKeys.VkF2, true, false, false, UsEquals, true));
+    }
+
+    [Fact]
+    public void Equals_follows_the_keyboard_layout()
+    {
+        Assert.Equal(OverlayKey.Equals, OverlayKeys.Classify(0xBB, false, false, false, UsEquals, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(0xBB, false, true, false, UsEquals, true)); // "+"
+        Assert.Equal(OverlayKey.Equals, OverlayKeys.Classify(0x30, false, true, false, GermanEquals, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(0x30, false, false, false, GermanEquals, true)); // "0"
+    }
+
+    [Fact]
+    public void Equals_off_by_setting()
+    {
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(0xBB, false, false, false, UsEquals, false));
+    }
+}
+
+public class FormulaBarCommandTests
+{
+    [Fact]
+    public void Rejection_message_names_a_bracket_problem()
+    {
+        var message = FormulaBarCommand.RejectionMessage("=SUM(A1");
+        Assert.StartsWith("Excel didn't accept the formula: ", message);
+        Assert.EndsWith("Esc to discard.", message);
+    }
+
+    [Fact]
+    public void Rejection_message_without_a_found_problem()
+    {
+        Assert.Equal("Excel didn't accept the formula. Fix it and press Enter, or Esc to discard.",
+            FormulaBarCommand.RejectionMessage("=SUM(A1)"));
+    }
+
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData("=A1", "=A1")]
+    [InlineData(1.5, "1.5")]
+    public void Formula_text_of_a_cell_value(object? value, string expected)
+    {
+        Assert.Equal(expected, FormulaBarCommand.FormulaText(value));
+    }
+}
+
+public class FormulaBarEditingKeyTests
+{
+    [Theory]
+    [InlineData(0x41, false, false, "a", (int)ForwardedKey.Text)]
+    [InlineData(0xBC, false, false, ",", (int)ForwardedKey.Text)]
+    [InlineData(0x51, true, true, "@", (int)ForwardedKey.Text)] // AltGr+Q on a German layout
+    [InlineData(EditingKeys.VkDelete, false, false, null, (int)ForwardedKey.Delete)]
+    [InlineData(EditingKeys.VkBack, false, false, "\b", (int)ForwardedKey.Backspace)]
+    [InlineData(EditingKeys.VkReturn, false, false, "\r", (int)ForwardedKey.Enter)]
+    [InlineData(EditingKeys.VkEscape, false, false, "\u001b", (int)ForwardedKey.Escape)]
+    [InlineData(EditingKeys.VkTab, false, false, "\t", (int)ForwardedKey.Tab)]
+    [InlineData(0x25, false, false, null, (int)ForwardedKey.None)] // Left arrow stays with Excel
+    [InlineData(0x43, true, false, "\u0003", (int)ForwardedKey.None)] // Ctrl+C stays with Excel
+    [InlineData(EditingKeys.VkDelete, true, false, null, (int)ForwardedKey.None)]
+    public void Classifies_keys_reaching_the_grid_mid_edit(int vk, bool ctrl, bool alt, string? typed, int expected)
+    {
+        Assert.Equal((ForwardedKey)expected, EditingKeys.Classify(vk, ctrl, alt, typed));
+    }
+}
+
+public class FormulaBarCellTextTests
+{
+    [Theory]
+    [InlineData("007", "'", false, "'007")]
+    [InlineData("=A1", "'", false, "'=A1")]
+    [InlineData("=A1", "", true, "=A1")]
+    [InlineData("hello", "", false, "hello")]
+    public void Keeps_a_text_constants_apostrophe(string text, string prefix, bool hasFormula, string expected)
+    {
+        Assert.Equal(expected, FormulaBarCommand.WithPrefix(text, prefix, hasFormula));
+    }
+}

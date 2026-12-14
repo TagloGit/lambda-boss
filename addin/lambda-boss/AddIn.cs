@@ -39,6 +39,13 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         }
 
         CheckFormulaCommand.Stop(excelShuttingDown: _isExcelShutdown);
+
+        // COM event sinks (Labs) hold Excel objects: an automation-started Excel stays alive after
+        // Quit until they and the event arguments' RCWs are gone.
+        ExampleCheckCommand.Stop();
+        FormulaBarCommand.Stop();
+        if (_isExcelShutdown)
+            FormulaBarCommand.ReleaseExcelObjects();
         LambdaSkeletonCommand.Stop();
         ShowLambdaPopupCommand.Cleanup();
 
@@ -89,6 +96,10 @@ public sealed class AddIn : IExcelAddIn, IDisposable
             ExampleCheckCommand.StartIfEnabled();
             ShowLambdaPopupCommand.SettingsSaved += ExampleCheckCommand.ApplySwitch;
 
+            // The formula bar POC (Labs, spec 0023): an editor overlay over the formula bar.
+            FormulaBarCommand.StartIfEnabled();
+            ShowLambdaPopupCommand.SettingsSaved += FormulaBarCommand.ApplySwitch;
+
             var assemblyVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version
                                   ?? new Version(0, 0, 0);
             UpdateChecker.Initialize(
@@ -119,6 +130,8 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         CheckFormulaCommand.Stop();
         ShowLambdaPopupCommand.SettingsSaved -= ExampleCheckCommand.ApplySwitch;
         ExampleCheckCommand.Stop();
+        ShowLambdaPopupCommand.SettingsSaved -= FormulaBarCommand.ApplySwitch;
+        FormulaBarCommand.Stop();
         Dispose();
     }
 

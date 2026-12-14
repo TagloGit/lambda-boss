@@ -1,0 +1,52 @@
+namespace LambdaBoss.FormulaBar.Editor;
+
+/// <summary>A screen rectangle in physical pixels (what Win32 gives and takes).</summary>
+internal readonly record struct PixelRect(int Left, int Top, int Width, int Height)
+{
+    public int Right => Left + Width;
+    public int Bottom => Top + Height;
+    public bool IsEmpty => Width <= 0 || Height <= 0;
+}
+
+/// <summary>
+///     Where the docked overlay goes (spec 0023, P1): over the formula bar's <c>EXCEL&lt;</c> window,
+///     as wide as it, at least as tall, and taller while editing a long formula (it grows downward,
+///     over the sheet). Win32 rects are physical pixels and WPF lays out in DIPs: the scale is the
+///     window's DPI over 96. Pure.
+/// </summary>
+internal static class OverlayGeometry
+{
+    /// <summary>Lines the overlay grows to while editing before it scrolls.</summary>
+    public const int MaxEditLines = 15;
+
+    /// <summary>DIPs to physical pixels, rounded up so content is never clipped.</summary>
+    public static int ToPixels(double dips, double scale) => (int)Math.Ceiling(dips * scale - 0.001);
+
+    /// <summary>Physical pixels to DIPs.</summary>
+    public static double ToDips(int pixels, double scale) => scale <= 0 ? pixels : pixels / scale;
+
+    /// <summary>
+    ///     The editor's height in DIPs for <paramref name="lineCount"/> lines, capped at
+    ///     <see cref="MaxEditLines"/>, plus the space the window adds around the text and the panels
+    ///     under it (<paramref name="extraDips"/>).
+    /// </summary>
+    public static double ContentHeight(int lineCount, double lineHeight, double extraDips) =>
+        Math.Max(1, Math.Min(lineCount, MaxEditLines)) * lineHeight + extraDips;
+
+    /// <summary>
+    ///     The docked overlay's rect: the bar's left, top and width, and the taller of the bar and
+    ///     <paramref name="contentDips"/> (when growing), kept above <paramref name="screenBottom"/>.
+    /// </summary>
+    public static PixelRect Docked(PixelRect bar, double contentDips, double scale, bool grow, int screenBottom)
+    {
+        var height = bar.Height;
+        if (grow)
+        {
+            height = Math.Max(height, ToPixels(contentDips, scale));
+            if (screenBottom > bar.Top)
+                height = Math.Min(height, Math.Max(bar.Height, screenBottom - bar.Top));
+        }
+
+        return new PixelRect(bar.Left, bar.Top, bar.Width, height);
+    }
+}
