@@ -63,33 +63,121 @@ internal static class SubExpressionBuilder
     ///     Values for <c>LAMBDA</c> parameters (name → expression text), e.g. from a fold stepper. A
     ///     parameter the evaluated node needs and that isn't here refuses.
     /// </param>
+    /// <param name="bindingsAt">
+    ///     Values for <c>LAMBDA</c> parameters by the parameter's position in
+    ///     <paramref name="formula" /> (the start of its name), which win over
+    ///     <paramref name="extraBindings" />: an inner LAMBDA reusing an outer parameter's name
+    ///     still gets its own value (the fold stepper's nested folds).
+    /// </param>
     public static SubExpression Build(
         string formula,
         int start,
         int end,
         string sheetName,
-        IReadOnlyDictionary<string, string>? extraBindings = null)
+        IReadOnlyDictionary<string, string>? extraBindings = null,
+        IReadOnlyDictionary<int, string>? bindingsAt = null)
     {
-        if (string.IsNullOrWhiteSpace(formula))
-            return SubExpression.Refuse("There is no formula to evaluate.");
+        if (!TryParse(formula, out var ast, out var refusal))
+            return refusal!;
 
-        FormulaAst ast;
+        var target = Resolve(ast!, formula, start, end);
+        if (target is null)
+            return SubExpression.Refuse(SelectWholeExpression);
+
+        return Assemble(formula, ast!, target, null, sheetName, extraBindings, bindingsAt);
+    }
+
+    /// <summary>
+    ///     Builds the evaluable formula for a free <paramref name="expression" /> (a watch, a fold's
+    ///     steps table) as if it were written at the node <c>[scopeStart, scopeEnd)</c> of
+    ///     <paramref name="formula" /> resolves to: it reads the LET names and LAMBDA parameters in
+    ///     scope there, bound as <see cref="Build" /> binds them. The result's node span is -1.
+    /// </summary>
+    /// <param name="formula">The cell's formula, for scope.</param>
+    /// <param name="scopeStart">Start of the node whose scope the expression is read in.</param>
+    /// <param name="scopeEnd">End (exclusive) of that node.</param>
+    /// <param name="expression">The expression, in the formula's own names (a leading <c>=</c> is dropped).</param>
+    /// <param name="sheetName">As for <see cref="Build" />.</param>
+    /// <param name="extraBindings">As for <see cref="Build" />.</param>
+    /// <param name="bindingsAt">As for <see cref="Build" />.</param>
+    public static SubExpression BuildExpression(
+        string formula,
+        int scopeStart,
+        int scopeEnd,
+        string expression,
+        string sheetName,
+        IReadOnlyDictionary<string, string>? extraBindings = null,
+        IReadOnlyDictionary<int, string>? bindingsAt = null)
+    {
+        if (!TryParse(formula, out var ast, out var refusal))
+            return refusal!;
+
+        var text = (expression ?? "").Trim();
+        if (text.StartsWith("=", StringComparison.Ordinal))
+            text = text.Substring(1).Trim();
+        if (text.Length == 0)
+            return SubExpression.Refuse("There is no expression to evaluate.");
+
+        FormulaNode root;
+        try
+        {
+            root = FormulaParser.Parse(text).Root;
+        }
+        catch (FormatException ex)
+        {
+            return SubExpression.Refuse(
+                "The expression isn't complete (check its brackets and quotes): " + ex.Message);
+        }
+
+        var scope = Resolve(ast!, formula, scopeStart, scopeEnd);
+        if (scope is null)
+            return SubExpression.Refuse(SelectWholeExpression);
+
+        return Assemble(formula, ast!, scope, new FreeExpression(text, root), sheetName, extraBindings,
+            bindingsAt);
+    }
+
+    private static bool TryParse(string formula, out FormulaAst? ast, out SubExpression? refusal)
+    {
+        ast = null;
+        refusal = null;
+        if (string.IsNullOrWhiteSpace(formula))
+        {
+            refusal = SubExpression.Refuse("There is no formula to evaluate.");
+            return false;
+        }
+
         try
         {
             ast = FormulaParser.Parse(formula);
+            return true;
         }
         catch (FormatException ex)
         {
             // Excel's Formula2 would silently "fix" an unbalanced formula and evaluate something
             // the user didn't write, so a formula that doesn't parse is refused here.
-            return SubExpression.Refuse(
+            refusal = SubExpression.Refuse(
                 "The formula isn't complete (check its brackets and quotes): " + ex.Message);
+            return false;
         }
+    }
 
-        var target = Resolve(ast, formula, start, end);
-        if (target is null)
-            return SubExpression.Refuse(SelectWholeExpression);
+    /// <summary>A free expression's text and parse, evaluated in a node's scope.</summary>
+    private sealed record FreeExpression(string Text, FormulaNode Root);
 
+    /// <summary>
+    ///     The evaluable formula for <paramref name="target" /> (or for <paramref name="free" />, read
+    ///     in <paramref name="target" />'s scope).
+    /// </summary>
+    private static SubExpression Assemble(
+        string formula,
+        FormulaAst ast,
+        FormulaNode target,
+        FreeExpression? free,
+        string sheetName,
+        IReadOnlyDictionary<string, string>? extraBindings,
+        IReadOnlyDictionary<int, string>? bindingsAt)
+    {
         var extras = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (extraBindings is not null)
             foreach (var (name, value) in extraBindings)
@@ -118,7 +206,7 @@ internal static class SubExpressionBuilder
                 {
                     // The node is a LET name itself: show the value it's bound to.
                     upTo = index / 2 + 1;
-                    if (child == target && NameOf(child) is { } n)
+                    if (free is null && child == target && NameOf(child) is { } n)
                         selfName = n;
                 }
 
@@ -131,16 +219,19 @@ internal static class SubExpressionBuilder
             else if (StateStepParser.IsNamed(call.Name, "LAMBDA") && args.Count > 0)
             {
                 var isBody = index == args.Count - 1;
-                if (!isBody && child == target && NameOf(child) is { } p)
+                if (free is null && !isBody && child == target && NameOf(child) is { } p)
                     selfName = p.Trim('[', ']');
 
                 foreach (var param in args.Take(args.Count - 1))
                 {
                     if (NameOf(param) is not { } raw) continue;
                     var name = raw.Trim('[', ']');
-                    entries.Add(extras.TryGetValue(name, out var value)
-                        ? ScopeEntry.Extra(name, value)
-                        : ScopeEntry.Unbound(name));
+                    if (bindingsAt is not null && bindingsAt.TryGetValue(param.Start, out var at))
+                        entries.Add(ScopeEntry.Extra(name, at));
+                    else if (extras.TryGetValue(name, out var value))
+                        entries.Add(ScopeEntry.Extra(name, value));
+                    else
+                        entries.Add(ScopeEntry.Unbound(name));
                 }
             }
         }
@@ -149,9 +240,11 @@ internal static class SubExpressionBuilder
         // call reads a LET binding (it can hold a LAMBDA) and a parameter (it can be passed one),
         // except that a call spelled like a built-in in another case is the built-in: N(…) inside
         // LAMBDA(n, …) is N, while n(…) or fn(…) call the parameter.
-        var needed = selfName is not null
-            ? new Reads(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selfName })
-            : FreeReads(target);
+        var needed = free is not null
+            ? FreeReads(free.Root)
+            : selfName is not null
+                ? new Reads(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selfName })
+                : FreeReads(target);
         var kept = new List<int>();
         for (var i = entries.Count - 1; i >= 0; i--)
         {
@@ -174,11 +267,13 @@ internal static class SubExpressionBuilder
         // LET(d, D:D, …) the D:D is still column D. Each value sees the names bound before it.
         var prefix = SheetPrefix(sheetName);
         var inScope = entries.Select(e => e.Name).ToList();
-        var expression = selfName ?? Qualify(formula, target, inScope, prefix);
+        var expression = free is not null
+            ? Qualify(free.Text, free.Root, inScope, prefix)
+            : selfName ?? Qualify(formula, target, inScope, prefix);
 
-        var readName = selfName ?? NameOf(target);
+        var readName = free is not null ? NameOf(free.Root) : selfName ?? NameOf(target);
         var keptEntries = kept.Select(i => entries[i]).ToList();
-        var isFunction = IsLambdaCall(target)
+        var isFunction = IsLambdaCall(free?.Root ?? target)
                          || (readName is not null && BindingOf(keptEntries, readName) is { } bound && bound.IsLambda());
 
         var sb = new StringBuilder("=");
@@ -204,7 +299,9 @@ internal static class SubExpressionBuilder
         sb.Append(expression);
         sb.Append(')', open);
 
-        return new SubExpression(sb.ToString(), target.Start, target.End, null, isFunction, expression);
+        return free is not null
+            ? new SubExpression(sb.ToString(), -1, -1, null, isFunction, expression)
+            : new SubExpression(sb.ToString(), target.Start, target.End, null, isFunction, expression);
     }
 
     // ------------------------------------------------------------ resolving the selection

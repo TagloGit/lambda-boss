@@ -95,6 +95,13 @@ internal sealed class FormulaBarResults
         UpdateErrorBar();
     }
 
+    /// <summary>
+    ///     Shows the card for <c>[start, end)</c> of <paramref name="formula" />, a text other than the
+    ///     editor's (a chain link's nested form, #25), evaluated in that text's LET scope.
+    /// </summary>
+    public void EvaluateIn(string formula, int start, int end) =>
+        Evaluate(new EvalTarget(formula, start, end), auto: false);
+
     // ------------------------------------------------------------ gestures
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
