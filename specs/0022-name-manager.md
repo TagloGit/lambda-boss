@@ -129,8 +129,9 @@ below isn't in the name."
 - **Several areas** (Ctrl-selected): fixed reference only, no dynamic form.
 - **Protected sheet**: `Names.Add` works through COM where the dialog won't open (to prove in
   the VM). Protected workbook structure: refused with Excel's message.
-- **Undo**: a COM write clears Excel's undo stack (the Name Box's own define may too: a probe item).
-  The box's action is one step in the add-in's own name undo (below).
+- **Undo**: a new name (`Names.Add`) clears Excel's undo stack; a Replace (`RefersTo`) keeps it on
+  the Beta build (see "Phase 1 probe results"). The box's action is also one step in the add-in's
+  own name undo (below).
 
 **How it's built.** OnKey command (Ready mode only; a selection is a Ready-mode thing). Reads
 `Selection`, `Range.SpillParent` / `SpillingToRange` on the anchor (the probe spec 0010 proved),
@@ -146,14 +147,9 @@ click or keystroke that moves the selection, the name is rewritten to `=$A$1#` a
 says `downs → =Case!$E$2# (was $E$2:$E$251)`. A Table column's whole data body becomes `=j[Down]`
 the same way. Anything else is left as it was.
 
-**The undo cost decides the default.** The rewrite is a COM write, and a COM write clears Excel's
-undo stack: done silently, it would wipe Tim's Ctrl+Z history for his recent cell edits with no key
-pressed. The phase 1 probe settles which applies:
-- **If the Name Box define already clears undo** (likely, since defining a name is not undoable in
-  Excel), the rewrite loses nothing more and runs silently as above.
-- **If it doesn't**, the guard only nudges: the status bar says `downs is fixed; Ctrl+Shift+N
-  makes it E2#`, and Ctrl+Shift+N with the same selection re-points the name just made (job 1's
-  Replace) in one key.
+**Undo.** Settled by Tim (decision 2: rewrite silently) and by the probe: on the Beta build a
+`Name.RefersTo` write is itself one undo step and keeps Excel's stack, so Ctrl+Z after a rewrite
+puts the fixed range back (see "Phase 1 probe results"; to re-prove from inside the add-in).
 
 **Edge cases.**
 - **Only the Name Box's signature is acted on**: a *new* name whose RefersTo equals the current
@@ -283,7 +279,8 @@ cells and refuse unless there are none. Low value; last.
 
 ### The add-in's name undo
 
-COM writes clear Excel's undo stack, so Ctrl+Z after any of the above undoes nothing of Excel's.
+A new name (`Names.Add`) and a LET rename (a cell write) clear Excel's undo stack; on the Beta
+build a re-point or rename does not (see "Phase 1 probe results"), but other channels may.
 The add-in keeps its own list of name operations this session (define, re-point, rename, delete,
 guard rewrite) with the before state. **Ctrl+Z inside the box or window**, and a `Names: undo`
 popup command, reverses the last one. In phase 1 the naming box closes on Enter and the guard has
@@ -337,6 +334,10 @@ was; then each key end to end on a case workbook.
 Excel Beta Channel, build 16.0.20808.20006, in the VM, no add-in loaded. Scripts and how to
 run them: `scripts/vm-probes/0022-names/`.
 
+Every result below drives Excel from outside, by COM from PowerShell; the add-in writes from
+inside Excel, in a macro context. The undo rows are re-proved from inside the add-in before the
+guard ships.
+
 | Question | Result |
 |---|---|
 | What the Name Box writes for a selected spill | `=Case!$A$1:$A$10`, fixed (seen). The anchor alone: `=Case!$A$1` |
@@ -345,16 +346,17 @@ run them: `scripts/vm-probes/0022-names/`.
 | Does a COM `Names.Add` clear Excel's undo | **Yes**: nothing before it can be undone |
 | Does a COM `Name.RefersTo` write clear it | **No**: it is itself one undo step (Ctrl+Z puts the old RefersTo back), and the edits before it stay undoable |
 | Does a COM `Name.Name` rename clear it | **No**: also one undo step, the stack kept |
-| What `Name.Name` follows | Cell formulas on every sheet, other names, LAMBDA bodies, conditional formatting, data validation (all seen). A chart series keeps its values (10 points after the rename) but its `Formula` reads empty through COM, so whether it shows the new name is unproven. `INDIRECT("mp")` is not followed (`#REF!`) |
+| What `Name.Name` follows | Cell formulas on every sheet, a name's LAMBDA body (`fmp`; a plain formula name was not tested), conditional formatting, data validation (all seen). A chart series keeps its values (10 points after the rename, `probe3.ps1`) but its `Formula` reads empty through COM, so whether it shows the new name is unproven. `INDIRECT("mp")` is not followed (`#REF!`) |
 | Scope-aware | Yes: a LET name or LAMBDA parameter spelled like the name is left alone (`LET(mp,5,mp+1)`, `LAMBDA(mp,mp*2)`) |
-| Does Excel guard capture | **No**: renaming `map` to `y` turned `=LET(y,1,map+y)` into `=LET(y,1,y+y)` (an error). The add-in's capture check is needed |
+| Does Excel guard capture | **No**: renaming `map` to `y` turned `=LET(y,1,map+y)` into `=LET(y,1,y+y)`: the formula silently stops reading the name. The add-in's capture check is needed |
 | Rename to a taken name or a cell-like name | **Silently ignored**: no error, the name unchanged. The add-in must check first and confirm after |
 | Rename to a function name | **Allowed** (`XLOOKUP`, `SUM`). The add-in refuses it |
-| Sheet-scoped rename | `Name.Name = "place"` on `Other!loc` gives `Other!place`, formulas follow |
+| Sheet-scoped rename | `Name.Name = "place"` on `Other!loc` gives `Other!place`, formulas follow. A workbook name of the same spelling alongside was not tested with a valid name |
 | Protected sheet | `Names.Add` and rename both work |
 | Protected workbook structure | `Names.Add` works; rename fails with an error |
 | Defining over a taken name with `Names.Add` | Re-points it (but clears undo, so Replace sets `RefersTo` instead) |
 | Ctrl+Shift+N, Ctrl+Shift+R | Free: nothing happens in native Excel. Ctrl+F3 opens Name Manager |
+| Selection change after a Name Box define | Not probed by script (it needs an event sink): proved with the add-in's guard in the VM |
 
 **What changes for the build.**
 - **The guard rewrites with `Name.RefersTo`**, which keeps Excel's undo: Ctrl+Z after a guard

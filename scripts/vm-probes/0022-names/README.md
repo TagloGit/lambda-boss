@@ -10,11 +10,13 @@ every key meets native Excel. Each script runs in the logged-in session
   capture, protection, free keys.
 - `probe2.ps1`: the spill anchor alone, rename to cell-like / function / taken names, a
   rename into a LET's name as a call.
+- `probe3.ps1`: a chart series after a rename (point count). Its undo section lost keyboard
+  focus (the first typed cell never landed) and its sheet rename used `loc2`: ignore both.
 - `probe4.ps1`: undo, step by step, with an edit under and over each name write; a
   sheet-scoped rename.
 
 **Mind the cell-like names.** `sp1`, `mp2`, `cm2` and `loc2` are cell addresses (columns SP,
-MP, CM, LOC exist): the first pass used them by mistake and those rows say so. The results
-below come from the runs with valid names.
+MP, CM, LOC exist): the first pass used them by mistake, and its output does not mark them.
+Every result in the spec comes from a run with valid names.
 
 The results are recorded in [spec 0022, "Phase 1 probe results"](../../../specs/0022-name-manager.md#phase-1-probe-results-14-dec-2026).
