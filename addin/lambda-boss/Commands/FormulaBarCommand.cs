@@ -544,7 +544,7 @@ internal static class FormulaBarCommand
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
-    private static void OnCommitRequested(string text, SourceCell source) =>
+    private static void OnCommitRequested(string text, SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             _ownSelection = true;
@@ -572,6 +572,7 @@ internal static class FormulaBarCommand
 
                 string stored = CellText(cell);
                 Post(o => o.CommitSucceeded(stored));
+                MoveAfterEnter(cell, move);
             }
             catch (Exception ex)
             {
@@ -585,14 +586,17 @@ internal static class FormulaBarCommand
             }
         });
 
-    private static void OnCancelRequested(SourceCell source) =>
+    private static void OnCancelRequested(SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             _ownSelection = true;
             try
             {
                 if (Resolve(source) is { } cell)
+                {
                     SelectIfMoved(cell, source);
+                    MoveAfterEnter(cell, move);
+                }
             }
             catch (Exception ex)
             {
@@ -603,6 +607,84 @@ internal static class FormulaBarCommand
                 _ownSelection = false;
             }
         });
+
+    // Excel's XlDirection values (MoveAfterReturnDirection).
+    internal const int XlDown = -4121;
+    internal const int XlUp = -4162;
+    internal const int XlToRight = -4161;
+    internal const int XlToLeft = -4159;
+
+    /// <summary>
+    ///     The step Enter takes from the written cell (rows, columns): Excel's own
+    ///     <c>MoveAfterReturn</c> / <c>MoveAfterReturnDirection</c>, reversed for Shift+Enter; none
+    ///     for <see cref="CommitMove.Stay"/> or when Excel's option is off. Pure.
+    /// </summary>
+    internal static (int Rows, int Columns) EnterStep(CommitMove move, bool excelMoves, int direction)
+    {
+        if (move == CommitMove.Stay || !excelMoves)
+            return (0, 0);
+        var (r, c) = direction switch
+        {
+            XlUp => (-1, 0),
+            XlToRight => (0, 1),
+            XlToLeft => (0, -1),
+            _ => (1, 0)
+        };
+        return move == CommitMove.Previous ? (-r, -c) : (r, c);
+    }
+
+    /// <summary>
+    ///     After Enter (spec 0023, setting <c>FormulaBarEnterMovesDown</c>): selects the next cell as
+    ///     Excel's Enter would, and shows it. Nothing at the sheet's edge. Macro context, inside
+    ///     <c>_ownSelection</c>.
+    /// </summary>
+    private static void MoveAfterEnter(dynamic cell, CommitMove move)
+    {
+        if (move == CommitMove.Stay)
+            return;
+        object? ws = null;
+        object? next = null;
+        try
+        {
+            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+            bool excelMoves = true;
+            int direction = XlDown;
+            try
+            {
+                excelMoves = (bool)app.MoveAfterReturn;
+                direction = (int)app.MoveAfterReturnDirection;
+            }
+            catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                // Can't read Excel's option: down, as its default.
+            }
+
+            var (dr, dc) = EnterStep(move, excelMoves, direction);
+            if (dr == 0 && dc == 0)
+                return;
+            int row = (int)cell.Row + dr;
+            int col = (int)cell.Column + dc;
+            ws = (object)cell.Worksheet;
+            dynamic sheet = ws;
+            if (row < 1 || col < 1 || row > SheetRows || col > SheetColumns)
+                return;
+            next = (object)sheet.Cells[row, col];
+            ((dynamic)next).Select();
+            ReadActiveCell();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/move after Enter", ex);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(next);
+            HiddenSheetEvaluator.Release(ws);
+        }
+    }
+
+    private const int SheetRows = 1048576;
+    private const int SheetColumns = 16384;
 
     /// <summary>
     ///     What the status strip says when Excel refuses a formula: Excel gives no reason over COM,

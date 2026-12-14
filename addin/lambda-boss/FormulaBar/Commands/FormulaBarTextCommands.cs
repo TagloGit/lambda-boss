@@ -559,7 +559,7 @@ internal sealed class FormulaBarTextCommands
         if (!_overlay.IsEditing)
             return;
         _overlay.SetStatus(null);
-        _overlay.ForwardKey(ForwardedKey.Enter, null);
+        _overlay.RetryCommit();
     }
 
     /// <summary>
