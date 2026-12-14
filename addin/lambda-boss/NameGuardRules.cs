@@ -16,8 +16,10 @@ internal sealed record GuardDecision(GuardAction Action, string? NewRefersTo = n
 /// <summary>
 ///     The Name Box guard's decisions (spec 0022, job 2), with no Excel in them. The guard acts
 ///     only on the Name Box's signature: a <em>new</em> name whose RefersTo is exactly the
-///     selection made before it. Names from Name Manager, VBA, the library loader or this add-in
-///     don't match, so they're never touched.
+///     selection made before it. Names from VBA, the library loader or this add-in don't match.
+///     Formulas &gt; Define Name and Name Manager &gt; New pre-fill Refers To with the selection, so a
+///     name made there with that default on a spill's exact rectangle does match and is rewritten,
+///     as a Name Box name would be (the same intent); one whose range was typed or changed isn't.
 /// </summary>
 internal static class NameGuardRules
 {

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
@@ -95,12 +96,8 @@ internal sealed class NameBoxWindow : Window
 
         _name.TextChanged += (_, _) => Refresh();
         PreviewKeyDown += OnKey;
-        Loaded += (_, _) =>
-        {
-            _name.Focus();
-            Keyboard.Focus(_name);
-            _name.SelectAll();
-        };
+        Loaded += (_, _) => TakeFocus();
+        ContentRendered += (_, _) => TakeFocus();
         // Clicking back into Excel cancels: a box left open would go stale.
         Deactivated += (_, _) =>
         {
@@ -116,6 +113,47 @@ internal sealed class NameBoxWindow : Window
                 SetForegroundWindow(_excelHwnd);
         };
         Refresh();
+    }
+
+    /// <summary>
+    ///     Brings the box to the front and puts the caret in the name, its text selected while it's
+    ///     still the seed. On the first open of a session the window thread is cold and Excel can
+    ///     keep the foreground (seen in the VM), so <see cref="Show(IntPtr, NativeMethods.Rect?, INameBoxModel)" />
+    ///     also retries a few times until the box is active.
+    /// </summary>
+    private void TakeFocus()
+    {
+        if (_closing)
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!IsActive && hwnd != IntPtr.Zero)
+            SetForegroundWindow(hwnd);
+        Activate();
+        _name.Focus();
+        Keyboard.Focus(_name);
+        if (_name.Text == _model.Seed)
+            _name.SelectAll();
+    }
+
+    /// <summary>Retries <see cref="TakeFocus" /> every 150 ms, up to five times, until the box is active.</summary>
+    private void EnsureFocus()
+    {
+        var tries = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        timer.Tick += (_, _) =>
+        {
+            tries++;
+            if (_closing || (IsActive && _name.IsKeyboardFocused) || tries > 5)
+            {
+                timer.Stop();
+                if (tries > 5 && !IsActive)
+                    Logger.Info("Names: the naming box didn't get the foreground");
+                return;
+            }
+
+            TakeFocus();
+        };
+        timer.Start();
     }
 
     private static TextBlock Line(Brush brush, double size) => new()
@@ -202,7 +240,8 @@ internal sealed class NameBoxWindow : Window
                     // Placed again once it has its height (WPF sizes to content on first render).
                     w.ContentRendered += (_, _) => Place(hwnd, excelHwnd, cell);
                     w.Show();
-                    w.Activate();
+                    w.TakeFocus();
+                    w.EnsureFocus();
                 }
                 catch (Exception ex)
                 {

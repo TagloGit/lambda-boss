@@ -10,6 +10,12 @@ namespace LambdaBoss;
 /// </summary>
 internal static class NameDefinitionRules
 {
+    /// <summary>Names Excel's own features use (print settings, the AutoFilter).</summary>
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Print_Area", "Print_Titles", "_FilterDatabase"
+    };
+
     private static readonly Regex A1Shape = new(@"^([A-Za-z]{1,3})([0-9]{1,7})$", RegexOptions.CultureInvariant);
 
     // R, C, RC, R5, C5, R5C, RC5, R5C5: R1C1 forms, which Excel refuses as names in either mode.
@@ -53,6 +59,12 @@ internal static class NameDefinitionRules
         if (string.Equals(n, "t", StringComparison.OrdinalIgnoreCase)
             || string.Equals(n, "n", StringComparison.OrdinalIgnoreCase))
             return ValidationResult.Invalid($"'{n}' is read as {n.ToUpperInvariant()}() when called (lambda-boss#509).");
+
+        if (n.StartsWith("_xl", StringComparison.OrdinalIgnoreCase))
+            return ValidationResult.Invalid($"'{n}' starts with _xl, which Excel keeps for itself.");
+
+        if (Reserved.Contains(n))
+            return ValidationResult.Invalid($"'{n}' is reserved by Excel.");
 
         if (IsCellLike(n))
             return ValidationResult.Invalid($"'{n}' is a cell reference.");

@@ -12,11 +12,14 @@ namespace LambdaBoss.Commands;
 ///     and keeps the selection made before the current one. When the count rises it diffs a
 ///     name → RefersTo snapshot, and a new name whose RefersTo is exactly that previous selection
 ///     (the Name Box's signature) goes to <see cref="NameGuardRules.Decide" />: a spill's exact
-///     rectangle is rewritten to <c>=Sheet!$A$1#</c> with <c>Name.RefersTo</c> (which keeps Excel's
-///     undo, per the phase 1 probe); part of a spill or a column short of its data gets a
-///     status-bar warning. A selection change costs the Names.Count read (plus the workbook lookup
-///     when the sheet changes); the snapshot is read only when the count rises. A workbook's
-///     baseline is taken when it's first seen and never acts.
+///     rectangle is rewritten to <c>=Sheet!$A$1#</c> with <c>Name.RefersTo</c>; part of a spill or a
+///     column short of its data gets a status-bar warning. Written from inside the add-in, the
+///     rewrite clears Excel's undo (seen in the VM, accepted by Tim): the popup's
+///     <c>Names: undo</c> is the way back. Hidden names (<c>Visible = false</c>) are never looked
+///     at. A selection change costs the Names.Count read (plus the workbook lookup when the sheet
+///     changes); the snapshot is read only when the count rises. A workbook's baseline is taken
+///     when it's first seen and never acts. States are found by the Workbook object, not its
+///     FullName, which changes on Save As.
 /// </summary>
 internal static class NameBoxGuard
 {
@@ -36,7 +39,7 @@ internal static class NameBoxGuard
         public Excel.Range? Current { get; set; }
     }
 
-    private static readonly Dictionary<string, BookState> Books = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<BookState> Books = new();
     private static Excel.Application? _app;
     private static object? _lastSheet;
     private static BookState? _lastState;
@@ -110,7 +113,7 @@ internal static class NameBoxGuard
             return;
         try
         {
-            if (Books.TryGetValue(wb.FullName, out var state))
+            if (Find(wb) is { } state)
                 TakeBaseline(state);
         }
         catch (Exception ex)
@@ -122,18 +125,53 @@ internal static class NameBoxGuard
     private static void TakeBaseline(BookState state)
     {
         state.Count = state.Workbook.Names.Count;
-        state.Snapshot = NamesCommand.ReadNames(state.Workbook, includeSystem: true);
+        state.Snapshot = NamesCommand.ReadNames(state.Workbook, includeSystem: true, includeHidden: false);
+    }
+
+    /// <summary>
+    ///     The state for <paramref name="wb" />: by the Workbook object, else by its FullName as it
+    ///     is now (both read live, so Save As doesn't lose it). Null when it hasn't been seen.
+    /// </summary>
+    private static BookState? Find(Excel.Workbook wb)
+    {
+        foreach (var s in Books)
+            if (ReferenceEquals(s.Workbook, wb))
+                return s;
+
+        string fullName;
+        try
+        {
+            fullName = wb.FullName;
+        }
+        catch
+        {
+            return null;
+        }
+
+        foreach (var s in Books.ToList())
+        {
+            try
+            {
+                if (string.Equals(s.Workbook.FullName, fullName, StringComparison.OrdinalIgnoreCase))
+                    return s;
+            }
+            catch
+            {
+                Books.Remove(s); // its workbook is closed
+            }
+        }
+
+        return null;
     }
 
     /// <summary>The workbook's state, taking its baseline when it's first seen (which never acts).</summary>
     private static BookState StateFor(Excel.Workbook wb, Excel.Range? selection)
     {
-        var key = wb.FullName;
-        if (Books.TryGetValue(key, out var state))
+        if (Find(wb) is { } state)
             return state;
         state = new BookState(wb, selection);
         TakeBaseline(state);
-        Books[key] = state;
+        Books.Add(state);
         return state;
     }
 
@@ -162,7 +200,8 @@ internal static class NameBoxGuard
         try
         {
             // Closing may yet be cancelled: then the next event takes a fresh baseline.
-            Books.Remove(wb.FullName);
+            if (Find(wb) is { } state)
+                Books.Remove(state);
             _lastSheet = null;
             _lastState = null;
         }
@@ -187,7 +226,7 @@ internal static class NameBoxGuard
                 if (sh is not Excel.Worksheet ws)
                     return;
                 var wb = (Excel.Workbook)ws.Parent;
-                var seen = Books.ContainsKey(wb.FullName);
+                var seen = Find(wb) is not null;
                 state = StateFor(wb, target);
                 _lastSheet = sh;
                 _lastState = state;
@@ -206,7 +245,7 @@ internal static class NameBoxGuard
                 return;
             }
 
-            var after = NamesCommand.ReadNames(state.Workbook, includeSystem: true);
+            var after = NamesCommand.ReadNames(state.Workbook, includeSystem: true, includeHidden: false);
             var added = NameGuardRules.NewNames(state.Snapshot, after);
             state.Snapshot = after;
             state.Count = count;
@@ -269,7 +308,7 @@ internal static class NameBoxGuard
                 return;
             }
 
-            NamesCommand.UndoLog.Record(new NameOp(NameOpKind.GuardRewrite, wb.FullName, fullName, was, actual));
+            NamesCommand.UndoLog.Record(new NameOp(NameOpKind.GuardRewrite, wb.FullName, fullName, was, actual, Book: wb));
             Rebaseline(wb);
             StatusNote.Show(note, 10);
         }

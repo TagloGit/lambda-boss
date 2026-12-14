@@ -233,6 +233,11 @@ public class NameDefinitionRulesTests
     [InlineData("1abc")]
     [InlineData("my name")]
     [InlineData("")]
+    [InlineData("_xlTotal")]
+    [InlineData("_XLfoo")]
+    [InlineData("Print_Area")]
+    [InlineData("print_titles")]
+    [InlineData("_FilterDatabase")]
     public void Validate_RefusesUnusableNames(string name)
     {
         Assert.False(NameDefinitionRules.Validate(name).IsValid);
@@ -526,6 +531,16 @@ public class NameUndoLogTests
         Assert.Null(log.Peek());
         log.Pop(); // empty: nothing happens
         Assert.Equal(0, log.Count);
+    }
+
+    [Fact]
+    public void TheStepCarriesTheWorkbookObject()
+    {
+        var book = new object();
+
+        var step = NameUndoLog.UndoOf(new NameOp(NameOpKind.Define, "Book1", "downs", null, "=j[Down]", Book: book));
+
+        Assert.Same(book, step.Book);
     }
 
     [Fact]

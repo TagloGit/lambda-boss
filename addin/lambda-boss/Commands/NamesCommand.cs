@@ -61,6 +61,20 @@ public static class NamesCommand
         catch (Exception ex)
         {
             Logger.Error("Names.Start", ex);
+            // A key that failed part-way: unbind what was bound, so the next start begins clean.
+            foreach (var key in Registered)
+            {
+                try
+                {
+                    XlCall.Excel(XlCall.xlcOnKey, key.OnKey);
+                }
+                catch (Exception unbind)
+                {
+                    Logger.Error("Names.Start/unbind", unbind);
+                }
+            }
+
+            Registered.Clear();
         }
     }
 
@@ -134,7 +148,8 @@ public static class NamesCommand
             var wb = (Excel.Workbook)ws.Parent;
             var selection = NameSelectionReader.Read(range, forNaming: true);
             var options = NameReferenceRules.Options(selection);
-            var existing = ReadNames(wb, includeSystem: false);
+            // Every name, system and hidden ones too: a name is taken whatever made it.
+            var existing = ReadNames(wb, includeSystem: true);
             var tables = TableNames(wb);
             var library = new HashSet<string>(LambdaHints.Catalog.Names(), StringComparer.OrdinalIgnoreCase);
             var seed = NameDefinitionRules.Suggest(selection, n => NameDefinitionRules.Validate(n, library, tables).IsValid);
@@ -152,7 +167,11 @@ public static class NamesCommand
         }
     }
 
-    /// <summary>Writes the name (Excel's thread). A taken name is re-pointed with RefersTo, which keeps Excel's undo.</summary>
+    /// <summary>
+    ///     Writes the name (Excel's thread). A taken name is re-pointed with <c>Name.RefersTo</c>, a new
+    ///     one made with <c>Names.Add</c>. Either clears Excel's undo when written from the add-in;
+    ///     <c>Names: undo</c> reverses it.
+    /// </summary>
     private static void Define(Excel.Workbook wb, Excel.Worksheet ws, NameCommit commit)
     {
         try
@@ -183,7 +202,7 @@ public static class NamesCommand
             }
 
             var actual = RefersToOf(name) ?? "";
-            UndoLog.Record(new NameOp(kind, wb.FullName, name.Name, old, actual));
+            UndoLog.Record(new NameOp(kind, wb.FullName, name.Name, old, actual, Book: wb));
             NameBoxGuard.Rebaseline(wb);
             var label = A1.SplitNameKey(name.Name).Local;
             var note = NameDefinitionRules.SameRefersTo(actual, commit.RefersTo)
@@ -220,8 +239,7 @@ public static class NamesCommand
             }
 
             var app = (Excel.Application)ExcelDnaUtil.Application;
-            var wb = app.Workbooks.Cast<Excel.Workbook>()
-                .FirstOrDefault(w => string.Equals(w.FullName, step.Workbook, StringComparison.OrdinalIgnoreCase));
+            var wb = WorkbookOf(app, step);
             var (sheet, local) = A1.SplitNameKey(step.FullName);
             var name = wb is null ? null : FindName(wb, sheet, local);
             UndoLog.Pop();
@@ -290,8 +308,34 @@ public static class NamesCommand
         return refersTo as string;
     }
 
-    /// <summary>Every name (<c>Name.Name</c> → RefersTo), system names left out unless asked for.</summary>
-    internal static Dictionary<string, string> ReadNames(Excel.Workbook wb, bool includeSystem)
+    /// <summary>
+    ///     The workbook an undo step belongs to: its Workbook object while that's still open (so
+    ///     Save As doesn't lose it), else an open workbook with the FullName it had then.
+    /// </summary>
+    private static Excel.Workbook? WorkbookOf(Excel.Application app, NameUndoStep step)
+    {
+        if (step.Book is Excel.Workbook book)
+        {
+            try
+            {
+                _ = book.FullName; // throws once the workbook is closed
+                return book;
+            }
+            catch
+            {
+                // Closed: fall back to the name.
+            }
+        }
+
+        return app.Workbooks.Cast<Excel.Workbook>()
+            .FirstOrDefault(w => string.Equals(w.FullName, step.Workbook, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    ///     Every name (<c>Name.Name</c> → RefersTo). System names are left out unless asked for;
+    ///     hidden ones (<c>Visible = false</c>) unless <paramref name="includeHidden" />.
+    /// </summary>
+    internal static Dictionary<string, string> ReadNames(Excel.Workbook wb, bool includeSystem, bool includeHidden = true)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Excel.Name n in wb.Names)
@@ -300,6 +344,8 @@ public static class NamesCommand
             {
                 var full = n.Name;
                 if (!includeSystem && NameGuardRules.IsSystemName(full))
+                    continue;
+                if (!includeHidden && !n.Visible)
                     continue;
                 names[full] = RefersToOf(n) ?? "";
             }

@@ -18,7 +18,9 @@ internal enum NameOpKind
 /// <summary>
 ///     One name change the add-in made. <paramref name="FullName" /> is the name as it is after the
 ///     change (<c>Name.Name</c>: <c>downs</c> or <c>Case!downs</c>); <paramref name="OldFullName" />
-///     is its name before a rename.
+///     is its name before a rename. <paramref name="Book" /> is the Workbook object (the COM side
+///     finds the workbook by it, since <paramref name="Workbook" />, its FullName then, changes on
+///     Save As).
 /// </summary>
 internal sealed record NameOp(
     NameOpKind Kind,
@@ -26,7 +28,8 @@ internal sealed record NameOp(
     string FullName,
     string? OldRefersTo,
     string NewRefersTo,
-    string? OldFullName = null);
+    string? OldFullName = null,
+    object? Book = null);
 
 internal enum NameUndoKind
 {
@@ -46,13 +49,14 @@ internal sealed record NameUndoStep(
     string ExpectedRefersTo,
     string? RefersTo,
     string? NewName,
-    string Description);
+    string Description,
+    object? Book = null);
 
 /// <summary>
 ///     The add-in's own name undo (spec 0022): the name changes made this session, newest last.
 ///     Excel can't undo a COM <c>Names.Add</c>; the popup's <c>Names: undo</c> reverses the last
-///     change here instead. Re-points and rewrites are on Excel's undo too (the phase 1 probe), so
-///     either way back works.
+///     change here instead. A name write made from inside the add-in clears Excel's undo (seen in
+///     the VM), so this is the way back for every change here.
 /// </summary>
 internal sealed class NameUndoLog
 {
@@ -97,12 +101,12 @@ internal sealed class NameUndoLog
     public static NameUndoStep UndoOf(NameOp op) => op.Kind switch
     {
         NameOpKind.Define => new NameUndoStep(NameUndoKind.Delete, op.Workbook, op.FullName, op.NewRefersTo, null, null,
-            $"{op.FullName} deleted (was {op.NewRefersTo})"),
+            $"{op.FullName} deleted (was {op.NewRefersTo})", op.Book),
         NameOpKind.Rename => new NameUndoStep(NameUndoKind.Rename, op.Workbook, op.FullName, op.NewRefersTo, null,
             A1.SplitNameKey(op.OldFullName ?? op.FullName).Local,
-            $"{op.FullName} renamed back to {op.OldFullName}"),
+            $"{op.FullName} renamed back to {op.OldFullName}", op.Book),
         _ => new NameUndoStep(NameUndoKind.SetRefersTo, op.Workbook, op.FullName, op.NewRefersTo, op.OldRefersTo, null,
-            $"{op.FullName} → {op.OldRefersTo} again")
+            $"{op.FullName} → {op.OldRefersTo} again", op.Book)
     };
 
     /// <summary>True when the name is still as the change left it, so undoing it loses nothing.</summary>
