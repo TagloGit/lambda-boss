@@ -85,17 +85,17 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 | 3 | Ghost arguments at any depth | built | #553 | zero-length elements, natives + workbook/library/LET LAMBDAs | ~0.3 |
 | 4 | Result when a call closes | built | #551 | auto on `)` after 300 ms, also on unfinished formulas | with #5 |
 | 5 | Evaluate selection / function name | built | #545, #551 | F9, Ctrl+Click; hidden sheet at the source address; 2–15 ms | 2–5 (replaces F9-and-undo, typed debug cells) |
-| 6 | Pin results | built, unproven | #551 | pins re-find their expression and re-evaluate; not driven in the VM (no UIA handle on the card buttons until #554) | with #5 |
+| 6 | Pin results | built | #551 | pinned `SUM(x)` re-evaluated 45 → 136 after editing `SEQUENCE(3,3)` → `(4,4)` | with #5 |
 | 7 | REDUCE stepper | built | #552, #555 | `‹ k / n ›`; step card shows the body's value | 2–6 (biggest measured cost: stepping folds) |
 | 8 | SCAN stepper | built | #552, #555 | same engine as REDUCE (proven formulas) | with #7 |
 | 9 | MAP stepper | built | #552, #555 | MAP/BYROW/BYCOL/MAKEARRAY too; elements keep cell references | with #7 |
-| 10 | Nested steppers | built, unproven in UI | #552, #555 | engine formulas proven (BYROW 2 / SCAN 3 = 15); UI nesting not yet driven | with #7 |
+| 10 | Nested steppers | built | #552, #555 | BYROW/SCAN: inner 2/2 at outer 1 = 3, outer 2/2 = 10 | with #7 |
 | 11 | Bracket matching | built | #547 | pair highlight, unmatched red | small |
 | 12 | Missing argument by name | built | #553 | red "Missing num_digits" / "Too many arguments" | ~0.2 |
 | 13 | Rename LET name | built | #554 | Ctrl+Shift+R, scope-aware (inner shadowing untouched) | 1–3 when renaming |
 | 14 | Multi-cursor | partial | #554 | Ctrl+D linked editing of whole-token occurrences, pointing replaces all; not true multi-caret | small |
-| 15 | Debugger: Steps + breakpoint | built (Steps); breakpoint unproven | #552, #555 | Steps table one formula; "first step where" / first error | with #7 |
-| 16 | Watches | built, unproven | #552, #555 | engine proven (`hp*10` = 40); panel tab not driven | small |
+| 15 | Debugger: Steps + breakpoint | built | #552, #555 | Steps table one formula; "first step where result>2" jumped to 2/3; First error | with #7 |
+| 16 | Watches | built, partly proven | #552, #555 | engine proven (`hp*10` = 40); tab opens, adding a watch not driven | small |
 | 17 | Errors tab / error origin | built | #551, #555 | innermost failing parts, taken branch only; inside a LAMBDA → stepper's first error | 1–5 (the "#VALUE! everywhere" case) |
 | 18 | Minimap | built, unproven | #554 | text blocks + viewport, from 9 lines | ~0 |
 | 19 | Floating / dockable | built | #547 | Ctrl+Shift+D | ~0 |
@@ -107,7 +107,7 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 | 25 | Value of a chain link | built | #554 | F9 / Ctrl+Click on a link | with #5 |
 | 26 | Chain off a LAMBDA parameter + stepper | built, unproven together | #554, #555 | both parts work; not driven together | with #7 |
 | 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names, else writes as typed | with #23 |
-| 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up / Down | with #23 |
+| 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up proven; Down unit-tested | with #23 |
 | 29 | Pipe slot per function | built, unproven in UI | #549 | TEXTJOIN slot 3; REDUCE/SCAN/FIND/SEARCH 2 (our guess); ghost drops the piped argument | with #23 |
 
 ## Keys
@@ -159,6 +159,9 @@ that reach the grid: text, Backspace, Delete, Enter, Shift+Enter, Esc and Tab go
 Ctrl/Alt shortcuts stay Excel's (see Doubts).
 
 ## Doubts
+
+- EXCEL.EXE sometimes stayed alive after a scripted Quit. With the polish round's shutdown releases, 3/3 Quit cycles after an evaluation exited when the test script also released its own Range/Pane RCWs; runs where the script held them lingered. Most likely the harness, not the add-in, but not proven on a real PC.
+- Mid-edit, the first click on a sheet tab is eaten by Excel (click again, or Ctrl+PgDn).
 
 - Undo: every evaluation is a COM write and clears Excel's undo stack.
 - Volatile functions recalculate on each evaluation; a protected workbook can't take the sheet.
