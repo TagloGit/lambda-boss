@@ -5,6 +5,8 @@ using ExcelDna.Integration;
 
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.Results;
 
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -46,6 +48,9 @@ internal static class FormulaBarCommand
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
     internal static FormulaBarOverlay? Overlay { get; private set; }
 
+    /// <summary>Result cards, pins and error origin in the overlay. Window thread only; null while the switch is off.</summary>
+    internal static FormulaBarResults? Results { get; private set; }
+
     /// <summary>The overlay's dispatcher (the add-in's WPF window thread).</summary>
     internal static Dispatcher? OverlayDispatcher => _dispatcher;
 
@@ -83,6 +88,7 @@ internal static class FormulaBarCommand
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
                         Overlay = overlay;
+                        Results = new FormulaBarResults(overlay);
                         overlay.Start(xlMain);
                     }
                     catch (Exception ex)
@@ -147,6 +153,7 @@ internal static class FormulaBarCommand
         {
             Overlay?.Shutdown();
             Overlay = null;
+            Results = null;
         }));
 
         Logger.Info("FormulaBar: stopped");
@@ -265,6 +272,7 @@ internal static class FormulaBarCommand
     {
         SourceCell? source = null;
         var text = "";
+        string? error = null;
         try
         {
             dynamic? app = _app;
@@ -274,6 +282,8 @@ internal static class FormulaBarCommand
                 dynamic ws = cell.Worksheet;
                 source = new SourceCell((string)ws.Parent.Name, (string)ws.Name, (string)cell.Address(false, false));
                 text = CellText(cell);
+                if ((bool)cell.HasFormula)
+                    error = ErrorOf((object?)cell.Value2);
             }
         }
         catch (Exception ex)
@@ -282,8 +292,15 @@ internal static class FormulaBarCommand
             Logger.Info($"FormulaBar: no active cell ({ex.Message})");
         }
 
-        Post(o => o.ShowCell(source, text));
+        Post(o =>
+        {
+            o.ShowCell(source, text);
+            Results?.SetCellError(source, error);
+        });
     }
+
+    /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
+    internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
     private static string CellText(dynamic cell)

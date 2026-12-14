@@ -112,8 +112,9 @@ internal sealed class FormulaBarOverlay : Window
         };
         Editor.PreviewMouseLeftButtonDown += (_, _) =>
         {
-            // A click enters edit mode; the click itself then places the caret.
-            if (!IsEditing)
+            // A click enters edit mode; the click itself then places the caret. Ctrl+Click evaluates
+            // (FormulaBarResults) without editing.
+            if (!IsEditing && !Results.FormulaBarResults.IsCtrlClick())
                 BeginEdit(null, caretAtEnd: false);
         };
         Editor.TextArea.PreviewKeyDown += OnEditorKeyDown;
@@ -229,6 +230,16 @@ internal sealed class FormulaBarOverlay : Window
         _status.Text = message ?? "";
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         RequestLayout();
+    }
+
+    /// <summary>
+    ///     Outside editing, gives the keyboard back to Excel (after a click on the read-only overlay
+    ///     or a card). Does nothing while editing.
+    /// </summary>
+    public void ReturnFocusToExcel()
+    {
+        if (!IsEditing)
+            FocusExcel();
     }
 
     /// <summary>Re-sizes the docked overlay at once (after the text or <see cref="ExtrasPanel"/> changes).</summary>
@@ -507,6 +518,11 @@ internal sealed class FormulaBarOverlay : Window
             {
                 e.Handled = true;
                 BeginEdit(null, caretAtEnd: true);
+            }
+            else if (key == Key.Escape && mods == ModifierKeys.None)
+            {
+                e.Handled = true;
+                FocusExcel();
             }
 
             return;
