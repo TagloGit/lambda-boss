@@ -15,36 +15,56 @@ namespace LambdaBoss.FormulaBar.Evaluation;
 /// </summary>
 internal static class FormulaEvaluator
 {
+    /// <summary>The refusal when Excel hasn't run the evaluation within <see cref="Timeout" />.</summary>
+    public const string BusyRefusal = "Excel is busy (editing a cell or a dialog is open).";
+
+    /// <summary>How long a queued evaluation may wait for Excel before it's given up.</summary>
+    internal static TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>
     ///     Evaluates the selection <c>[start, end)</c> of <paramref name="formula" /> (a cell's
     ///     <c>Formula2</c> text on <paramref name="sheetName" />). A selection that can't be evaluated
     ///     returns a refusal at once, and a LAMBDA-valued one returns <see cref="EvalResult.IsFunction" />,
     ///     both without touching Excel.
     /// </summary>
+    /// <param name="formula">The cell's formula.</param>
+    /// <param name="start">Selection start (a caret when equal to <paramref name="end" />).</param>
+    /// <param name="end">Selection end, exclusive.</param>
+    /// <param name="sheetName">The source cell's sheet.</param>
+    /// <param name="extraBindings">Values for LAMBDA parameters (see <see cref="SubExpressionBuilder.Build" />).</param>
+    /// <param name="sourceAddress">
+    ///     The source cell's address (<c>C5</c>); the evaluation is written at the same address on the
+    ///     hidden sheet, so position-dependent functions agree. A1 when null.
+    /// </param>
+    /// <param name="workbookName">
+    ///     The source cell's workbook (<c>Workbook.Name</c>), captured by the caller when the formula
+    ///     was read, so a switch of workbook before Excel runs the evaluation doesn't matter. The
+    ///     active workbook at that moment when null.
+    /// </param>
     public static Task<EvalResult> EvaluateAsync(
         string formula,
         int start,
         int end,
         string sheetName,
-        IReadOnlyDictionary<string, string>? extraBindings = null)
+        IReadOnlyDictionary<string, string>? extraBindings = null,
+        string? sourceAddress = null,
+        string? workbookName = null)
     {
-        SubExpression sub;
         try
         {
-            sub = SubExpressionBuilder.Build(formula, start, end, sheetName, extraBindings);
+            var sub = SubExpressionBuilder.Build(formula, start, end, sheetName, extraBindings);
+            if (sub.IsRefused)
+                return Task.FromResult(EvalResult.Refused(sub.Refusal!, null, sub.NodeStart, sub.NodeEnd));
+            if (sub.IsFunctionValued)
+                return Task.FromResult(EvalResult.Function(sub.Formula, sub.NodeStart, sub.NodeEnd));
+
+            return Continue(QueueEvaluation(sub.Formula!, sourceAddress, workbookName), sub);
         }
         catch (Exception ex)
         {
-            Logger.Error("FormulaBar/Build", ex);
+            Logger.Error("FormulaBar/EvaluateAsync", ex);
             return Task.FromResult(EvalResult.Refused("The evaluator failed: " + ex.Message));
         }
-
-        if (sub.IsRefused)
-            return Task.FromResult(EvalResult.Refused(sub.Refusal!, null, sub.NodeStart, sub.NodeEnd));
-        if (sub.IsFunctionValued)
-            return Task.FromResult(EvalResult.Function(sub.Formula, sub.NodeStart, sub.NodeEnd));
-
-        return Continue(QueueEvaluation(sub.Formula!), sub);
 
         static async Task<EvalResult> Continue(Task<EvalResult> task, SubExpression sub) =>
             (await task.ConfigureAwait(false)) with { NodeStart = sub.NodeStart, NodeEnd = sub.NodeEnd };
@@ -52,34 +72,45 @@ internal static class FormulaEvaluator
 
     /// <summary>
     ///     Evaluates a formula the caller built itself (a stepper's), as is: it must already be
-    ///     balanced and sheet-qualified.
+    ///     balanced and sheet-qualified. <paramref name="sourceAddress" /> and
+    ///     <paramref name="workbookName" /> as for <see cref="EvaluateAsync" />.
     /// </summary>
-    public static Task<EvalResult> EvaluateFormulaAsync(string evaluableFormula)
+    public static Task<EvalResult> EvaluateFormulaAsync(string evaluableFormula, string? sourceAddress = null,
+        string? workbookName = null)
     {
-        if (string.IsNullOrWhiteSpace(evaluableFormula))
-            return Task.FromResult(EvalResult.Refused("There is no formula to evaluate."));
         try
         {
-            return QueueEvaluation(evaluableFormula);
+            if (string.IsNullOrWhiteSpace(evaluableFormula))
+                return Task.FromResult(EvalResult.Refused("There is no formula to evaluate."));
+            return QueueEvaluation(evaluableFormula, sourceAddress, workbookName);
         }
         catch (Exception ex)
         {
-            Logger.Error("FormulaBar/Queue", ex);
+            Logger.Error("FormulaBar/EvaluateFormulaAsync", ex);
             return Task.FromResult(EvalResult.Refused("The evaluator failed: " + ex.Message, evaluableFormula));
         }
     }
 
+    /// <summary>
+    ///     Queues the evaluation as a macro and races it against <see cref="Timeout" />. A timed-out
+    ///     evaluation that Excel gets to later is skipped, and its result would be ignored anyway.
+    /// </summary>
     // Kept out of line so the pure paths above never need ExcelDna's runtime (unit tests).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<EvalResult> QueueEvaluation(string formula)
+    private static Task<EvalResult> QueueEvaluation(string formula, string? sourceAddress, string? workbookName)
     {
         var tcs = new TaskCompletionSource<EvalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (tcs.Task.IsCompleted)
+                return; // timed out: the caller has moved on
             try
             {
                 var app = (Excel.Application)ExcelDnaUtil.Application;
-                tcs.TrySetResult(HiddenSheetEvaluator.Evaluate(app.ActiveWorkbook, formula));
+                var wb = FindWorkbook(app, workbookName);
+                tcs.TrySetResult(wb is null
+                    ? EvalResult.Refused($"The workbook {workbookName} isn't open.", formula)
+                    : HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress));
             }
             catch (Exception ex)
             {
@@ -87,6 +118,20 @@ internal static class FormulaEvaluator
                 tcs.TrySetResult(EvalResult.Refused("Excel couldn't evaluate it: " + ex.Message, formula));
             }
         });
+
+        Task.Delay(Timeout).ContinueWith(
+            _ => tcs.TrySetResult(EvalResult.Refused(BusyRefusal, formula)),
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return tcs.Task;
+    }
+
+    private static Excel.Workbook? FindWorkbook(Excel.Application app, string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return app.ActiveWorkbook;
+        foreach (var o in app.Workbooks)
+            if (o is Excel.Workbook wb && string.Equals(wb.Name, name, StringComparison.OrdinalIgnoreCase))
+                return wb;
+        return null;
     }
 }

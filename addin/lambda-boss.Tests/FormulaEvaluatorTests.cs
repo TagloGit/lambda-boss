@@ -41,10 +41,38 @@ public class FormulaEvaluatorTests
     }
 
     [Fact]
+    public async Task NullFormula_IsRefused_NotThrown()
+    {
+        var task = FormulaEvaluator.EvaluateAsync(null!, 0, 0, "Sheet1");
+        Assert.True(task.IsCompleted);
+        Assert.True((await task).IsRefused);
+    }
+
+    [Fact]
     public async Task EmptyFormula_IsRefused()
     {
         var task = FormulaEvaluator.EvaluateFormulaAsync("  ");
         Assert.True(task.IsCompleted);
         Assert.True((await task).IsRefused);
+    }
+}
+
+public class HiddenSheetEvaluatorTests
+{
+    [Theory]
+    [InlineData(null, "A1")]
+    [InlineData("", "A1")]
+    [InlineData("C5", "C5")]
+    [InlineData("$C$5", "C5")]
+    [InlineData("c5", "C5")]
+    [InlineData("Sheet1!$C$5", "C5")]
+    [InlineData("'My Sheet'!D7", "D7")]
+    [InlineData("C5:D6", "C5")]
+    [InlineData("$XFD$1048576", "XFD1048576")]
+    [InlineData("XFE1", "A1")]
+    [InlineData("myName", "A1")]
+    public void CellAddress_IsTheSourceCellOnTheGrid(string? address, string expected)
+    {
+        Assert.Equal(expected, HiddenSheetEvaluator.CellAddress(address));
     }
 }
