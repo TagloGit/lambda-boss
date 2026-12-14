@@ -79,7 +79,7 @@ public class ChainTranspilerTests
     {
         var o = new ChainOptions { IsDefinedName = n => n.Equals("my.sum", StringComparison.OrdinalIgnoreCase) };
         Assert.Null(ChainTranspiler.ToNested("=my.sum*2", o));
-        Assert.Equal("=SUM(my)*2", ChainTranspiler.ToNested("=my.sum*2"));
+        Assert.Equal("=sum(my)*2", ChainTranspiler.ToNested("=my.sum*2")); // link name kept as written
     }
 
     [Fact]
@@ -140,10 +140,17 @@ public class ChainTranspilerTests
     [InlineData("=A1+B1")] // no call
     [InlineData("=LET(x,1,x)")] // LET can't be piped into
     [InlineData("=PI()")]
-    [InlineData("=SUM(my.index)")] // would read back as INDEX(my): refused
     public void ToChain_NothingToChain_ReturnsInputUnchanged(string text)
     {
         Assert.Equal(text, ChainTranspiler.ToChain(text, 1, 1));
+    }
+
+    [Fact]
+    public void ToChain_DottedDefinedName_ChainsOnlyWhenKnown()
+    {
+        var o = new ChainOptions { IsDefinedName = n => n == "my.index" };
+        Assert.Equal("=my.index.SUM", ChainTranspiler.ToChain("=SUM(my.index)", 1, 1, o));
+        Assert.Equal("=SUM(my.index)", ChainTranspiler.ToNested("=my.index.SUM", o));
     }
 
     [Theory]
