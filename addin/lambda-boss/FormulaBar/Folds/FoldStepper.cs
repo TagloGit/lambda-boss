@@ -66,10 +66,12 @@ internal sealed record StepsTable(
 ///     step count, the Steps table, the first step where a condition holds, and watches. The text
 ///     builders are pure; the <c>…Async</c> methods evaluate through the injected evaluator.
 ///     <para>
-///         Order: REDUCE, SCAN and MAP visit an array row by row (row-major), and
-///         <c>TOCOL(arr)</c> (<c>scan_by_column</c> FALSE by default) lists it in the same order, so
-///         step k's element is <c>INDEX(TOCOL(arr), k, 1)</c>. TOCOL keeps blanks as 0 (ignore = 0),
-///         where the fold would pass the blank: the same in arithmetic, not to ISBLANK.
+///         Order: REDUCE, SCAN and MAP visit an array row by row (row-major), so step k's element
+///         is <c>INDEX(arr, INT((k-1)/COLUMNS(arr))+1, MOD(k-1,COLUMNS(arr))+1)</c>. Over a range
+///         the folds pass cell references (VM, 14 Dec: ISREF is TRUE in MAP, REDUCE, SCAN and
+///         BYROW), and INDEX on the argument keeps them, so ISBLANK, ROW and OFFSET see the cell;
+///         TOCOL/CHOOSEROWS would turn them into values. The replayed accumulator indexes the
+///         argument the same way.
 ///     </para>
 ///     <para>
 ///         The binding texts use the fold's own argument texts as written, so LET names and outer
@@ -107,7 +109,14 @@ internal sealed class FoldStepper
 
     /// <summary>
     ///     The values of <paramref name="fold" />'s LAMBDA parameters at step <paramref name="k" />,
-    ///     as formula text in the fold's scope, in parameter order.
+    ///     as formula text in the fold's scope, in parameter order. REDUCE/SCAN's <c>acc</c> is the
+    ///     value going <em>into</em> step k (the fold of the first k-1 elements); the step's own
+    ///     result is the body's value.
+    ///     <para>
+    ///         Elements are taken with INDEX on the argument as written, so over a range they are
+    ///         cell references, as the folds pass them (ISBLANK, ROW, OFFSET see the cell), and over
+    ///         an array they are values.
+    ///     </para>
     /// </summary>
     public static IReadOnlyList<(FoldParameter Parameter, string Text)> BindingsAt(Fold fold, int k)
     {
@@ -134,18 +143,21 @@ internal sealed class FoldStepper
                 var arr = fold.Arrays[0].Text;
                 if (index == 0)
                     return k == 1
-                        ? InitialValue(fold)
-                        // The accumulator going into step k is the fold of the first k-1 elements
-                        // (TAKE with 0 rows is an error: hence step 1's special case).
-                        : $"REDUCE({fold.Initial!.Text},TAKE(TOCOL({arr}),{k1}),{fold.LambdaText})";
-                return index == 1 ? $"INDEX(TOCOL({arr}),{ks},1)" : null;
+                        // An omitted initial value stays omitted: LET(acc,,…) is what the fold sees.
+                        ? fold.Initial!.Text
+                        // The accumulator going into step k: the fold replayed over elements 1..k-1,
+                        // each taken by INDEX so a range's cells stay references.
+                        : $"LET(_fbA,{arr},_fbC,COLUMNS(_fbA),_fbFn,{fold.LambdaText},"
+                          + $"REDUCE({fold.Initial!.Text},SEQUENCE({k1}),LAMBDA(_fbAcc,_fbI,"
+                          + "_fbFn(_fbAcc,INDEX(_fbA,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1)))))";
+                return index == 1 ? ElementAt(arr, k1) : null;
             }
             case FoldKind.Map:
-                return index < fold.Arrays.Count ? $"INDEX(TOCOL({fold.Arrays[index].Text}),{ks},1)" : null;
+                return index < fold.Arrays.Count ? ElementAt(fold.Arrays[index].Text, k1) : null;
             case FoldKind.ByRow:
-                return index == 0 ? $"CHOOSEROWS({fold.Arrays[0].Text},{ks})" : null;
+                return index == 0 ? $"INDEX({fold.Arrays[0].Text},{ks},0)" : null;
             case FoldKind.ByCol:
-                return index == 0 ? $"CHOOSECOLS({fold.Arrays[0].Text},{ks})" : null;
+                return index == 0 ? $"INDEX({fold.Arrays[0].Text},0,{ks})" : null;
             case FoldKind.MakeArray:
             {
                 var cols = fold.ColumnsArgument!.Text;
@@ -162,25 +174,56 @@ internal sealed class FoldStepper
     }
 
     /// <summary>
-    ///     REDUCE/SCAN's initial value as a standalone expression. An omitted one
-    ///     (<c>REDUCE(, arr, fn)</c>) shows as 0, as the fold treats it in arithmetic.
+    ///     Element k of <paramref name="arr" /> in the folds' row-major order, by INDEX on the
+    ///     argument itself (a reference for a range).
     /// </summary>
-    private static string InitialValue(Fold fold) =>
-        fold.Initial is { IsEmpty: false } init ? init.Text : "0";
+    private static string ElementAt(string arr, string k1) =>
+        $"LET(_fbA,{arr},INDEX(_fbA,INT({k1}/COLUMNS(_fbA))+1,MOD({k1},COLUMNS(_fbA))+1))";
+
+    /// <summary>
+    ///     REDUCE/SCAN's initial value as shown in a Steps table cell: an omitted one shows as
+    ///     <c>""</c> (the stepped <c>acc</c> binds it omitted, as the fold does).
+    /// </summary>
+    private static string InitialShown(Fold fold) =>
+        fold.Initial is { IsEmpty: false } init ? init.Text : "\"\"";
 
     /// <summary>
     ///     The step count as formula text in the fold's scope: <c>ROWS(TOCOL(arr))</c> for REDUCE,
-    ///     SCAN and MAP (MAP's first array), <c>ROWS(arr)</c> / <c>COLUMNS(arr)</c> for BYROW / BYCOL,
-    ///     <c>(rows)*(cols)</c> for MAKEARRAY.
+    ///     SCAN and a one-array MAP, <c>ROWS(arr)</c> / <c>COLUMNS(arr)</c> for BYROW / BYCOL,
+    ///     <c>(rows)*(cols)</c> for MAKEARRAY. A MAP over several arrays counts only when they all
+    ///     have the first's shape, else #N/A: Excel broadcasts arrays of other shapes, which the
+    ///     stepper doesn't follow (<see cref="ShapesDiffer" />).
     /// </summary>
     public static string CountExpression(Fold fold) => fold.Kind switch
     {
+        FoldKind.Map when fold.Arrays.Count > 1 => ShapeGuarded(fold, "ROWS(_fbA1)*COLUMNS(_fbA1)"),
         FoldKind.Reduce or FoldKind.Scan or FoldKind.Map => $"ROWS(TOCOL({fold.Arrays[0].Text}))",
         FoldKind.ByRow => $"ROWS({fold.Arrays[0].Text})",
         FoldKind.ByCol => $"COLUMNS({fold.Arrays[0].Text})",
         FoldKind.MakeArray => $"({fold.RowsArgument!.Text})*({fold.ColumnsArgument!.Text})",
         _ => throw new ArgumentOutOfRangeException(nameof(fold))
     };
+
+    /// <summary>The refusal for a MAP whose arrays differ in shape.</summary>
+    public const string ShapesDiffer =
+        "MAP's arrays have different shapes (Excel broadcasts them): the stepper can't step it.";
+
+    /// <summary><c>LET(_fbA1,arr1,_fbA2,arr2,…,IF(same shapes, value, NA()))</c>.</summary>
+    private static string ShapeGuarded(Fold fold, string value)
+    {
+        var sb = new StringBuilder("LET(");
+        var checks = new List<string>();
+        for (var i = 0; i < fold.Arrays.Count; i++)
+        {
+            var a = "_fbA" + (i + 1).ToString(CultureInfo.InvariantCulture);
+            sb.Append(a).Append(',').Append(fold.Arrays[i].Text).Append(',');
+            if (i > 0)
+                checks.Add($"ROWS({a})=ROWS(_fbA1),COLUMNS({a})=COLUMNS(_fbA1)");
+        }
+
+        return sb.Append("IF(AND(").Append(string.Join(",", checks)).Append("),").Append(value).Append(",NA()))")
+            .ToString();
+    }
 
     /// <summary>
     ///     The bindings for every fold in <paramref name="ctx" />, by parameter position (outer folds
@@ -246,8 +289,41 @@ internal sealed class FoldStepper
     public static SubExpression BuildFirstStepWhere(Fold fold, StepCondition condition, FoldContext ctx)
     {
         if (!condition.IsError && string.IsNullOrWhiteSpace(condition.Expression))
-            return SubExpression.Refuse("Write a condition, e.g. acc>100.");
+            return SubExpression.Refuse("Write a condition, e.g. result>100.");
+        if (!condition.IsError && ConditionRefusal(fold, condition.Expression!) is { } why)
+            return SubExpression.Refuse(why);
         return InFoldScope(fold, ctx, FirstStepWhereExpression(fold, condition));
+    }
+
+    /// <summary>
+    ///     Why a breakpoint condition can't be used: it doesn't parse, or it reads a name that isn't
+    ///     a parameter or <c>result</c> (a LET name in the body isn't in the Steps table, and would
+    ///     make every step false rather than fail). Cell references and TRUE/FALSE are fine. Null
+    ///     when it's usable.
+    /// </summary>
+    internal static string? ConditionRefusal(Fold fold, string expression)
+    {
+        FormulaNode root;
+        try
+        {
+            root = FormulaParser.Parse(expression.Trim().TrimStart('=')).Root;
+        }
+        catch (FormatException ex)
+        {
+            return "The condition isn't complete (check its brackets and quotes): " + ex.Message;
+        }
+
+        var headers = StepsHeaders(fold);
+        var allowed = new HashSet<string>(headers, StringComparer.OrdinalIgnoreCase) { "TRUE", "FALSE" };
+        var reads = SubExpressionBuilder.FreeReads(root);
+        var unknown = reads.Names
+            .Where(n => !allowed.Contains(n) && !LetToLambdaBuilder.IsGridCell(n) && !n.Contains('!'))
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+        return unknown is null
+            ? null
+            : $"The condition reads `{unknown}`: a breakpoint can use {string.Join(", ", headers)} "
+              + "(acc is the value going into the step; result is the step's own value).";
     }
 
     /// <summary>
@@ -339,18 +415,22 @@ internal sealed class FoldStepper
     /// <summary>
     ///     The Steps table as one formula in the fold's scope: n × (parameters + 1), at most
     ///     <see cref="MaxSteps" /> rows, each cell one value (an array shows as its ARRAYTOTEXT).
+    ///     Elements are taken by INDEX on the argument as written, as <see cref="BindingsAt" /> takes
+    ///     them, so over a range the LAMBDA sees cell references.
     ///     <list type="bullet">
     ///         <item>
-    ///             REDUCE/SCAN: one SCAN gives every step's result, the accumulator column is the
-    ///             initial value then the results shifted down. SCAN can't carry an array, so when
-    ///             the initial value or step 1's result is one, each row is a REDUCE of the first k
-    ///             elements instead (n² work, but right).
+    ///             REDUCE/SCAN: one SCAN over the argument gives every step's result; the
+    ///             accumulator column is the initial value then the results shifted down. SCAN can't
+    ///             carry an array (#CALC! under calc v2, a nested array under v3), so when the
+    ///             initial value is an array, or any SCAN element is an array or an error, each row
+    ///             replays the fold over its first k elements instead (n² work, but right; a genuine
+    ///             error shows at its own step).
     ///         </item>
     ///         <item>
-    ///             MAP, BYROW, BYCOL, MAKEARRAY: the LAMBDA is called on each step's parameter values
-    ///             (as <see cref="BindingsAt" /> gives them, with k a name), so a body returning an
-    ///             array shows as text rather than #CALC!. BYROW's row and BYCOL's column show as
-    ///             ARRAYTOTEXT (<c>1, 2, 3</c>), or the value when the row is one cell.
+    ///             MAP, BYROW, BYCOL, MAKEARRAY: the LAMBDA is called on each step's parameter values,
+    ///             so a body returning an array shows as text rather than #CALC!. BYROW's row and
+    ///             BYCOL's column show as ARRAYTOTEXT (<c>1, 2, 3</c>), or the value when it is one
+    ///             cell. A MAP over arrays of different shapes is #N/A (<see cref="ShapesDiffer" />).
     ///         </item>
     ///     </list>
     /// </summary>
@@ -363,41 +443,50 @@ internal sealed class FoldStepper
         if (fold.Kind is FoldKind.Reduce or FoldKind.Scan)
         {
             var init = fold.Initial!.Text;
-            var init0 = InitialValue(fold);
-            sb.Append($"_fbIn,TAKE(TOCOL({fold.Arrays[0].Text}),{max}),_fbN,ROWS(_fbIn),")
-                .Append($"_fbFirst,VSTACK({init0}),_fbStep1,VSTACK(REDUCE({init},TAKE(_fbIn,1),_fbFn)),")
-                .Append("IF(OR(ROWS(_fbFirst)*COLUMNS(_fbFirst)>1,ROWS(_fbStep1)*COLUMNS(_fbStep1)>1),")
-                .Append("MAKEARRAY(_fbN,3,LAMBDA(_fbK,_fbC,_fbCell(CHOOSE(_fbC,")
-                .Append($"IF(_fbK=1,{init0},REDUCE({init},TAKE(_fbIn,_fbK-1),_fbFn)),")
-                .Append("INDEX(_fbIn,_fbK,1),")
-                .Append($"REDUCE({init},TAKE(_fbIn,_fbK),_fbFn))))),")
-                .Append($"LET(_fbAcc,SCAN({init},_fbIn,_fbFn),HSTACK(TAKE(VSTACK({init0},_fbAcc),_fbN),_fbIn,_fbAcc))))");
+            var shown = InitialShown(fold);
+            sb.Append($"_fbArr,{fold.Arrays[0].Text},_fbC,COLUMNS(_fbArr),_fbN,MIN(ROWS(TOCOL(_fbArr)),{max}),")
+                .Append("_fbAt,LAMBDA(_fbI,INDEX(_fbArr,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1)),")
+                .Append($"_fbRun,LAMBDA(_fbJ,REDUCE({init},SEQUENCE(_fbJ),LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,_fbAt(_fbI))))),")
+                .Append($"_fbScan,TAKE(TOCOL(SCAN({init},_fbArr,_fbFn)),_fbN),")
+                .Append($"_fbFirst,VSTACK({shown}),")
+                .Append("_fbOk,IFERROR(MAP(_fbScan,LAMBDA(_fbE,LET(_fbW,VSTACK(_fbE),")
+                .Append("AND(ROWS(_fbW)=1,COLUMNS(_fbW)=1,NOT(ISERROR(INDEX(_fbW,1,1))))))),FALSE),")
+                .Append("IF(AND(ROWS(_fbFirst)*COLUMNS(_fbFirst)=1,AND(_fbOk)),")
+                .Append($"HSTACK(TAKE(VSTACK({shown},_fbScan),_fbN),MAP(SEQUENCE(_fbN),LAMBDA(_fbK,_fbCell(_fbAt(_fbK)))),_fbScan),")
+                .Append("MAKEARRAY(_fbN,3,LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,")
+                .Append($"IF(_fbK=1,{shown},_fbRun(_fbK-1)),_fbAt(_fbK),_fbRun(_fbK)))))))");
             return sb.ToString();
         }
 
-        // The arrays once, then the parameters at step _fbK from them.
+        // The arguments once, then the parameters at step _fbK from them.
         var parameters = new List<string>();
         string count;
         switch (fold.Kind)
         {
             case FoldKind.Map:
+                var checks = new List<string>();
                 for (var i = 0; i < fold.Arrays.Count; i++)
                 {
                     var a = "_fbA" + (i + 1).ToString(CultureInfo.InvariantCulture);
-                    sb.Append(a).Append(",TOCOL(").Append(fold.Arrays[i].Text).Append("),");
-                    parameters.Add($"INDEX({a},_fbK,1)");
+                    sb.Append(a).Append(',').Append(fold.Arrays[i].Text).Append(',');
+                    parameters.Add($"INDEX({a},INT((_fbK-1)/_fbC)+1,MOD(_fbK-1,_fbC)+1)");
+                    if (i > 0)
+                        checks.Add($"ROWS({a})=ROWS(_fbA1),COLUMNS({a})=COLUMNS(_fbA1)");
                 }
 
-                count = "ROWS(_fbA1)";
+                sb.Append("_fbC,COLUMNS(_fbA1),");
+                count = checks.Count == 0
+                    ? "ROWS(TOCOL(_fbA1))"
+                    : $"IF(AND({string.Join(",", checks)}),ROWS(_fbA1)*COLUMNS(_fbA1),NA())";
                 break;
             case FoldKind.ByRow:
                 sb.Append("_fbA1,").Append(fold.Arrays[0].Text).Append(',');
-                parameters.Add("CHOOSEROWS(_fbA1,_fbK)");
+                parameters.Add("INDEX(_fbA1,_fbK,0)");
                 count = "ROWS(_fbA1)";
                 break;
             case FoldKind.ByCol:
                 sb.Append("_fbA1,").Append(fold.Arrays[0].Text).Append(',');
-                parameters.Add("CHOOSECOLS(_fbA1,_fbK)");
+                parameters.Add("INDEX(_fbA1,0,_fbK)");
                 count = "COLUMNS(_fbA1)";
                 break;
             case FoldKind.MakeArray:
@@ -413,7 +502,7 @@ internal sealed class FoldStepper
 
         var columns = (parameters.Count + 1).ToString(CultureInfo.InvariantCulture);
         sb.Append($"_fbN,MIN({count},{max}),")
-            .Append($"MAKEARRAY(_fbN,{columns},LAMBDA(_fbK,_fbC,_fbCell(CHOOSE(_fbC,")
+            .Append($"MAKEARRAY(_fbN,{columns},LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,")
             .Append(string.Join(",", parameters))
             .Append(",_fbFn(").Append(string.Join(",", parameters)).Append("))))))");
         return sb.ToString();
@@ -474,6 +563,9 @@ internal sealed class FoldStepper
                 rows.Add(row);
             }
 
+        // A MAP over arrays of different shapes is #N/A by design (CountExpression): say why.
+        if (fold.Kind == FoldKind.Map && fold.Arrays.Count > 1 && result.ErrorText == "#N/A")
+            result = EvalResult.Refused(ShapesDiffer, result.Formula, result.NodeStart, result.NodeEnd);
         return new StepsTable(StepsHeaders(fold), rows, result);
     }
 

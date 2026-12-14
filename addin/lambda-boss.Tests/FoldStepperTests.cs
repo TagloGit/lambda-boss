@@ -33,6 +33,15 @@ public class FoldStepperTests
         return sub.Formula!;
     }
 
+    /// <summary>Element k of <paramref name="arr" />, row-major, by INDEX on the argument (a reference for a range).</summary>
+    private static string E(string arr, int k) =>
+        $"LET(_fbA,{arr},INDEX(_fbA,INT({k - 1}/COLUMNS(_fbA))+1,MOD({k - 1},COLUMNS(_fbA))+1))";
+
+    /// <summary>The accumulator going into step k: the fold replayed over elements 1..k-1.</summary>
+    private static string Acc(string init, string arr, string fn, int k) =>
+        $"LET(_fbA,{arr},_fbC,COLUMNS(_fbA),_fbFn,{fn},REDUCE({init},SEQUENCE({k - 1}),LAMBDA(_fbAcc,_fbI,"
+        + "_fbFn(_fbAcc,INDEX(_fbA,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1)))))";
+
     // ------------------------------------------------------------ bindings per kind
 
     [Fact]
@@ -40,7 +49,8 @@ public class FoldStepperTests
     {
         var fold = Only("=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x))");
         var b = FoldStepper.BindingsAt(fold, 1);
-        Assert.Equal(new[] { "0", "INDEX(TOCOL(A1:A3),1,1)" }, b.Select(p => p.Text));
+        Assert.Equal(new[] { "0", "LET(_fbA,A1:A3,INDEX(_fbA,INT(0/COLUMNS(_fbA))+1,MOD(0,COLUMNS(_fbA))+1))" },
+            b.Select(p => p.Text));
         Assert.Equal(new[] { "acc", "x" }, b.Select(p => p.Parameter.Name));
     }
 
@@ -49,7 +59,12 @@ public class FoldStepperTests
     {
         var fold = Only("=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x))");
         Assert.Equal(
-            new[] { "REDUCE(0,TAKE(TOCOL(A1:A3),2),LAMBDA(acc,x,acc+x))", "INDEX(TOCOL(A1:A3),3,1)" },
+            new[]
+            {
+                "LET(_fbA,A1:A3,_fbC,COLUMNS(_fbA),_fbFn,LAMBDA(acc,x,acc+x),REDUCE(0,SEQUENCE(2),"
+                + "LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,INDEX(_fbA,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1)))))",
+                "LET(_fbA,A1:A3,INDEX(_fbA,INT(2/COLUMNS(_fbA))+1,MOD(2,COLUMNS(_fbA))+1))"
+            },
             FoldStepper.BindingsAt(fold, 3).Select(p => p.Text));
     }
 
@@ -57,32 +72,39 @@ public class FoldStepperTests
     public void Scan_BindsLikeReduce()
     {
         var fold = Only("=SCAN(\"\",A1:A3,LAMBDA(s,c,s&c))");
-        Assert.Equal(
-            new[] { "REDUCE(\"\",TAKE(TOCOL(A1:A3),1),LAMBDA(s,c,s&c))", "INDEX(TOCOL(A1:A3),2,1)" },
+        Assert.Equal(new[] { Acc("\"\"", "A1:A3", "LAMBDA(s,c,s&c)", 2), E("A1:A3", 2) },
             FoldStepper.BindingsAt(fold, 2).Select(p => p.Text));
     }
 
     [Fact]
-    public void Reduce_OmittedInitial_IsZeroAtStepOne_AndOmittedAfter()
+    public void Reduce_OmittedInitial_StaysOmitted()
     {
         var fold = Only("=REDUCE(,A1:A3,LAMBDA(a,x,a+x))");
-        Assert.Equal("0", FoldStepper.BindingsAt(fold, 1)[0].Text);
-        Assert.Equal("REDUCE(,TAKE(TOCOL(A1:A3),1),LAMBDA(a,x,a+x))", FoldStepper.BindingsAt(fold, 2)[0].Text);
+        Assert.Equal("", FoldStepper.BindingsAt(fold, 1)[0].Text);
+        Assert.Equal(Acc("", "A1:A3", "LAMBDA(a,x,a+x)", 2), FoldStepper.BindingsAt(fold, 2)[0].Text);
+    }
+
+    [Fact]
+    public void Reduce_OmittedInitial_BindsAnOmittedLetValue()
+    {
+        const string formula = "=REDUCE(,{\"a\";\"b\"},LAMBDA(a,x,a&x))";
+        // LET(a,,…) is accepted (VM, 14 Dec): a & "a" = "a", as the fold's own step 1
+        Assert.Equal("=LET(a,,x," + E("{\"a\";\"b\"}", 1) + ",a&x)", AtStep(formula, "a&x", (Only(formula), 1)));
     }
 
     [Fact]
     public void Map_BindsEachParameterToItsArraysElement()
     {
         var fold = Only("=MAP(A1:A3,B1:B3,LAMBDA(a,b,a*b))");
-        Assert.Equal(new[] { "INDEX(TOCOL(A1:A3),2,1)", "INDEX(TOCOL(B1:B3),2,1)" },
-            FoldStepper.BindingsAt(fold, 2).Select(p => p.Text));
+        Assert.Equal(new[] { E("A1:A3", 2), E("B1:B3", 2) }, FoldStepper.BindingsAt(fold, 2).Select(p => p.Text));
     }
 
     [Fact]
     public void ByRow_And_ByCol_BindTheRowOrColumn()
     {
-        Assert.Equal("CHOOSEROWS(A1:C2,2)", FoldStepper.BindingsAt(Only("=BYROW(A1:C2,LAMBDA(r,SUM(r)))"), 2)[0].Text);
-        Assert.Equal("CHOOSECOLS(A1:C2,3)", FoldStepper.BindingsAt(Only("=BYCOL(A1:C2,LAMBDA(c,SUM(c)))"), 3)[0].Text);
+        // INDEX keeps a range's row a reference (CHOOSEROWS would make it values).
+        Assert.Equal("INDEX(A1:C2,2,0)", FoldStepper.BindingsAt(Only("=BYROW(A1:C2,LAMBDA(r,SUM(r)))"), 2)[0].Text);
+        Assert.Equal("INDEX(A1:C2,0,3)", FoldStepper.BindingsAt(Only("=BYCOL(A1:C2,LAMBDA(c,SUM(c)))"), 3)[0].Text);
     }
 
     [Fact]
@@ -103,7 +125,9 @@ public class FoldStepperTests
     [Theory]
     [InlineData("=REDUCE(0,A1:A3,LAMBDA(a,x,a+x))", "ROWS(TOCOL(A1:A3))")]
     [InlineData("=SCAN(0,A1:C2,LAMBDA(a,x,a+x))", "ROWS(TOCOL(A1:C2))")]
-    [InlineData("=MAP(A1:A3,B1:B3,LAMBDA(a,b,a*b))", "ROWS(TOCOL(A1:A3))")]
+    [InlineData("=MAP(A1:A3,LAMBDA(a,a))", "ROWS(TOCOL(A1:A3))")]
+    [InlineData("=MAP(A1:A3,B1:B3,LAMBDA(a,b,a*b))",
+        "LET(_fbA1,A1:A3,_fbA2,B1:B3,IF(AND(ROWS(_fbA2)=ROWS(_fbA1),COLUMNS(_fbA2)=COLUMNS(_fbA1)),ROWS(_fbA1)*COLUMNS(_fbA1),NA()))")]
     [InlineData("=BYROW(A1:C2,LAMBDA(r,SUM(r)))", "ROWS(A1:C2)")]
     [InlineData("=BYCOL(A1:C2,LAMBDA(c,SUM(c)))", "COLUMNS(A1:C2)")]
     [InlineData("=MAKEARRAY(2,3,LAMBDA(r,c,r*c))", "(2)*(3)")]
@@ -120,10 +144,12 @@ public class FoldStepperTests
         const string formula = "=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x))";
         // acc = 1+2 = 3, x = 3: 6
         Assert.Equal(
-            "=LET(acc,REDUCE(0,TAKE(TOCOL(Sheet1!A1:A3),2),LAMBDA(acc,x,acc+x)),x,INDEX(TOCOL(Sheet1!A1:A3),3,1),acc+x)",
+            "=LET(acc,LET(_fbA,Sheet1!A1:A3,_fbC,COLUMNS(_fbA),_fbFn,LAMBDA(acc,x,acc+x),REDUCE(0,SEQUENCE(2),"
+            + "LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,INDEX(_fbA,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1))))),"
+            + "x,LET(_fbA,Sheet1!A1:A3,INDEX(_fbA,INT(2/COLUMNS(_fbA))+1,MOD(2,COLUMNS(_fbA))+1)),acc+x)",
             AtStep(formula, "acc+x", (Only(formula), 3)));
         // Step 1: 0 + 1 = 1
-        Assert.Equal("=LET(acc,0,x,INDEX(TOCOL(Sheet1!A1:A3),1,1),acc+x)",
+        Assert.Equal("=LET(acc,0,x," + E("Sheet1!A1:A3", 1) + ",acc+x)",
             AtStep(formula, "acc+x", (Only(formula), 1)));
     }
 
@@ -132,7 +158,7 @@ public class FoldStepperTests
     {
         const string formula = "=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x*2))";
         // x = 2: 4
-        Assert.Equal("=LET(x,INDEX(TOCOL(Sheet1!A1:A3),2,1),x*2)", AtStep(formula, "x*2", (Only(formula), 2)));
+        Assert.Equal("=LET(x," + E("Sheet1!A1:A3", 2) + ",x*2)", AtStep(formula, "x*2", (Only(formula), 2)));
     }
 
     [Fact]
@@ -140,7 +166,7 @@ public class FoldStepperTests
     {
         const string formula = "=MAP(A1:A3,B1:B3,LAMBDA(a,b,a*b))";
         // 2 * 20 = 40
-        Assert.Equal("=LET(a,INDEX(TOCOL(Sheet1!A1:A3),2,1),b,INDEX(TOCOL(Sheet1!B1:B3),2,1),a*b)",
+        Assert.Equal("=LET(a," + E("Sheet1!A1:A3", 2) + ",b," + E("Sheet1!B1:B3", 2) + ",a*b)",
             AtStep(formula, "a*b", (Only(formula), 2)));
     }
 
@@ -149,7 +175,7 @@ public class FoldStepperTests
     {
         const string formula = "=BYCOL(A1:C2,LAMBDA(c,SUM(c)))";
         // 2 + 5 = 7
-        Assert.Equal("=LET(c,CHOOSECOLS(Sheet1!A1:C2,2),SUM(c))", AtStep(formula, "SUM(c)", (Only(formula), 2)));
+        Assert.Equal("=LET(c,INDEX(Sheet1!A1:C2,0,2),SUM(c))", AtStep(formula, "SUM(c)", (Only(formula), 2)));
     }
 
     [Fact]
@@ -166,7 +192,7 @@ public class FoldStepperTests
         const string formula = "=LET(d,A1:A3,REDUCE(10,d,LAMBDA(a,x,a+x)))";
         // a = 10+1 = 11, x = 2: 13
         Assert.Equal(
-            "=LET(d,Sheet1!A1:A3,a,REDUCE(10,TAKE(TOCOL(d),1),LAMBDA(a,x,a+x)),x,INDEX(TOCOL(d),2,1),a+x)",
+            "=LET(d,Sheet1!A1:A3,a," + Acc("10", "d", "LAMBDA(a,x,a+x)", 2) + ",x," + E("d", 2) + ",a+x)",
             AtStep(formula, "a+x", (Only(formula), 2)));
     }
 
@@ -176,7 +202,7 @@ public class FoldStepperTests
         const string formula = "=LET(d,A1:A3,f,LAMBDA(a,x,a+x),REDUCE(10,d,f))";
         // 13, as inline
         Assert.Equal(
-            "=LET(d,Sheet1!A1:A3,a,REDUCE(10,TAKE(TOCOL(d),1),LAMBDA(a,x,a+x)),x,INDEX(TOCOL(d),2,1),a+x)",
+            "=LET(d,Sheet1!A1:A3,a," + Acc("10", "d", "LAMBDA(a,x,a+x)", 2) + ",x," + E("d", 2) + ",a+x)",
             AtStep(formula, "a+x", (Only(formula), 2)));
     }
 
@@ -187,7 +213,7 @@ public class FoldStepperTests
         var folds = FoldFinder.Find(formula);
         // Row 2 = 4,5,6; step 3: a = 4+5 = 9, x = 6: 15
         Assert.Equal(
-            "=LET(r,CHOOSEROWS(Sheet1!A1:C2,2),a,REDUCE(0,TAKE(TOCOL(r),2),LAMBDA(a,x,a+x)),x,INDEX(TOCOL(r),3,1),a+x)",
+            "=LET(r,INDEX(Sheet1!A1:C2,2,0),a," + Acc("0", "r", "LAMBDA(a,x,a+x)", 3) + ",x," + E("r", 3) + ",a+x)",
             AtStep(formula, "a+x", (folds[0], 2), (folds[1], 3)));
     }
 
@@ -196,9 +222,9 @@ public class FoldStepperTests
     {
         const string formula = "=BYROW(A1:C2,LAMBDA(x,SUM(SCAN(0,x,LAMBDA(a,x,a+x)))))";
         var folds = FoldFinder.Find(formula);
-        // The inner x's LET opens after a, so INDEX(TOCOL(x)…) reads the row: 9 + 6 = 15
+        // The inner x's LET opens after a, so its INDEX reads the row: 9 + 6 = 15
         Assert.Equal(
-            "=LET(x,CHOOSEROWS(Sheet1!A1:C2,2),a,REDUCE(0,TAKE(TOCOL(x),2),LAMBDA(a,x,a+x)),LET(x,INDEX(TOCOL(x),3,1),a+x))",
+            "=LET(x,INDEX(Sheet1!A1:C2,2,0),a," + Acc("0", "x", "LAMBDA(a,x,a+x)", 3) + ",LET(x," + E("x", 3) + ",a+x))",
             AtStep(formula, "a+x", (folds[0], 2), (folds[1], 3)));
     }
 
@@ -226,8 +252,8 @@ public class FoldStepperTests
         const string formula = "=BYROW(A1:C2,LAMBDA(r,SUM(SCAN(0,r,LAMBDA(a,x,a+x)))))";
         var folds = FoldFinder.Find(formula);
         var map = FoldStepper.ExtraBindings(Ctx(formula, (folds[0], 2), (folds[1], 3)));
-        Assert.Equal("CHOOSEROWS(A1:C2,2)", map["r"]);
-        Assert.Equal("INDEX(TOCOL(r),3,1)", map["X"]);
+        Assert.Equal("INDEX(A1:C2,2,0)", map["r"]);
+        Assert.Equal(E("r", 3), map["X"]);
     }
 
     [Fact]
@@ -258,27 +284,46 @@ public class FoldStepperTests
         const string formula = "=BYROW(A1:C2,LAMBDA(r,SUM(SCAN(0,r,LAMBDA(a,x,a+x)))))";
         var folds = FoldFinder.Find(formula);
         // 3
-        Assert.Equal("=LET(r,CHOOSEROWS(Sheet1!A1:C2,2),ROWS(TOCOL(r)))",
+        Assert.Equal("=LET(r,INDEX(Sheet1!A1:C2,2,0),ROWS(TOCOL(r)))",
             Ok(FoldStepper.BuildCount(folds[1], Ctx(formula, (folds[0], 2), (folds[1], 5)))));
     }
 
     // ------------------------------------------------------------ steps table
 
     [Fact]
-    public void StepsTable_Reduce()
+    public void StepsTable_Reduce_ScansTheArgument_WithAReplayFallback()
     {
         var fold = Only("=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x))");
+        var table = FoldStepper.StepsTableExpression(fold);
         // {0,1,1; 1,2,3; 3,3,6}
-        Assert.Equal(
-            "LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(acc,x,acc+x),"
-            + "_fbIn,TAKE(TOCOL(A1:A3),1000),_fbN,ROWS(_fbIn),"
-            + "_fbFirst,VSTACK(0),_fbStep1,VSTACK(REDUCE(0,TAKE(_fbIn,1),_fbFn)),"
-            + "IF(OR(ROWS(_fbFirst)*COLUMNS(_fbFirst)>1,ROWS(_fbStep1)*COLUMNS(_fbStep1)>1),"
-            + "MAKEARRAY(_fbN,3,LAMBDA(_fbK,_fbC,_fbCell(CHOOSE(_fbC,"
-            + "IF(_fbK=1,0,REDUCE(0,TAKE(_fbIn,_fbK-1),_fbFn)),INDEX(_fbIn,_fbK,1),REDUCE(0,TAKE(_fbIn,_fbK),_fbFn))))),"
-            + "LET(_fbAcc,SCAN(0,_fbIn,_fbFn),HSTACK(TAKE(VSTACK(0,_fbAcc),_fbN),_fbIn,_fbAcc))))",
-            FoldStepper.StepsTableExpression(fold));
+        Assert.StartsWith("LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(acc,x,acc+x),_fbArr,A1:A3,", table);
+        // SCAN over the argument itself (cells stay references), not over TOCOL of it.
+        Assert.Contains("_fbScan,TAKE(TOCOL(SCAN(0,_fbArr,_fbFn)),_fbN)", table);
+        Assert.Contains("_fbRun,LAMBDA(_fbJ,REDUCE(0,SEQUENCE(_fbJ),LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,_fbAt(_fbI)))))", table);
+        // Any SCAN element that's an array or an error sends the table down the replay path (B1).
+        Assert.Contains("AND(ROWS(_fbW)=1,COLUMNS(_fbW)=1,NOT(ISERROR(INDEX(_fbW,1,1))))", table);
         Assert.Equal(new[] { "acc", "x", "result" }, FoldStepper.StepsHeaders(fold));
+
+        // Shape: the LET ends in IF(fast?, HSTACK(…), MAKEARRAY(…)).
+        var root = (FunctionCallNode)FormulaParser.Parse(table).Root;
+        var choice = (FunctionCallNode)root.Arguments[root.Arguments.Count - 1];
+        Assert.Equal("IF", choice.Name);
+        Assert.Equal(3, choice.Arguments.Count);
+        Assert.Equal("HSTACK", ((FunctionCallNode)choice.Arguments[1]).Name);
+        var slow = (FunctionCallNode)choice.Arguments[2];
+        Assert.Equal("MAKEARRAY", slow.Name);
+        Assert.Equal("IF(_fbK=1,0,_fbRun(_fbK-1)),_fbAt(_fbK),_fbRun(_fbK)",
+            ((FunctionCallNode)((FunctionCallNode)((FunctionCallNode)slow.Arguments[2]).Arguments[2]).Arguments[0])
+            .Arguments.Skip(1).Select(a => a.ToFormula()).Aggregate((a, b) => a + "," + b));
+    }
+
+    [Fact]
+    public void StepsTable_OmittedInitial_ShowsEmptyText_AndScansOmitted()
+    {
+        var table = FoldStepper.StepsTableExpression(Only("=REDUCE(,A1:A3,LAMBDA(a,x,VSTACK(a,x)))"));
+        Assert.Contains("SCAN(,_fbArr,_fbFn)", table);
+        Assert.Contains("REDUCE(,SEQUENCE(_fbJ)", table);
+        Assert.Contains("_fbFirst,VSTACK(\"\")", table);
     }
 
     [Fact]
@@ -287,10 +332,20 @@ public class FoldStepperTests
         var fold = Only("=MAP(A1:A3,LAMBDA(v,v*2))");
         // {1,2; 2,4; 3,6}
         Assert.Equal(
-            "LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(v,v*2),_fbA1,TOCOL(A1:A3),"
-            + "_fbN,MIN(ROWS(_fbA1),1000),"
-            + "MAKEARRAY(_fbN,2,LAMBDA(_fbK,_fbC,_fbCell(CHOOSE(_fbC,INDEX(_fbA1,_fbK,1),_fbFn(INDEX(_fbA1,_fbK,1)))))))",
+            "LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(v,v*2),_fbA1,A1:A3,_fbC,COLUMNS(_fbA1),"
+            + "_fbN,MIN(ROWS(TOCOL(_fbA1)),1000),"
+            + "MAKEARRAY(_fbN,2,LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,INDEX(_fbA1,INT((_fbK-1)/_fbC)+1,MOD(_fbK-1,_fbC)+1),"
+            + "_fbFn(INDEX(_fbA1,INT((_fbK-1)/_fbC)+1,MOD(_fbK-1,_fbC)+1)))))))",
             FoldStepper.StepsTableExpression(fold));
+    }
+
+    [Fact]
+    public void StepsTable_MapOverSeveralArrays_ChecksTheirShapes()
+    {
+        var table = FoldStepper.StepsTableExpression(Only("=MAP(A1:A3,B1:B3,LAMBDA(a,b,a*b))"));
+        Assert.Contains(
+            "_fbN,MIN(IF(AND(ROWS(_fbA2)=ROWS(_fbA1),COLUMNS(_fbA2)=COLUMNS(_fbA1)),ROWS(_fbA1)*COLUMNS(_fbA1),NA()),1000)",
+            table);
     }
 
     [Fact]
@@ -301,7 +356,7 @@ public class FoldStepperTests
         Assert.Equal(
             "LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(r,SUM(r)),_fbA1,A1:C2,"
             + "_fbN,MIN(ROWS(_fbA1),1000),"
-            + "MAKEARRAY(_fbN,2,LAMBDA(_fbK,_fbC,_fbCell(CHOOSE(_fbC,CHOOSEROWS(_fbA1,_fbK),_fbFn(CHOOSEROWS(_fbA1,_fbK)))))))",
+            + "MAKEARRAY(_fbN,2,LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,INDEX(_fbA1,_fbK,0),_fbFn(INDEX(_fbA1,_fbK,0)))))))",
             FoldStepper.StepsTableExpression(fold));
     }
 
@@ -342,8 +397,8 @@ public class FoldStepperTests
         var folds = FoldFinder.Find(formula);
         var steps = Ok(FoldStepper.BuildSteps(folds[1], Ctx(formula, (folds[0], 2))));
         // Row 2's scan: {0,4,4; 4,5,9; 9,6,15}
-        Assert.StartsWith("=LET(r,CHOOSEROWS(Sheet1!A1:C2,2),LET(_fbCell,", steps);
-        Assert.Contains("_fbIn,TAKE(TOCOL(r),1000)", steps);
+        Assert.StartsWith("=LET(r,INDEX(Sheet1!A1:C2,2,0),LET(_fbCell,", steps);
+        Assert.Contains("_fbArr,r,", steps);
     }
 
     [Fact]
@@ -358,6 +413,21 @@ public class FoldStepperTests
             FoldStepper.FirstStepWhereExpression(fold, StepCondition.Where("acc>2")));
         Assert.Equal("LET(_fbT," + FoldStepper.StepsTableExpression(fold) + ",XMATCH(TRUE,ISERROR(TAKE(_fbT,,-1))))",
             FoldStepper.FirstStepWhereExpression(fold, StepCondition.Error));
+    }
+
+    [Theory]
+    [InlineData("acc>2", true)]
+    [InlineData("AND(x>1,result<10)", true)]
+    [InlineData("result>A1", true)]
+    [InlineData("x>Sheet2!B1", true)]
+    [InlineData("ISERROR(result)=FALSE", true)]
+    [InlineData("hp<0", false)] // a body LET name: not in the Steps table
+    [InlineData("acc>", false)]
+    public void Condition_ReadsOnlyParametersAndResult(string condition, bool usable)
+    {
+        const string formula = "=REDUCE(0,A1:A3,LAMBDA(acc,x,LET(hp,acc+x,hp)))";
+        var sub = FoldStepper.BuildFirstStepWhere(Only(formula), StepCondition.Where(condition), Ctx(formula));
+        Assert.Equal(usable, sub.Refusal is null);
     }
 
     [Fact]
@@ -375,9 +445,9 @@ public class FoldStepperTests
         const string formula = "=MAP(A1:A3,LAMBDA(p,LET(hp,p*2,hp+1)))";
         var ctx = Ctx(formula, (Only(formula), 2));
         // hp = 4: 40
-        Assert.Equal("=LET(p,INDEX(TOCOL(Sheet1!A1:A3),2,1),hp,p*2,hp*10)", Ok(FoldStepper.BuildWatch("hp*10", ctx)));
+        Assert.Equal("=LET(p," + E("Sheet1!A1:A3", 2) + ",hp,p*2,hp*10)", Ok(FoldStepper.BuildWatch("hp*10", ctx)));
         // 1 + 2 = 3
-        Assert.Equal("=LET(p,INDEX(TOCOL(Sheet1!A1:A3),2,1),Sheet1!A1+p)", Ok(FoldStepper.BuildWatch("A1+p", ctx)));
+        Assert.Equal("=LET(p," + E("Sheet1!A1:A3", 2) + ",Sheet1!A1+p)", Ok(FoldStepper.BuildWatch("A1+p", ctx)));
     }
 
     [Fact]
@@ -436,7 +506,7 @@ public class FoldStepperTests
             .EvaluateAtStepAsync(formula, start, start + 3, Ctx(formula, (Only(formula), 2)));
         Assert.Equal(4.0, result.Values[0, 0]);
         Assert.Equal(start, result.NodeStart);
-        Assert.Equal("=LET(v,INDEX(TOCOL(Sheet1!A1:A3),2,1),v*2)", Assert.Single(excel.Formulas));
+        Assert.Equal("=LET(v," + E("Sheet1!A1:A3", 2) + ",v*2)", Assert.Single(excel.Formulas));
     }
 
     [Fact]
@@ -464,6 +534,16 @@ public class FoldStepperTests
         Assert.Equal(3, table.Rows.Count);
         Assert.Equal(new object?[] { 2.0, 4.0 }, table.Rows[1]);
         Assert.False(table.IsCapped);
+    }
+
+    [Fact]
+    public async Task StepsAsync_MapOverDifferentShapes_IsRefusedSayingWhy()
+    {
+        const string formula = "=MAP(A1:A3,B1:D1,LAMBDA(a,b,a+b))";
+        var excel = new FakeExcel { Answer = _ => unchecked((int)0x800A0000) + 2042 }; // #N/A
+        var table = await new FoldStepper(excel.Evaluate).StepsAsync(Only(formula), Ctx(formula));
+        Assert.Equal(FoldStepper.ShapesDiffer, table.Refusal);
+        Assert.Empty(table.Rows);
     }
 
     [Fact]
