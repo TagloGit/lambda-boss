@@ -59,7 +59,7 @@ internal static class FormulaEvaluator
             if (sub.IsFunctionValued)
                 return Task.FromResult(EvalResult.Function(sub.Formula, sub.NodeStart, sub.NodeEnd));
 
-            return Continue(QueueEvaluation(sub.Formula!, sourceAddress, workbookName), sub);
+            return Continue(QueueEvaluation(sub.Formula!, sourceAddress, workbookName, BareName(sub.Expression)), sub);
         }
         catch (Exception ex)
         {
@@ -98,7 +98,8 @@ internal static class FormulaEvaluator
     /// </summary>
     // Kept out of line so the pure paths above never need ExcelDna's runtime (unit tests).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<EvalResult> QueueEvaluation(string formula, string? sourceAddress, string? workbookName)
+    private static Task<EvalResult> QueueEvaluation(string formula, string? sourceAddress, string? workbookName,
+        string? bareName = null)
     {
         var tcs = new TaskCompletionSource<EvalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         ExcelAsyncUtil.QueueAsMacro(() =>
@@ -109,9 +110,17 @@ internal static class FormulaEvaluator
             {
                 var app = (Excel.Application)ExcelDnaUtil.Application;
                 var wb = FindWorkbook(app, workbookName);
-                tcs.TrySetResult(wb is null
-                    ? EvalResult.Refused($"The workbook {workbookName} isn't open.", formula)
-                    : HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress));
+                if (wb is null)
+                {
+                    tcs.TrySetResult(EvalResult.Refused($"The workbook {workbookName} isn't open.", formula));
+                    return;
+                }
+
+                var result = HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
+                // A bare reference to a workbook LAMBDA (#21) is a function, not the #CALC! Excel shows.
+                if (bareName is not null && result.ErrorText == "#CALC!" && IsNamedLambda(wb, bareName))
+                    result = EvalResult.Function(formula) with { ElapsedMs = result.ElapsedMs };
+                tcs.TrySetResult(result);
             }
             catch (Exception ex)
             {
@@ -124,6 +133,48 @@ internal static class FormulaEvaluator
             _ => tcs.TrySetResult(EvalResult.Refused(BusyRefusal, formula)),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return tcs.Task;
+    }
+
+    /// <summary>
+    ///     The expression when it is nothing but a name (<c>MYFN</c>, not a cell or a call), which a
+    ///     workbook LAMBDA might be; else null.
+    /// </summary>
+    internal static string? BareName(string? expression)
+    {
+        var e = expression?.Trim();
+        if (string.IsNullOrEmpty(e) || !BareNamePattern.IsMatch(e!) || LetToLambdaBuilder.IsGridCell(e!))
+            return null;
+        return e;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex BareNamePattern =
+        new(@"^[A-Za-z_\\][A-Za-z0-9_.\\]*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The workbook (or one of its sheets) defines <paramref name="name" /> as a LAMBDA. Macro context.</summary>
+    private static bool IsNamedLambda(Excel.Workbook wb, string name)
+    {
+        try
+        {
+            foreach (var o in wb.Names)
+            {
+                if (o is not Excel.Name n)
+                    continue;
+                var full = n.Name;
+                var bang = full.LastIndexOf('!');
+                var local = bang >= 0 ? full[(bang + 1)..] : full;
+                if (!string.Equals(local, name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (n.RefersTo is string refersTo
+                    && refersTo.TrimStart('=', ' ').StartsWith("LAMBDA(", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/IsNamedLambda", ex);
+        }
+
+        return false;
     }
 
     private static Excel.Workbook? FindWorkbook(Excel.Application app, string? name)
