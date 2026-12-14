@@ -17,6 +17,8 @@ internal static class PopupCommands
     public const string Unnest = "Unnest";
     public const string Name = "Name";
     public const string NamesUndo = "Names: undo";
+    public const string Rename = "Rename";
+    public const string Names = "Names";
     public const string Library = "Library";
     public const string ImportAllPrefixed = "Import All Lambdas";
     public const string Settings = "Settings";
@@ -33,6 +35,8 @@ internal static class PopupCommands
         Refactor,
         Unnest,
         Name,
+        Rename,
+        Names,
         NamesUndo,
         Library,
         ImportAllPrefixed,

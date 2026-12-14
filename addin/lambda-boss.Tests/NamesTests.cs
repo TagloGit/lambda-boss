@@ -732,7 +732,10 @@ public class NamesSettingsTests
     {
         var order = UI.PopupCommands.Order.ToList();
 
-        Assert.Equal(order.IndexOf(UI.PopupCommands.Name) + 1, order.IndexOf(UI.PopupCommands.NamesUndo));
+        var at = order.IndexOf(UI.PopupCommands.Name);
+        Assert.Equal(
+            new[] { UI.PopupCommands.Name, UI.PopupCommands.Rename, UI.PopupCommands.Names, UI.PopupCommands.NamesUndo },
+            order.Skip(at).Take(4));
         Assert.True(order.IndexOf(UI.PopupCommands.NamesUndo) < order.IndexOf(UI.PopupCommands.Library));
     }
 }

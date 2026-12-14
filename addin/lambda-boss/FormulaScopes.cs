@@ -165,6 +165,7 @@ internal sealed class FormulaScopes
 
     private readonly List<ScopeBinding> _bindings = new();
     private readonly List<NameUse> _uses = new();
+    private readonly HashSet<int> _qualifiedRangeEnds = new();
 
     private FormulaScopes(string formula, FormulaAst ast)
     {
@@ -184,6 +185,12 @@ internal sealed class FormulaScopes
 
     /// <summary>The uses that read a defined name.</summary>
     public IEnumerable<NameUse> FreeUses => _uses.Where(u => u.IsFree);
+
+    /// <summary>
+    ///     Where a name is written as the right end of a qualified range (<c>foo</c> in
+    ///     <c>Sheet1!A1:foo</c>): a column- or cell-like spelling there would read as the sheet's.
+    /// </summary>
+    public bool IsQualifiedRangeEnd(int position) => _qualifiedRangeEnds.Contains(position);
 
     /// <summary>The uses that read <paramref name="binding" />.</summary>
     public IEnumerable<NameUse> UsesOf(ScopeBinding binding) => _uses.Where(u => u.Binding == binding);
@@ -297,6 +304,9 @@ internal sealed class FormulaScopes
 
             case BinaryNode { Operator: ":" } range:
                 Visit(range.Left, env, context, depth, inRange: true);
+                if (range.Left is LeafNode { TokenType: FormulaTokenType.Name } qualified && qualified.Text.Contains('!')
+                    && range.Right is LeafNode { TokenType: FormulaTokenType.Name } end)
+                    _qualifiedRangeEnds.Add(end.Token.Start);
                 // The end of a qualified range (B in Data!A:B, B5 in Data!A1:B5) is on the sheet too,
                 // even when a binding has that spelling (spec 0011). Any other name there is still read.
                 if (!(range.Left is LeafNode { TokenType: FormulaTokenType.Name } left && left.Text.Contains('!')
@@ -506,7 +516,7 @@ internal sealed class FormulaScopes
 
     private static bool IsBoolean(string text) => NameEquals(text, "TRUE") || NameEquals(text, "FALSE");
 
-    private static bool IsColumn(string text)
+    internal static bool IsColumn(string text)
     {
         if (text.Length > 3 || !text.All(c => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z'))) return false;
         var number = text.Aggregate(0, (n, c) => n * 26 + char.ToUpperInvariant(c) - 'A' + 1);
