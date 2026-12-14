@@ -61,6 +61,9 @@ internal static class FormulaBarCommand
     /// <summary>Fold steppers and the debugger panel. Window thread only; null while the switch is off.</summary>
     internal static FormulaBarDebugger? Debugger { get; private set; }
 
+    /// <summary>The editor's text commands (format, rename, chaining). Overlay thread.</summary>
+    internal static FormulaBar.Commands.FormulaBarTextCommands? TextCommands { get; private set; }
+
     /// <summary>The overlay's dispatcher (the add-in's WPF window thread).</summary>
     internal static Dispatcher? OverlayDispatcher => _dispatcher;
 
@@ -105,7 +108,7 @@ internal static class FormulaBarCommand
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
                         FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
                     }
                     catch (Exception ex)
                     {
@@ -182,6 +185,7 @@ internal static class FormulaBarCommand
             Overlay = null;
             Results = null;
             Debugger = null;
+            TextCommands = null;
         }));
 
         Logger.Info("FormulaBar: stopped");
@@ -837,6 +841,19 @@ internal static class FormulaBarCommand
         sheet.Parent.Activate();
         sheet.Activate();
         cell.Select();
+    }
+
+    /// <summary>
+    ///     Ctrl+Shift+R reached Excel (Names' OnKey) while the overlay edits, the grid holding the
+    ///     keyboard (after pointing): the editor takes the keyboard back and renames the LET name at
+    ///     its caret, as if the key had been pressed there. Any thread. True when the overlay edits.
+    /// </summary>
+    internal static bool RenameInEditorIfEditing()
+    {
+        if (!_started || !FormulaBarOverlay.EditingAnyThread)
+            return false;
+        Post(_ => TextCommands?.RenameFromExcel());
+        return true;
     }
 
     /// <summary>Runs <paramref name="action"/> on the overlay, on its thread, without waiting.</summary>

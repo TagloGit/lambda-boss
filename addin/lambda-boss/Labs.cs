@@ -50,8 +50,14 @@ public static class Labs
         "Formula bar (POC)",
         "A proof of concept: an editor over Excel's formula bar that shows the active cell's formula, evaluates any part of it on a hidden sheet, and steps through folds. Rough by design: Tim keeps or prunes its features.");
 
+    /// <summary>Names under the clock (spec 0022, lambda-boss#536).</summary>
+    public static readonly LabsSwitch Names = new(
+        "names",
+        "Names: Ctrl+Shift+N, Ctrl+Shift+R, Ctrl+F3",
+        "Ctrl+Shift+N names the selection the right way (a spill as =A1#, a Table column as =Table[Column], else the range with a warning when it stops short of its data), a name made in the Name Box on a spill's range becomes =A1#, Ctrl+Shift+R renames the name at hand (every formula following), Ctrl+F3 lists every name in place of Name Manager (Alt+N there opens it), and the popup's Names: undo reverses the add-in's last name change.");
+
     public static readonly IReadOnlyList<LabsSwitch> All =
-        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, FormulaBar };
+        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, FormulaBar, Names };
 
     public static bool IsOn(LabsSwitch labsSwitch) =>
         Settings.Current.LabsSwitchesOn.Contains(labsSwitch.Id);
