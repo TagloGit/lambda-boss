@@ -361,7 +361,8 @@ though the same write from outside is an undo step.
 | A `RefersTo` write from inside the add-in | **Clears Excel's undo**: after the guard's rewrite, three Ctrl+Z changed nothing, not even the two typed cells before it. A control without the rewrite undid normally |
 
 **What changes for the build.**
-- **Every write the add-in makes clears Excel's undo**, the guard's rewrite included. Tim
+- **Assume every write the add-in makes clears Excel's undo**: seen for the guard's `RefersTo`
+  rewrite; `Names.Add` and cell writes clear it from outside too. Tim
   accepted that for the guard (decision 2: rewrite silently). Writing from outside Excel keeps
   undo, but an add-in can't do that cheaply.
 - **The add-in's name undo** is the way back for all of them: the `Names: undo` popup command
