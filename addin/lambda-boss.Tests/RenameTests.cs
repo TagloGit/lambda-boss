@@ -149,7 +149,7 @@ public class RenameModelTests
         Assert.Equal("mp", m.Seed);
         Assert.Equal(new[] { Mp }, h.Requested);
         Assert.Equal("mp: counting uses…", m.View("mp").Reference);
-        Assert.False(m.View("map").CanCommit); // waits for the count
+        Assert.False(m.View("board").CanCommit); // waits for the count
     }
 
     [Fact]
@@ -161,15 +161,15 @@ public class RenameModelTests
         m.Changed += () => changed++;
 
         m.SetImpact(Mp, new RenameImpact(14, 3, 2, 2, Array.Empty<NameSite>()));
-        var view = m.View("map");
+        var view = m.View("board");
 
         Assert.Equal(1, changed);
-        Assert.Equal("mp → map: 14 formulas on 3 sheets, 2 names", view.Reference);
+        Assert.Equal("mp → board: 14 formulas on 3 sheets, 2 names", view.Reference);
         Assert.Equal("+ 2 strings mention mp (not followed)", view.Warning);
         Assert.Equal("Rename mp (workbook)", m.Header);
         Assert.True(view.CanCommit);
-        Assert.Equal(NameBoxOutcome.Close, m.Commit("map", false));
-        Assert.Equal(new RenameCommit(Mp, "map", null), Assert.Single(h.Commits));
+        Assert.Equal(NameBoxOutcome.Close, m.Commit("board", false));
+        Assert.Equal(new RenameCommit(Mp, "board", null), Assert.Single(h.Commits));
     }
 
     [Fact]
@@ -375,7 +375,9 @@ public class LetRenamerQualifiedRangeEndTests
     [InlineData("ab")]
     public void AColumnLikeName_IsRefused_WhereAUseEndsAQualifiedRange(string newName)
     {
-        const string formula = "=LET(foo,B5,SUM(Sheet1!A1:foo))";
+        // "total" isn't column-like, so Sheet1!A1:total reads the LET name (a three-letter name
+        // there would read as a column and never be a use).
+        const string formula = "=LET(total,B5,SUM(Sheet1!A1:total))";
 
         var result = LetRenamer.Rename(formula, 5, newName);
 
@@ -386,9 +388,9 @@ public class LetRenamerQualifiedRangeEndTests
     [Fact]
     public void AnOrdinaryName_IsRenamedThere()
     {
-        var result = LetRenamer.Rename("=LET(foo,B5,SUM(Sheet1!A1:foo))", 5, "bar");
+        var result = LetRenamer.Rename("=LET(total,B5,SUM(Sheet1!A1:total))", 5, "amount");
 
-        Assert.Equal("=LET(bar,B5,SUM(Sheet1!A1:bar))", result.Formula);
+        Assert.Equal("=LET(amount,B5,SUM(Sheet1!A1:amount))", result.Formula);
     }
 
     [Fact]
