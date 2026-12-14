@@ -332,6 +332,41 @@ was; then each key end to end on a case workbook.
 - **Workbook scope** by default; Ctrl+Enter for the sheet.
 - **A Table column is named by structured reference** (`=j[Down]`), not its range.
 
+## Phase 1 probe results (14 Dec 2026)
+
+Excel Beta Channel, build 16.0.20808.20006, in the VM, no add-in loaded. Scripts and how to
+run them: `scripts/vm-probes/0022-names/`.
+
+| Question | Result |
+|---|---|
+| What the Name Box writes for a selected spill | `=Case!$A$1:$A$10`, fixed (seen). The anchor alone: `=Case!$A$1` |
+| …for a Table column's data body | **`=j[Down]`** already (seen); with the header, `=j[[#All],[Down]]`. The Name Box is Table-aware, so the guard needs no Table rule |
+| Is a Name Box define on Excel's undo stack | **Yes**: Ctrl+Z removes the name (seen in three runs). Whether the edits before it stay undoable is not settled (one run says yes, one is unclear) |
+| Does a COM `Names.Add` clear Excel's undo | **Yes**: nothing before it can be undone |
+| Does a COM `Name.RefersTo` write clear it | **No**: it is itself one undo step (Ctrl+Z puts the old RefersTo back), and the edits before it stay undoable |
+| Does a COM `Name.Name` rename clear it | **No**: also one undo step, the stack kept |
+| What `Name.Name` follows | Cell formulas on every sheet, other names, LAMBDA bodies, conditional formatting, data validation (all seen). A chart series keeps its values (10 points after the rename) but its `Formula` reads empty through COM, so whether it shows the new name is unproven. `INDIRECT("mp")` is not followed (`#REF!`) |
+| Scope-aware | Yes: a LET name or LAMBDA parameter spelled like the name is left alone (`LET(mp,5,mp+1)`, `LAMBDA(mp,mp*2)`) |
+| Does Excel guard capture | **No**: renaming `map` to `y` turned `=LET(y,1,map+y)` into `=LET(y,1,y+y)` (an error). The add-in's capture check is needed |
+| Rename to a taken name or a cell-like name | **Silently ignored**: no error, the name unchanged. The add-in must check first and confirm after |
+| Rename to a function name | **Allowed** (`XLOOKUP`, `SUM`). The add-in refuses it |
+| Sheet-scoped rename | `Name.Name = "place"` on `Other!loc` gives `Other!place`, formulas follow |
+| Protected sheet | `Names.Add` and rename both work |
+| Protected workbook structure | `Names.Add` works; rename fails with an error |
+| Defining over a taken name with `Names.Add` | Re-points it (but clears undo, so Replace sets `RefersTo` instead) |
+| Ctrl+Shift+N, Ctrl+Shift+R | Free: nothing happens in native Excel. Ctrl+F3 opens Name Manager |
+
+**What changes for the build.**
+- **The guard rewrites with `Name.RefersTo`**, which keeps Excel's undo: Ctrl+Z after a guard
+  rewrite puts the fixed range back. Tim's decision 2 (rewrite silently) costs nothing.
+- **Ctrl+Shift+N's Replace (re-point) and every rename keep Excel's undo too.** Only a *new*
+  name (`Names.Add`) clears it. A LET rename writes the cell (`Formula2`), which clears it as
+  any COM cell write does.
+- **The add-in's name undo** stays for what Excel can't undo (a new name: undo deletes it),
+  as the `Names: undo` popup command.
+- These are Beta Channel results. A competition machine on another channel may still clear
+  undo on every COM name write; nothing in the build depends on it.
+
 ## Decisions (Tim, 14 Dec 2026)
 
 1. **Ctrl+F3 is taken over** while the Labs switch is on; Alt+N opens the native dialog.
