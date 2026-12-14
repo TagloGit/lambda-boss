@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
@@ -44,6 +45,11 @@ internal static class FormulaBarCommand
     /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
     private static bool _everStarted;
 
+    /// <summary>For the shutdown log: what <see cref="Stop"/> released.</summary>
+    private static int _sinksRemoved;
+
+    private static int _releasedAnchors;
+
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
@@ -67,6 +73,7 @@ internal static class FormulaBarCommand
         // Started first, so a failure part way is unwound by Stop (which tolerates what never ran).
         _started = true;
         _everStarted = true;
+        ExcelGate.Open();
         try
         {
             _app = (Excel.Application)ExcelDnaUtil.Application;
@@ -131,6 +138,7 @@ internal static class FormulaBarCommand
         if (_app != null)
         {
             // One at a time: a handler that was never added (a failed start) mustn't stop the rest.
+            _sinksRemoved = 0;
             Unsubscribe(() => _app.SheetSelectionChange -= OnSheetSelectionChange);
             Unsubscribe(() => _app.SheetChange -= OnSheetChange);
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
@@ -141,6 +149,11 @@ internal static class FormulaBarCommand
         }
 
         _app = null;
+        // The pointing gesture's range and window, if one was cut short: released now, not left
+        // in a static for the rest of the session.
+        _releasedAnchors = (_anchor is not null ? 1 : 0) + (_anchorWindow is not null ? 1 : 0);
+        HiddenSheetEvaluator.Release(_anchor);
+        HiddenSheetEvaluator.Release(_anchorWindow);
         _anchor = null;
         _anchorWindow = null;
 
@@ -179,6 +192,7 @@ internal static class FormulaBarCommand
         try
         {
             remove();
+            _sinksRemoved++;
         }
         catch (Exception ex)
         {
@@ -197,11 +211,19 @@ internal static class FormulaBarCommand
             return;
         try
         {
+            // Nothing queued from here on calls Excel (an evaluation, a names read, a commit): its
+            // COM objects would come after the collections below and wait for a finalizer that
+            // never runs. The WPF side's teardown (Stop) is posted, not awaited; with the gate shut,
+            // whatever its timers still start is refused.
+            ExcelGate.Close();
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            Logger.Info("FormulaBar: released Excel objects");
+            Logger.Info($"FormulaBar: released Excel objects at shutdown: {_sinksRemoved} Application event sinks removed, "
+                        + $"{_releasedAnchors} pointing RCW(s) released, Excel gate closed "
+                        + $"({ExcelGate.Skipped} queued call(s) skipped so far), 2 GC passes for the event "
+                        + "arguments' and reads' RCWs");
         }
         catch (Exception ex)
         {
@@ -331,14 +353,21 @@ internal static class FormulaBarCommand
         SourceCell? source = null;
         var text = "";
         string? error = null;
+        // Released here: read on every selection change, they'd pile up for the finalizer.
+        object? cellObject = null;
+        object? wsObject = null;
+        object? bookObject = null;
         try
         {
             dynamic? app = _app;
-            dynamic? cell = app?.ActiveCell;
-            if (cell != null)
+            cellObject = (object?)app?.ActiveCell;
+            if (cellObject != null)
             {
-                dynamic ws = cell.Worksheet;
-                source = new SourceCell((string)ws.Parent.Name, (string)ws.Name, (string)cell.Address(false, false));
+                dynamic cell = cellObject;
+                wsObject = (object)cell.Worksheet;
+                dynamic ws = wsObject;
+                bookObject = (object)ws.Parent;
+                source = new SourceCell((string)((dynamic)bookObject).Name, (string)ws.Name, (string)cell.Address(false, false));
                 text = CellText(cell);
                 if ((bool)cell.HasFormula)
                     error = ErrorOf((object?)cell.Value2);
@@ -348,6 +377,12 @@ internal static class FormulaBarCommand
         {
             // A chart sheet or no workbook: no active cell.
             Logger.Info($"FormulaBar: no active cell ({ex.Message})");
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(bookObject);
+            HiddenSheetEvaluator.Release(wsObject);
+            HiddenSheetEvaluator.Release(cellObject);
         }
 
         Post(o =>
@@ -547,6 +582,8 @@ internal static class FormulaBarCommand
     private static void OnCommitRequested(string text, SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("a commit"))
+                return;
             _ownSelection = true;
             try
             {
@@ -589,6 +626,8 @@ internal static class FormulaBarCommand
     private static void OnCancelRequested(SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("a cancel"))
+                return;
             _ownSelection = true;
             try
             {

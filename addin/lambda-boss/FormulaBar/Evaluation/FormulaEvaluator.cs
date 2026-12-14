@@ -19,6 +19,8 @@ internal static class FormulaEvaluator
     public const string BusyRefusal =
         "Excel didn't answer within 10 s (a cell or dialog is being edited, or a calculation is still running).";
 
+    private const string ShuttingDown = "Excel is closing.";
+
     /// <summary>How long a queued evaluation may wait for Excel before it's given up.</summary>
     internal static TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
@@ -101,11 +103,19 @@ internal static class FormulaEvaluator
     private static Task<EvalResult> QueueEvaluation(string formula, string? sourceAddress, string? workbookName,
         string? bareName = null)
     {
+        if (ExcelGate.IsClosed)
+            return Task.FromResult(EvalResult.Refused(ShuttingDown, formula));
         var tcs = new TaskCompletionSource<EvalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             if (tcs.Task.IsCompleted)
                 return; // timed out: the caller has moved on
+            if (!ExcelGate.Allows("an evaluation"))
+            {
+                tcs.TrySetResult(EvalResult.Refused(ShuttingDown, formula));
+                return;
+            }
+
             try
             {
                 var app = (Excel.Application)ExcelDnaUtil.Application;

@@ -517,6 +517,8 @@ internal sealed class FormulaBarAssist
     {
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("the assist's names read"))
+                return;
             AssistNames names;
             try
             {
