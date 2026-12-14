@@ -332,22 +332,13 @@ was; then each key end to end on a case workbook.
 - **Workbook scope** by default; Ctrl+Enter for the sheet.
 - **A Table column is named by structured reference** (`=j[Down]`), not its range.
 
-## Open questions
+## Decisions (Tim, 14 Dec 2026)
 
-Each has a default the build takes unless Tim says otherwise.
-
-1. **Should Ctrl+F3 be taken over?** Default: yes, while the Labs switch is on, with Alt+N to the
-   native dialog. The alternative is a fourth new key.
-2. **Should the Name Box guard rewrite without asking?** A silent rewrite is a COM write, which
-   clears Excel's undo history for recent cell edits. Default: silent only if the probe shows the
-   Name Box define already clears it (nothing more is lost); otherwise a status-bar nudge and
-   Ctrl+Shift+N to apply, one keystroke each time.
-3. **Should a Table column be named as `j[Down]`** rather than its range, given Tim's own note that
-   he should have used the structured reference? Default: yes.
-4. **Rename of a library LAMBDA** (stamped by the loader): default warn and go ahead. The
-   alternative is to refuse, since a library refresh would bring the old name back.
-5. **Is phase 1 enough to judge?** Default: phase 2 (the window) starts only after a week of reps
-   on phase 1, unless Tim asks for it sooner.
+1. **Ctrl+F3 is taken over** while the Labs switch is on; Alt+N opens the native dialog.
+2. **The Name Box guard rewrites silently.** Wiping undo is acceptable if that is the cost.
+3. **A Table column is named by its structured reference** (`j[Down]`).
+4. **Renaming a library LAMBDA warns, then goes ahead.**
+5. **Phase 2 (the window) starts after a week of reps on phase 1**, unless Tim asks sooner.
 
 ## Not in scope
 
