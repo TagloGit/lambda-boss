@@ -126,48 +126,6 @@ internal static class FormulaBarNative
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
 
-    /// <summary>A screen point in the window's client coordinates, or null.</summary>
-    public static (int X, int Y)? ToClient(IntPtr hwnd, int x, int y)
-    {
-        var pt = new Point { X = x, Y = y };
-        return ScreenToClient(hwnd, ref pt) ? (pt.X, pt.Y) : null;
-    }
-
-    /// <summary>The window's client size in pixels, or null.</summary>
-    public static (int Width, int Height)? ClientSize(IntPtr hwnd) =>
-        GetClientRect(hwnd, out var r) ? (r.Right - r.Left, r.Bottom - r.Top) : null;
-
-    public const int SmCxVScroll = 2;
-    public const int SmCyHScroll = 3;
-
-    [DllImport("user32.dll")]
-    public static extern int GetSystemMetrics(int nIndex);
-
-    [DllImport("user32.dll")]
-    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Point
-    {
-        public int X;
-        public int Y;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ClientRect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool ScreenToClient(IntPtr hWnd, ref Point lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out ClientRect lpRect);
-
     public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]

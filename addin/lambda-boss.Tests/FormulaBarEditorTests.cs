@@ -337,19 +337,6 @@ public class FormulaBarEnterMoveTests
     }
 }
 
-public class FormulaBarTabStripTests
-{
-    [Theory]
-    [InlineData(100, 590, true)]   // bottom band, left part: a tab
-    [InlineData(900, 590, false)]  // bottom band, right part: the horizontal scroll bar
-    [InlineData(100, 300, false)]  // the cells
-    [InlineData(100, 600, false)]  // below the window
-    public void Tells_the_tab_strip_from_the_scroll_bar(int x, int y, bool expected)
-    {
-        Assert.Equal(expected, FormulaBarCommand.IsOnTabStrip(x, y, height: 600, width: 1000, band: 51, ratio: 0.6));
-    }
-}
-
 public class FormulaBarKeySheetTests
 {
     [Fact]

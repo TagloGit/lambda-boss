@@ -135,7 +135,6 @@ internal static class FormulaBarCommand
         _started = false;
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
-        Interlocked.Exchange(ref _tabTimer, null)?.Dispose();
         if (_app != null)
         {
             // One at a time: a handler that was never added (a failed start) mustn't stop the rest.
@@ -287,7 +286,6 @@ internal static class FormulaBarCommand
 
     private static void OnSheetActivate(object sh)
     {
-        Interlocked.Increment(ref _sheetActivations);
         if (FormulaBarOverlay.EditingAnyThread && !_ownSelection)
         {
             // A sheet tab clicked mid-edit (the mouse hook let it through): the overlay is still
@@ -480,8 +478,6 @@ internal static class FormulaBarCommand
             if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
             {
                 Logger.Info($"FormulaBar/pointer: down at ({x},{y}) hit {((dynamic)hit).Address(false, false)} outside the visible cells (tab strip or scroll bar)");
-                if (OnTabStrip(window, grid, x, y))
-                    WatchTabClick(grid, x, y);
                 return false;
             }
 
@@ -539,78 +535,6 @@ internal static class FormulaBarCommand
 
         return app.ActiveWindow;
     }
-
-    // ------------------------------------------------------------ the tab strip's first click
-
-    private const int TabReplayMs = 250;
-    private const int WmLButtonDown = 0x0201;
-    private const int WmLButtonUp = 0x0202;
-    private const int MkLButton = 0x0001;
-
-    private static int _sheetActivations;
-    private static System.Threading.Timer? _tabTimer;
-
-    /// <summary>
-    ///     A sheet-tab click mid-edit goes to Excel, which sometimes eats the first one (a second click
-    ///     switches). If no sheet activates within <see cref="TabReplayMs"/>, the click is posted to the
-    ///     grid once more, at the same client point, with the mouse hook letting it through. Main thread;
-    ///     the replay runs on a pool thread and makes no COM call.
-    /// </summary>
-    private static void WatchTabClick(IntPtr grid, int x, int y)
-    {
-        var seen = Volatile.Read(ref _sheetActivations);
-        var timer = new System.Threading.Timer(_ => ReplayTabClick(grid, x, y, seen), null,
-            System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-        Interlocked.Exchange(ref _tabTimer, timer)?.Dispose();
-        timer.Change(TabReplayMs, System.Threading.Timeout.Infinite);
-    }
-
-    private static void ReplayTabClick(IntPtr grid, int x, int y, int seen)
-    {
-        try
-        {
-            if (Volatile.Read(ref _sheetActivations) != seen || !_started || !FormulaBarOverlay.EditingAnyThread
-                || !FormulaBarNative.IsWindow(grid) || FormulaBarNative.ToClient(grid, x, y) is not { } p)
-                return;
-            Logger.Info($"FormulaBar/pointer: tab click at ({x},{y}) not followed by a sheet change in {TabReplayMs} ms: posted again");
-            FormulaBarMouseHook.PassClicksFor(500);
-            var lParam = new IntPtr((p.Y << 16) | (p.X & 0xFFFF));
-            FormulaBarNative.PostMessage(grid, WmLButtonDown, new IntPtr(MkLButton), lParam);
-            FormulaBarNative.PostMessage(grid, WmLButtonUp, IntPtr.Zero, lParam);
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/tab replay", ex);
-        }
-    }
-
-    /// <summary>
-    ///     The point is on the sheet-tab strip: the bottom band of the grid window, left of the
-    ///     horizontal scroll bar (<c>Window.TabRatio</c> of the width). Main thread (COM).
-    /// </summary>
-    private static bool OnTabStrip(dynamic window, IntPtr grid, int x, int y)
-    {
-        try
-        {
-            if (!(bool)window.DisplayWorkbookTabs)
-                return false;
-            if (FormulaBarNative.ToClient(grid, x, y) is not { } p || FormulaBarNative.ClientSize(grid) is not { } size)
-                return false;
-            var band = 3 * FormulaBarNative.GetSystemMetrics(FormulaBarNative.SmCyHScroll);
-            var width = size.Width - FormulaBarNative.GetSystemMetrics(FormulaBarNative.SmCxVScroll);
-            var ratio = (double)window.TabRatio;
-            return IsOnTabStrip(p.X, p.Y, size.Height, width, band, ratio);
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/tab strip", ex);
-            return false;
-        }
-    }
-
-    /// <summary>A client point is in the bottom <paramref name="band"/> pixels and the left <paramref name="ratio"/> of <paramref name="width"/>. Pure.</summary>
-    internal static bool IsOnTabStrip(int x, int y, int height, int width, int band, double ratio) =>
-        y >= height - band && y < height && x >= 0 && x < width * ratio;
 
     /// <summary>The cell is in a pane's visible range; true when that can't be told.</summary>
     private static bool InVisibleCells(dynamic window, object hit)
