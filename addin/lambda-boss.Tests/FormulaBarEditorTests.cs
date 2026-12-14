@@ -286,3 +286,36 @@ public class FormulaBarCommandTests
         Assert.Equal(expected, FormulaBarCommand.FormulaText(value));
     }
 }
+
+public class FormulaBarEditingKeyTests
+{
+    [Theory]
+    [InlineData(0x41, false, false, "a", (int)ForwardedKey.Text)]
+    [InlineData(0xBC, false, false, ",", (int)ForwardedKey.Text)]
+    [InlineData(0x51, true, true, "@", (int)ForwardedKey.Text)] // AltGr+Q on a German layout
+    [InlineData(EditingKeys.VkDelete, false, false, null, (int)ForwardedKey.Delete)]
+    [InlineData(EditingKeys.VkBack, false, false, "\b", (int)ForwardedKey.Backspace)]
+    [InlineData(EditingKeys.VkReturn, false, false, "\r", (int)ForwardedKey.Enter)]
+    [InlineData(EditingKeys.VkEscape, false, false, "\u001b", (int)ForwardedKey.Escape)]
+    [InlineData(EditingKeys.VkTab, false, false, "\t", (int)ForwardedKey.Tab)]
+    [InlineData(0x25, false, false, null, (int)ForwardedKey.None)] // Left arrow stays with Excel
+    [InlineData(0x43, true, false, "\u0003", (int)ForwardedKey.None)] // Ctrl+C stays with Excel
+    [InlineData(EditingKeys.VkDelete, true, false, null, (int)ForwardedKey.None)]
+    public void Classifies_keys_reaching_the_grid_mid_edit(int vk, bool ctrl, bool alt, string? typed, int expected)
+    {
+        Assert.Equal((ForwardedKey)expected, EditingKeys.Classify(vk, ctrl, alt, typed));
+    }
+}
+
+public class FormulaBarCellTextTests
+{
+    [Theory]
+    [InlineData("007", "'", false, "'007")]
+    [InlineData("=A1", "'", false, "'=A1")]
+    [InlineData("=A1", "", true, "=A1")]
+    [InlineData("hello", "", false, "hello")]
+    public void Keeps_a_text_constants_apostrophe(string text, string prefix, bool hasFormula, string expected)
+    {
+        Assert.Equal(expected, FormulaBarCommand.WithPrefix(text, prefix, hasFormula));
+    }
+}

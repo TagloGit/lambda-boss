@@ -60,6 +60,27 @@ internal static class FormulaBarNative
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
 
+    public const int SwHide = 0;
+    private const int GwlpHwndParent = -8;
+
+    /// <summary>Sets (or, with zero, clears) a top-level window's owner. Any thread of this process.</summary>
+    public static void SetOwner(IntPtr hwnd, IntPtr owner)
+    {
+        if (IntPtr.Size == 8)
+            SetWindowLongPtr64(hwnd, GwlpHwndParent, owner);
+        else
+            SetWindowLong32(hwnd, GwlpHwndParent, owner.ToInt32());
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
+    private static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string? lpszClass, string? lpszWindow);
 

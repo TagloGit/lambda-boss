@@ -44,10 +44,57 @@ internal static class OverlayKeys
     }
 }
 
+/// <summary>An editing key that reached Excel's grid while the overlay edits, to hand to the overlay.</summary>
+internal enum ForwardedKey
+{
+    None,
+    Text,
+    Backspace,
+    Delete,
+    Enter,
+    Escape,
+    Tab
+}
+
+/// <summary>Which keys reaching Excel's grid mid-edit belong to the overlay. Pure.</summary>
+internal static class EditingKeys
+{
+    public const int VkBack = 0x08;
+    public const int VkTab = 0x09;
+    public const int VkReturn = 0x0D;
+    public const int VkEscape = 0x1B;
+    public const int VkDelete = 0x2E;
+
+    /// <summary>
+    ///     What a key-down on the grid means while the overlay edits. <paramref name="typed"/> is what
+    ///     the key types (<c>ToUnicode</c>), or null. Text, Backspace, Delete, Enter, Esc and Tab go to
+    ///     the overlay; arrows, other navigation and Ctrl/Alt shortcuts stay with Excel.
+    /// </summary>
+    public static ForwardedKey Classify(int vk, bool ctrl, bool alt, string? typed)
+    {
+        // AltGr is Ctrl+Alt and types a character: the character decides.
+        if (!string.IsNullOrEmpty(typed) && typed!.All(c => c >= 0x20 && c != 0x7F))
+            return ForwardedKey.Text;
+        if (ctrl || alt)
+            return ForwardedKey.None;
+        return vk switch
+        {
+            VkBack => ForwardedKey.Backspace,
+            VkDelete => ForwardedKey.Delete,
+            VkReturn => ForwardedKey.Enter,
+            VkEscape => ForwardedKey.Escape,
+            VkTab => ForwardedKey.Tab,
+            _ => ForwardedKey.None
+        };
+    }
+}
+
 /// <summary>
 ///     A keyboard hook on Excel's main thread (like <c>LambdaSkeletonCommand</c>'s): in Ready mode,
 ///     with the sheet grid focused, F2 or <c>=</c> opens the overlay for editing instead of Excel's
-///     own cell edit. The key is swallowed only when the overlay takes it. Also a thread timer that
+///     own cell edit. The key is swallowed only when the overlay takes it. While the overlay edits,
+///     an editing key that reaches the grid anyway (focus lost to Excel) is swallowed and handed to
+///     the overlay, so Excel never clears or edits a cell mid-edit (<see cref="EditingKeys"/>). Also a thread timer that
 ///     notes when Excel itself is editing a cell (a double-click, or typing a constant), so the
 ///     overlay can step aside and show Excel's own edit line. Main thread only.
 /// </summary>
@@ -61,6 +108,7 @@ internal static class FormulaBarKeyHook
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _hook;
     private static Func<OverlayKey, bool>? _handler;
+    private static Action<ForwardedKey, string?>? _forward;
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static UIntPtr _timer;
     private static volatile bool _excelEditing;
@@ -75,11 +123,12 @@ internal static class FormulaBarKeyHook
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, must return fast
     ///     and make no COM calls; it returns true when the overlay takes the key.
     /// </summary>
-    public static void Install(Func<OverlayKey, bool> handler)
+    public static void Install(Func<OverlayKey, bool> handler, Action<ForwardedKey, string?> forward)
     {
         if (_hook != IntPtr.Zero)
             return;
         _handler = handler;
+        _forward = forward;
         _proc = Proc;
         _hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
         if (_hook == IntPtr.Zero)
@@ -98,6 +147,7 @@ internal static class FormulaBarKeyHook
         _hook = IntPtr.Zero;
         _proc = null;
         _handler = null;
+        _forward = null;
         if (_timer != UIntPtr.Zero)
             KillTimer(IntPtr.Zero, _timer);
         _timer = UIntPtr.Zero;
@@ -125,7 +175,21 @@ internal static class FormulaBarKeyHook
         try
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).
-            if (code == 0 && (lParam.ToInt64() & 0xC0000000L) == 0 && _handler is { } handler)
+            if (code == 0 && (lParam.ToInt64() & 0x80000000L) == 0 && FormulaBarOverlay.EditingAnyThread
+                && _forward is { } forward
+                && FormulaBarNative.ClassOf(FormulaBarNative.GetFocus()) == FormulaBarNative.SheetGridClass)
+            {
+                // Mid-edit, the grid has the keyboard: editing keys belong to the overlay.
+                var vk = (int)wParam.ToInt64();
+                var typed = Typed(vk, lParam);
+                var kind = EditingKeys.Classify(vk, IsDown(VkControl), IsDown(VkMenu), typed);
+                if (kind != ForwardedKey.None)
+                {
+                    forward(kind, kind == ForwardedKey.Text ? typed : null);
+                    return new IntPtr(1);
+                }
+            }
+            else if (code == 0 && (lParam.ToInt64() & 0xC0000000L) == 0 && _handler is { } handler)
             {
                 var key = OverlayKeys.Classify((int)wParam.ToInt64(), IsDown(VkControl), IsDown(VkShift), IsDown(VkMenu),
                     FormulaBarNative.VkKeyScan('='), Settings.Current.FormulaBarEqualsStartsEdit);
@@ -153,6 +217,29 @@ internal static class FormulaBarKeyHook
     }
 
     private static bool IsDown(int vk) => (FormulaBarNative.GetKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>What the key types on the current layout, without touching dead-key state; null if nothing.</summary>
+    private static string? Typed(int vk, IntPtr lParam)
+    {
+        var state = new byte[256];
+        if (!GetKeyboardState(state))
+            return null;
+        var buffer = new char[8];
+        var scan = (uint)((lParam.ToInt64() >> 16) & 0xFF);
+        // Flag 4: don't change the keyboard state (Windows 10 1607+), so dead keys still work in Excel.
+        var n = ToUnicodeEx((uint)vk, scan, state, buffer, buffer.Length, 4, GetKeyboardLayout(0));
+        return n > 0 ? new string(buffer, 0, n) : null;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetKeyboardState(byte[] lpKeyState);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint idThread);
+
+    [DllImport("user32.dll")]
+    private static extern int ToUnicodeEx(uint wVirtKey, uint wScanCode, byte[] lpKeyState,
+        [Out, MarshalAs(UnmanagedType.LPArray)] char[] pwszBuff, int cchBuff, uint wFlags, IntPtr dwhkl);
 
     private delegate void TimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
 

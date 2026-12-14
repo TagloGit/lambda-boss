@@ -30,6 +30,11 @@ internal static class FormulaBarCommand
     /// <summary>True while our own macro moves Excel's selection, so it isn't read as pointing.</summary>
     private static bool _ownSelection;
 
+    /// <summary>The cell a pointing drag started on, and the last reference it typed (main thread).</summary>
+    private static object? _anchor;
+
+    private static string? _lastPointed;
+
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
@@ -38,11 +43,14 @@ internal static class FormulaBarCommand
     /// <summary>The overlay's dispatcher (the add-in's WPF window thread).</summary>
     internal static Dispatcher? OverlayDispatcher => _dispatcher;
 
-    /// <summary>Starts the overlay, events and key hook if the switch is on. Main thread (macro context).</summary>
+    /// <summary>Starts the overlay, events and hooks if the switch is on. Main thread (macro context).</summary>
     internal static void StartIfEnabled()
     {
         if (!Enabled || _started)
             return;
+
+        // Started first, so a failure part way is unwound by Stop (which tolerates what never ran).
+        _started = true;
         try
         {
             _app = (Excel.Application)ExcelDnaUtil.Application;
@@ -51,8 +59,8 @@ internal static class FormulaBarCommand
             _app.SheetActivate += OnSheetActivate;
             _app.WorkbookActivate += OnWorkbookActivate;
             _app.WindowActivate += OnWindowActivate;
-            FormulaBarKeyHook.Install(OnOverlayKey);
-            _started = true;
+            FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
+            FormulaBarMouseHook.Install(OnPointer);
 
             var xlMain = new IntPtr(_app.Hwnd);
             ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
@@ -62,6 +70,8 @@ internal static class FormulaBarCommand
                 {
                     try
                     {
+                        if (!_started)
+                            return;
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
@@ -81,39 +91,88 @@ internal static class FormulaBarCommand
         catch (Exception ex)
         {
             Logger.Error("FormulaBar.Start", ex);
+            Stop();
         }
     }
 
-    /// <summary>Stops everything <see cref="StartIfEnabled"/> started. Main thread.</summary>
+    /// <summary>
+    ///     Stops everything <see cref="StartIfEnabled"/> started. Main thread. At Excel's shutdown the
+    ///     add-in then calls <see cref="ReleaseExcelObjects"/>.
+    /// </summary>
     internal static void Stop()
     {
         if (!_started)
             return;
+        _started = false;
         FormulaBarKeyHook.Uninstall();
-        try
+        FormulaBarMouseHook.Uninstall();
+        if (_app != null)
         {
-            if (_app != null)
-            {
-                _app.SheetSelectionChange -= OnSheetSelectionChange;
-                _app.SheetChange -= OnSheetChange;
-                _app.SheetActivate -= OnSheetActivate;
-                _app.WorkbookActivate -= OnWorkbookActivate;
-                _app.WindowActivate -= OnWindowActivate;
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar.Stop", ex);
+            // One at a time: a handler that was never added (a failed start) mustn't stop the rest.
+            Unsubscribe(() => _app.SheetSelectionChange -= OnSheetSelectionChange);
+            Unsubscribe(() => _app.SheetChange -= OnSheetChange);
+            Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
+            Unsubscribe(() => _app.WorkbookActivate -= OnWorkbookActivate);
+            Unsubscribe(() => _app.WindowActivate -= OnWindowActivate);
         }
 
         _app = null;
-        _started = false;
+        _anchor = null;
+
+        // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
+        // be destroyed with its owner, and Excel is about to destroy XLMAIN.
+        var hwnd = FormulaBarOverlay.HandleAnyThread;
+        if (hwnd != IntPtr.Zero)
+        {
+            try
+            {
+                FormulaBarNative.ShowWindowAsync(hwnd, FormulaBarNative.SwHide);
+                FormulaBarNative.SetOwner(hwnd, IntPtr.Zero);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar.Stop/detach", ex);
+            }
+        }
+
         _dispatcher?.BeginInvoke(new Action(() =>
         {
             Overlay?.Shutdown();
             Overlay = null;
         }));
+
         Logger.Info("FormulaBar: stopped");
+    }
+
+    private static void Unsubscribe(Action remove)
+    {
+        try
+        {
+            remove();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar.Stop/unsubscribe", ex);
+        }
+    }
+
+    /// <summary>
+    ///     Releases the RCWs the events and reads left for the finalizer (each event argument is one):
+    ///     until they go, an automation-started Excel doesn't exit after Quit.
+    /// </summary>
+    internal static void ReleaseExcelObjects()
+    {
+        try
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/release", ex);
+        }
     }
 
     /// <summary>Applies the switch after the settings window saves. Safe from any thread.</summary>
@@ -203,7 +262,7 @@ internal static class FormulaBarCommand
             {
                 dynamic ws = cell.Worksheet;
                 source = new SourceCell((string)ws.Parent.Name, (string)ws.Name, (string)cell.Address(false, false));
-                text = FormulaText(cell.Formula2);
+                text = CellText(cell);
             }
         }
         catch (Exception ex)
@@ -215,6 +274,26 @@ internal static class FormulaBarCommand
         Post(o => o.ShowCell(source, text));
     }
 
+    /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
+    private static string CellText(dynamic cell)
+    {
+        string text = FormulaText(cell.Formula2);
+        string prefix = "";
+        try
+        {
+            prefix = (string)cell.PrefixCharacter ?? "";
+        }
+        catch (COMException)
+        {
+        }
+
+        return WithPrefix(text, prefix, (bool)cell.HasFormula);
+    }
+
+    /// <summary>A text constant entered as <c>'007</c> or <c>'=A1</c> shows (and is written back) with its apostrophe.</summary>
+    internal static string WithPrefix(string text, string prefix, bool hasFormula) =>
+        !hasFormula && prefix == "'" ? "'" + text : text;
+
     internal static string FormulaText(object? value) => value switch
     {
         null => "",
@@ -223,7 +302,7 @@ internal static class FormulaBarCommand
         _ => value.ToString() ?? ""
     };
 
-    // ------------------------------------------------------------ keys (main thread, inside the hook)
+    // ------------------------------------------------------------ keys and mouse (main thread, inside the hooks)
 
     private static bool OnOverlayKey(OverlayKey key)
     {
@@ -231,6 +310,73 @@ internal static class FormulaBarCommand
             return false;
         Post(o => o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true));
         return true;
+    }
+
+    /// <summary>An editing key reached the grid mid-edit: the hook swallowed it; the overlay applies it.</summary>
+    private static void OnForwardedKey(ForwardedKey key, string? text) => Post(o => o.ForwardKey(key, text));
+
+    /// <summary>
+    ///     Pointing with the mouse (spec 0023, P3): the hook swallowed a click or drag on the grid; the
+    ///     cell under the pointer (from the window's <c>RangeFromPoint</c>, screen pixels) becomes a
+    ///     reference typed in the overlay. A drag types the range from where it started, replacing the
+    ///     reference as it grows. Excel's selection doesn't move.
+    /// </summary>
+    private static void OnPointer(PointerPhase phase, int x, int y)
+    {
+        try
+        {
+            if (phase == PointerPhase.Up)
+            {
+                _anchor = null;
+                _lastPointed = null;
+                Post(o => o.FinishPointing());
+                return;
+            }
+
+            if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
+                return;
+
+            dynamic app = _app;
+            object? hit = app.ActiveWindow?.RangeFromPoint(x, y);
+            if (hit is null || !IsRange(hit))
+                return;
+
+            if (phase == PointerPhase.Down || _anchor is null)
+            {
+                _anchor = hit;
+                _lastPointed = null;
+            }
+
+            dynamic anchor = _anchor;
+            dynamic ws = anchor.Worksheet;
+            dynamic range = phase == PointerPhase.Down ? anchor : ws.Range[anchor, hit];
+            string address = range.Address(false, false);
+            var reference = PointingText.FormatReference(address, (string)ws.Parent.Name, (string)ws.Name,
+                source.Workbook, source.Sheet);
+            if (reference == _lastPointed)
+                return;
+            _lastPointed = reference;
+            Post(o => o.InsertPointedReference(reference));
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/pointer", ex);
+        }
+    }
+
+    /// <summary>RangeFromPoint gives a Shape over a picture or chart: only a Range points.</summary>
+    private static bool IsRange(object hit)
+    {
+        try
+        {
+            dynamic d = hit;
+            _ = (string)d.Address(false, false);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
@@ -261,7 +407,7 @@ internal static class FormulaBarCommand
                     return;
                 }
 
-                string stored = FormulaText(cell.Formula2);
+                string stored = CellText(cell);
                 Post(o => o.CommitSucceeded(stored));
             }
             catch (Exception ex)

@@ -65,6 +65,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _editingFlag;
     private static volatile bool _canTakeKeysFlag;
     private static volatile SourceCell? _editSourceFlag;
+    private static long _handleFlag;
 
     public FormulaBarOverlay()
     {
@@ -246,6 +247,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Any thread: the cell being edited (pointing qualifies references against it).</summary>
     public static SourceCell? EditSourceAnyThread => _editSourceFlag;
 
+    /// <summary>Any thread: the overlay's window handle, or zero (for detaching it at shutdown).</summary>
+    public static IntPtr HandleAnyThread => new(Interlocked.Read(ref _handleFlag));
+
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
 
@@ -255,6 +259,7 @@ internal sealed class FormulaBarOverlay : Window
     public void Start(IntPtr xlMain)
     {
         SetExcelWindow(xlMain);
+        Interlocked.Exchange(ref _handleFlag, new WindowInteropHelper(this).EnsureHandle().ToInt64());
         _poll.Start();
         Poll();
     }
@@ -266,6 +271,7 @@ internal sealed class FormulaBarOverlay : Window
         _editingFlag = false;
         _canTakeKeysFlag = false;
         _editSourceFlag = null;
+        Interlocked.Exchange(ref _handleFlag, 0);
         Close();
     }
 
@@ -388,13 +394,62 @@ internal sealed class FormulaBarOverlay : Window
         RefocusIfMouseUp();
     }
 
+    /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>
+    public void FinishPointing()
+    {
+        _refocusWhenMouseUp = true;
+        RefocusIfMouseUp();
+    }
+
+    /// <summary>
+    ///     An editing key that reached Excel's grid while editing (focus had gone to Excel): the
+    ///     overlay takes the keyboard back and applies the key, so Excel never acts on it.
+    /// </summary>
+    public void ForwardKey(ForwardedKey key, string? text)
+    {
+        if (!IsEditing)
+            return;
+        Activate();
+        Keyboard.Focus(Editor.TextArea);
+        switch (key)
+        {
+            case ForwardedKey.Text when !string.IsNullOrEmpty(text):
+                Editor.TextArea.Selection.ReplaceSelectionWithText(text!);
+                break;
+            case ForwardedKey.Backspace:
+                System.Windows.Documents.EditingCommands.Backspace.Execute(null, Editor.TextArea);
+                break;
+            case ForwardedKey.Delete:
+                System.Windows.Documents.EditingCommands.Delete.Execute(null, Editor.TextArea);
+                break;
+            case ForwardedKey.Tab:
+                Editor.TextArea.Selection.ReplaceSelectionWithText("  ");
+                break;
+            case ForwardedKey.Enter:
+                Commit();
+                break;
+            case ForwardedKey.Escape:
+                Cancel();
+                break;
+        }
+    }
+
     private void Commit()
     {
         if (_committing || Source is null)
             return;
+        var text = Editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+
+        // Unchanged (F2 then Enter): write nothing, so Excel's undo stack, a text cell's
+        // apostrophe and the cell's value all stay as they were.
+        if (text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n'))
+        {
+            Cancel();
+            return;
+        }
+
         _committing = true;
         SetStatus(null);
-        var text = Editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         if (CommitRequested is { } handler)
             handler(text, Source);
         else

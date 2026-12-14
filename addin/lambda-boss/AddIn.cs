@@ -39,7 +39,13 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         }
 
         CheckFormulaCommand.Stop(excelShuttingDown: _isExcelShutdown);
+
+        // COM event sinks (Labs) hold Excel objects: an automation-started Excel stays alive after
+        // Quit until they and the event arguments' RCWs are gone.
+        ExampleCheckCommand.Stop();
         FormulaBarCommand.Stop();
+        if (_isExcelShutdown)
+            FormulaBarCommand.ReleaseExcelObjects();
         LambdaSkeletonCommand.Stop();
         ShowLambdaPopupCommand.Cleanup();
 
