@@ -224,6 +224,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc: the edit was dropped; put Excel's selection back on the cell if pointing moved it.</summary>
     public event Action<SourceCell>? CancelRequested;
 
+    /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
+    public event EventHandler? EscapePressed;
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
@@ -441,6 +444,7 @@ internal sealed class FormulaBarOverlay : Window
                 break;
             case ForwardedKey.Escape:
                 Cancel();
+                EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
         }
     }
@@ -522,6 +526,7 @@ internal sealed class FormulaBarOverlay : Window
             else if (key == Key.Escape && mods == ModifierKeys.None)
             {
                 e.Handled = true;
+                EscapePressed?.Invoke(this, EventArgs.Empty);
                 FocusExcel();
             }
 
@@ -541,6 +546,7 @@ internal sealed class FormulaBarOverlay : Window
             case Key.Escape when mods == ModifierKeys.None:
                 e.Handled = true;
                 Cancel();
+                EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
             case Key.Tab when mods == ModifierKeys.None:
                 e.Handled = true;

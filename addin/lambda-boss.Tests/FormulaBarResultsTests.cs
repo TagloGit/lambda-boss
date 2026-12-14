@@ -119,6 +119,20 @@ public class PinLocatorTests
     }
 
     [Fact]
+    public void OnlyInsideALongerToken_IsGone()
+    {
+        // The formula parses and A1 is no whole expression in it: not the text inside A10.
+        Assert.Equal(-1, PinLocator.Relocate("=A10+B1", "A1", 5, 7));
+        Assert.Equal(-1, PinLocator.Relocate("=xy+1", "x", 1, 4));
+    }
+
+    [Fact]
+    public void Unparsed_FallsBackToTheText()
+    {
+        Assert.Equal(5, PinLocator.Relocate("=SUM(SUM(x)", "SUM(x)", 5, 11));
+    }
+
+    [Fact]
     public void Gone_IsMinusOne()
     {
         Assert.Equal(-1, PinLocator.Relocate("=SUM(A1:A4)", "SUM(A1:A3)", 1, 11));
@@ -252,6 +266,113 @@ public class ErrorOriginFinderTests
         Assert.Equal(new[] { "MAP(A1:A3,LAMBDA(r,1/r))" }, report.Origins.Select(o => o.Expression));
         Assert.True(report.InsideLambda);
         Assert.DoesNotContain("1/r", seen);
+    }
+
+    [Theory]
+    [InlineData(1.0, "x/B1")]
+    [InlineData(0.0, "x/C1")]
+    public async Task If_FollowsOnlyTheBranchTaken(double condition, string expected)
+    {
+        const string f = "=IF(A1>0,x/B1,x/C1)";
+        var div = Err("#DIV/0!");
+        var (eval, _) = Fake(f, new Dictionary<string, EvalResult>
+        {
+            ["IF(A1>0,x/B1,x/C1)"] = div,
+            ["A1>0"] = Value(condition == 1.0),
+            ["x/B1"] = div,
+            ["x/C1"] = div
+        });
+        var report = await ErrorOriginFinder.FindAsync(f, eval);
+        Assert.Equal(new[] { expected }, report.Origins.Select(o => o.Expression));
+        Assert.False(report.MayIncludeUntaken);
+    }
+
+    [Fact]
+    public async Task If_WithAnArrayCondition_FollowsBoth_AndSaysSo()
+    {
+        const string f = "=IF(A1:A2>0,x/B1,x/C1)";
+        var div = Err("#DIV/0!");
+        var (eval, _) = Fake(f, new Dictionary<string, EvalResult>
+        {
+            ["IF(A1:A2>0,x/B1,x/C1)"] = Grid(div.Values[0, 0], 1.0),
+            ["A1:A2>0"] = Grid(true, false),
+            ["x/B1"] = div,
+            ["x/C1"] = div
+        });
+        var report = await ErrorOriginFinder.FindAsync(f, eval);
+        Assert.Equal(2, report.Origins.Count);
+        Assert.True(report.MayIncludeUntaken);
+    }
+
+    [Fact]
+    public async Task Choose_FollowsTheChosenOne()
+    {
+        const string f = "=CHOOSE(2,x/B1,x/C1,x/D1)";
+        var div = Err("#DIV/0!");
+        var (eval, _) = Fake(f, new Dictionary<string, EvalResult>
+        {
+            ["CHOOSE(2,x/B1,x/C1,x/D1)"] = div,
+            ["x/B1"] = div,
+            ["x/C1"] = div,
+            ["x/D1"] = div
+        });
+        var report = await ErrorOriginFinder.FindAsync(f, eval);
+        Assert.Equal(new[] { "x/C1" }, report.Origins.Select(o => o.Expression));
+    }
+
+    [Fact]
+    public async Task Ifs_FollowsTheFirstTrueCondition()
+    {
+        const string f = "=IFS(A1=1,x/B1,A1=2,x/C1,TRUE,x/D1)";
+        var div = Err("#DIV/0!");
+        var (eval, _) = Fake(f, new Dictionary<string, EvalResult>
+        {
+            ["IFS(A1=1,x/B1,A1=2,x/C1,TRUE,x/D1)"] = div,
+            ["A1=1"] = Value(false),
+            ["A1=2"] = Value(true),
+            ["x/B1"] = div,
+            ["x/C1"] = div,
+            ["x/D1"] = div
+        });
+        var report = await ErrorOriginFinder.FindAsync(f, eval);
+        Assert.Equal(new[] { "x/C1" }, report.Origins.Select(o => o.Expression));
+    }
+
+    [Fact]
+    public async Task Switch_FollowsTheMatchOrTheDefault()
+    {
+        const string f = "=SWITCH(A1,\"a\",x/B1,\"b\",x/C1,x/D1)";
+        var div = Err("#DIV/0!");
+        var values = new Dictionary<string, EvalResult>
+        {
+            ["SWITCH(A1,\"a\",x/B1,\"b\",x/C1,x/D1)"] = div,
+            ["A1"] = Value("B"),
+            ["x/B1"] = div,
+            ["x/C1"] = div,
+            ["x/D1"] = div
+        };
+        var (eval, _) = Fake(f, values);
+        Assert.Equal(new[] { "x/C1" }, (await ErrorOriginFinder.FindAsync(f, eval)).Origins.Select(o => o.Expression));
+
+        values["A1"] = Value("z");
+        Assert.Equal(new[] { "x/D1" }, (await ErrorOriginFinder.FindAsync(f, eval)).Origins.Select(o => o.Expression));
+    }
+
+    [Fact]
+    public async Task ACancelledSearch_StopsBeforeTheNextLevel()
+    {
+        const string f = "=ROUND(SUM(cost/qty)*2,1)";
+        using var cancel = new CancellationTokenSource();
+        var seen = 0;
+        Func<int, int, Task<EvalResult>> eval = (_, _) =>
+        {
+            seen++;
+            cancel.Cancel();
+            return Task.FromResult(Err("#DIV/0!"));
+        };
+        var report = await ErrorOriginFinder.FindAsync(f, eval, cancel: cancel.Token);
+        Assert.Equal(ErrorOriginFinder.Cancelled, report.Refusal);
+        Assert.Equal(1, seen);
     }
 
     [Fact]

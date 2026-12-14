@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -63,10 +64,10 @@ internal sealed class ResultCard : Border
             Margin = new Thickness(8, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        _pin = HeaderButton("📌", "Pin: keep this result and re-evaluate it as you edit");
+        _pin = HeaderButton("📌", "Pin: keep this result and re-evaluate it as you edit", "Pin");
         _pin.Visibility = pinnable ? Visibility.Visible : Visibility.Collapsed;
-        _pin.Click += (_, _) => PinClicked?.Invoke(this, EventArgs.Empty);
-        var close = HeaderButton("✕", "Close");
+        _pin.Click += (_, _) => (IsPinned ? UnpinClicked : PinClicked)?.Invoke(this, EventArgs.Empty);
+        var close = HeaderButton("✕", "Close", "Close");
         close.Click += (_, _) => CloseClicked?.Invoke(this, EventArgs.Empty);
 
         var header = new DockPanel { LastChildFill = true };
@@ -87,16 +88,29 @@ internal sealed class ResultCard : Border
     }
 
     public event EventHandler? PinClicked;
+    public event EventHandler? UnpinClicked;
     public event EventHandler? CloseClicked;
 
     public bool IsPinned { get; private set; }
 
-    /// <summary>Shows the card as pinned (green edge, pin button hidden).</summary>
+    /// <summary>Shows the card as pinned (green edge; the pin button unpins).</summary>
     public void MarkPinned()
     {
         IsPinned = true;
         BorderBrush = PinnedBorder;
-        _pin.Visibility = Visibility.Collapsed;
+        _pin.Foreground = PinnedBorder;
+        _pin.ToolTip = "Unpin";
+        AutomationProperties.SetName(_pin, "Unpin");
+    }
+
+    /// <summary>Back to an unpinned card.</summary>
+    public void MarkUnpinned()
+    {
+        IsPinned = false;
+        BorderBrush = CardBorder;
+        _pin.Foreground = Muted;
+        _pin.ToolTip = "Pin: keep this result and re-evaluate it as you edit";
+        AutomationProperties.SetName(_pin, "Pin");
     }
 
     /// <summary>"Evaluating…" while a result is on its way.</summary>
@@ -157,11 +171,14 @@ internal sealed class ResultCard : Border
     }
 
     /// <summary>A clickable "⚠ find error" style link.</summary>
-    public static TextBlock Link(string text, string tip, Action onClick)
+    public static TextBlock Link(string text, string tip, string automationName, Action onClick)
     {
         var link = new Hyperlink(new Run(text)) { Foreground = LinkForeground, ToolTip = tip };
+        AutomationProperties.SetName(link, automationName);
         link.Click += (_, _) => onClick();
-        return new TextBlock(link) { FontSize = 11, Margin = new Thickness(6, 1, 6, 1) };
+        var block = new TextBlock(link) { FontSize = 11, Margin = new Thickness(6, 1, 6, 1) };
+        AutomationProperties.SetName(block, automationName);
+        return block;
     }
 
     private static TextBlock Note(string text) => new()
@@ -249,7 +266,14 @@ internal sealed class ResultCard : Border
         };
     }
 
-    private static Button HeaderButton(string content, string tip) => new()
+    private static Button HeaderButton(string content, string tip, string automationName)
+    {
+        var button = NewHeaderButton(content, tip);
+        AutomationProperties.SetName(button, automationName);
+        return button;
+    }
+
+    private static Button NewHeaderButton(string content, string tip) => new()
     {
         Content = content,
         FontFamily = new FontFamily("Segoe UI Symbol"),

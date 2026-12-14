@@ -39,6 +39,7 @@ internal sealed class FormulaBarResults
     private ResultCard? _current;
     private int _generation;
     private EvalTarget? _autoTarget;
+    private CancellationTokenSource? _errorSearch;
 
     // The active cell's own value is an error (Excel's, read with the formula): offer "find error".
     private SourceCell? _errorCell;
@@ -75,6 +76,12 @@ internal sealed class FormulaBarResults
         overlay.SourceChanged += (_, _) => OnSourceChanged();
         overlay.EditStarted += (_, _) => UpdateErrorBar();
         overlay.EditEnded += (_, _) => UpdateErrorBar();
+        overlay.EscapePressed += (_, _) =>
+        {
+            // Esc dismisses the unpinned card with the edit; pins stay.
+            CancelErrorSearch();
+            RemoveCurrent();
+        };
     }
 
     /// <summary>
@@ -125,7 +132,8 @@ internal sealed class FormulaBarResults
         else if (key == Key.E && mods == (ModifierKeys.Control | ModifierKeys.Shift))
         {
             e.Handled = true;
-            FindErrorOrigin();
+            if (!e.IsRepeat) // held down, it would start a search per repeat
+                FindErrorOrigin();
         }
     }
 
@@ -199,6 +207,11 @@ internal sealed class FormulaBarResults
         RemoveCurrent();
         var card = new ResultCard(pinnable);
         card.PinClicked += (_, _) => PinCurrent(card);
+        card.UnpinClicked += (_, _) =>
+        {
+            UnpinToCurrent(card);
+            AfterButton();
+        };
         card.CloseClicked += (_, _) =>
         {
             if (card == _current)
@@ -257,6 +270,20 @@ internal sealed class FormulaBarResults
         AfterButton();
     }
 
+    /// <summary>Unpin: the card stays, as the current (unpinned) one, replacing the current card.</summary>
+    private void UnpinToCurrent(ResultCard card)
+    {
+        foreach (var list in _pins.Values)
+            list.RemoveAll(p => p.Card == card);
+        if (_current is not null && _current != card)
+            _cards.Children.Remove(_current);
+        _current = card;
+        card.MarkUnpinned();
+        _cards.Children.Remove(card);
+        _cards.Children.Insert(0, card);
+        Relayout();
+    }
+
     private void Unpin(ResultCard card)
     {
         foreach (var list in _pins.Values)
@@ -305,19 +332,36 @@ internal sealed class FormulaBarResults
 
     // ------------------------------------------------------------ error origin (#17)
 
+    private void CancelErrorSearch()
+    {
+        _errorSearch?.Cancel();
+        _errorSearch?.Dispose();
+        _errorSearch = null;
+    }
+
     private void FindErrorOrigin()
     {
         if (_overlay.Source is not { } source)
             return;
+        // One search at a time: a new one stops the last before it queues more evaluations.
+        CancelErrorSearch();
+        var search = _errorSearch = new CancellationTokenSource();
         var text = _overlay.Text;
         var generation = ++_generation;
         var card = ReplaceCurrent(pinnable: false);
         card.ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
 
         var task = ErrorOriginFinder.FindAsync(text, (s, e) =>
-            FormulaEvaluator.EvaluateAsync(text, s, e, source.Sheet, null, source.Address, source.Workbook));
+                FormulaEvaluator.EvaluateAsync(text, s, e, source.Sheet, null, source.Address, source.Workbook),
+            cancel: search.Token);
         OnUi(task, report =>
         {
+            if (_errorSearch == search)
+            {
+                _errorSearch = null;
+                search.Dispose();
+            }
+
             if (generation != _generation || card != _current || _overlay.Source != source)
                 return;
             var lines = new List<(string, bool)>();
@@ -338,6 +382,8 @@ internal sealed class FormulaBarResults
                     lines.Add(("No single expression gives it.", true));
                 if (report.InsideLambda)
                     lines.Add(("Inside a LAMBDA: use the stepper.", true));
+                if (report.MayIncludeUntaken)
+                    lines.Add(("May include a branch that doesn't run (an IF, IFS, CHOOSE or SWITCH whose choice couldn't be told).", true));
                 if (report.Capped)
                     lines.Add(($"Stopped after {ErrorOriginFinder.MaxEvaluations} evaluations: an outer expression may be listed.", true));
             }
@@ -367,7 +413,7 @@ internal sealed class FormulaBarResults
         else
         {
             _errorBar.Content = ResultCard.Link($"⚠ {error}: find where it starts (Ctrl+Shift+E)",
-                "Evaluate the formula's parts to find the innermost ones giving this error", () =>
+                "Evaluate the formula's parts to find the innermost ones giving this error", "Find error", () =>
                 {
                     FindErrorOrigin();
                     AfterButton();
@@ -411,6 +457,8 @@ internal sealed class FormulaBarResults
         // Another cell (or the same one re-read after a change): its pins, not the last cell's card.
         _autoTimer.Stop();
         _autoTarget = null;
+        _pinTimer.Stop();
+        CancelErrorSearch();
         _generation++;
         if (_current is not null)
         {
