@@ -62,6 +62,7 @@ internal sealed class FormulaBarOverlay : Window
     private readonly Border _frame;
     private readonly TextBlock _status;
     private readonly Button _floatButton;
+    private readonly KeySheetPopup _keySheet;
 
     private IntPtr _xlMain;
     private PixelRect? _lastRect;
@@ -183,6 +184,7 @@ internal sealed class FormulaBarOverlay : Window
         };
         Content = _frame;
 
+        _keySheet = new KeySheetPopup(Editor);
         PreviewKeyDown += (_, e) =>
         {
             // Ctrl+Shift+D anywhere in the window, also when the editor isn't focused.
@@ -190,8 +192,24 @@ internal sealed class FormulaBarOverlay : Window
             {
                 e.Handled = true;
                 ToggleFloating();
+                return;
+            }
+
+            // The key sheet: F1 or Ctrl+Shift+/ toggles it, Esc closes it before anything else.
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (FormulaBarKeys.IsSheetKey(key, Keyboard.Modifiers))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    _keySheet.Toggle();
+            }
+            else if (_keySheet.IsOpen && key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                _keySheet.Close();
             }
         };
+        Deactivated += (_, _) => _keySheet.Close();
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
 
@@ -329,6 +347,7 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Stops following and closes the window.</summary>
     public void Shutdown()
     {
+        _keySheet.Close();
         _poll.Stop();
         _editingFlag = false;
         _canTakeKeysFlag = false;
@@ -577,6 +596,7 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         SetStatus(null);
+        _keySheet.Close();
         UpdateFlags();
         RequestLayout();
         EditEnded?.Invoke(this, EventArgs.Empty);

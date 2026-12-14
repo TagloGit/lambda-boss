@@ -349,3 +349,27 @@ public class FormulaBarTabStripTests
         Assert.Equal(expected, FormulaBarCommand.IsOnTabStrip(x, y, height: 600, width: 1000, band: 51, ratio: 0.6));
     }
 }
+
+public class FormulaBarKeySheetTests
+{
+    [Fact]
+    public void No_key_means_two_things_in_one_place()
+    {
+        var keys = FormulaBarKeys.All
+            .SelectMany(e => e.Keys.Split(new[] { ", " }, StringSplitOptions.None).Select(k => (e.Group, Key: k)))
+            .GroupBy(x => x)
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key.Group}: {g.Key.Key}");
+        Assert.Empty(keys);
+    }
+
+    [Theory]
+    [InlineData(System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.None, true)]
+    [InlineData(System.Windows.Input.Key.OemQuestion, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift, true)]
+    [InlineData(System.Windows.Input.Key.OemQuestion, System.Windows.Input.ModifierKeys.None, false)] // typing /
+    [InlineData(System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.Shift, false)]
+    public void Opens_with_F1_or_ctrl_shift_slash(System.Windows.Input.Key key, System.Windows.Input.ModifierKeys mods, bool expected)
+    {
+        Assert.Equal(expected, FormulaBarKeys.IsSheetKey(key, mods));
+    }
+}

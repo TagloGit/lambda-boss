@@ -1,0 +1,155 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace LambdaBoss.FormulaBar.Editor;
+
+/// <summary>One line of the key sheet: where it applies, the keys, what they do.</summary>
+internal sealed record KeyEntry(string Group, string Keys, string Action);
+
+/// <summary>
+///     Every key the formula bar overlay uses (spec 0023, section "Keys"), for the cheat sheet
+///     (F1 or Ctrl+Shift+/ in the overlay). Keep it in step with the handlers and the spec. Pure.
+/// </summary>
+internal static class FormulaBarKeys
+{
+    public static readonly IReadOnlyList<KeyEntry> All = new[]
+    {
+        new KeyEntry("On the sheet", "F2", "Edit the active cell in the overlay, caret at the end"),
+        new KeyEntry("On the sheet", "=", "Start a new formula in the overlay (setting FormulaBarEqualsStartsEdit)"),
+
+        new KeyEntry("Editing", "Enter", "Write the cell (open brackets closed first) and move down, as Excel's Enter (setting FormulaBarEnterMovesDown)"),
+        new KeyEntry("Editing", "Shift+Enter", "Write the cell and move up"),
+        new KeyEntry("Editing", "Ctrl+Enter, Alt+Enter", "New line"),
+        new KeyEntry("Editing", "Tab", "Two spaces (straight after a name: complete it)"),
+        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
+        new KeyEntry("Editing", "Click or drag on cells", "Type the reference (pointing)"),
+        new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
+        new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
+
+        new KeyEntry("Completion list", "Ctrl+Space", "Open the list"),
+        new KeyEntry("Completion list", "Up, Down, PgUp, PgDn", "Move in the list"),
+        new KeyEntry("Completion list", "Tab", "Insert the selected item"),
+        new KeyEntry("Completion list", "Enter", "Insert an item picked with the arrows; else close the list and write the cell"),
+        new KeyEntry("Completion list", "(", "Insert the selected function and its bracket"),
+        new KeyEntry("Completion list", "Esc", "Close the list"),
+
+        new KeyEntry("Results", "F9", "Evaluate the selection, else the call around the caret (a chain link first)"),
+        new KeyEntry("Results", "Ctrl+Click", "Evaluate the call or name clicked (also read-only)"),
+        new KeyEntry("Results", "Typing )", "Evaluate the call it closes (setting FormulaBarAutoEvaluate)"),
+        new KeyEntry("Results", "Pin on a card", "Keep the card; it re-evaluates after edits"),
+        new KeyEntry("Results", "Ctrl+Shift+E", "Find where the formula's error starts"),
+
+        new KeyEntry("Text", "Ctrl+Shift+F", "Format: one LET binding per line"),
+        new KeyEntry("Text", "Ctrl+Shift+M", "Minify to one line"),
+        new KeyEntry("Text", "Ctrl+Shift+R", "Rename the name at the caret (Enter applies, Esc cancels)"),
+        new KeyEntry("Text", "Ctrl+D", "Add the next occurrence; type over them all (Esc ends)"),
+        new KeyEntry("Text", "Ctrl+Shift+[, Ctrl+Shift+]", "Fold, unfold at the caret (also read-only)"),
+        new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain"),
+        new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls"),
+
+        new KeyEntry("Steppers, debugger", "Alt+Left, Alt+Right", "Previous, next step of the fold at the caret"),
+        new KeyEntry("Steppers, debugger", "Alt+Home, Alt+End", "First, last step"),
+        new KeyEntry("Steppers, debugger", "Click < >", "Step"),
+        new KeyEntry("Steppers, debugger", "Ctrl+Shift+G", "Debugger panel (docked, it closes with the edit and comes back with the next)"),
+
+        new KeyEntry("Read-only, floating window focused", "Enter, F2", "Edit"),
+        new KeyEntry("Read-only, floating window focused", "Esc", "Keyboard back to Excel")
+    };
+
+    /// <summary>F1 or Ctrl+Shift+/ (the <c>/</c> key on a US layout).</summary>
+    public static bool IsSheetKey(Key key, ModifierKeys mods) =>
+        (key == Key.F1 && mods == ModifierKeys.None)
+        || (key == Key.OemQuestion && mods == (ModifierKeys.Control | ModifierKeys.Shift));
+}
+
+/// <summary>The key sheet: a popup under the editor listing <see cref="FormulaBarKeys.All" />. Window thread.</summary>
+internal sealed class KeySheetPopup
+{
+    private readonly Popup _popup;
+
+    public KeySheetPopup(FrameworkElement target)
+    {
+        _popup = new Popup
+        {
+            PlacementTarget = target,
+            Placement = PlacementMode.Bottom,
+            StaysOpen = false,
+            Focusable = false,
+            Child = Build()
+        };
+    }
+
+    public bool IsOpen => _popup.IsOpen;
+
+    public void Toggle() => _popup.IsOpen = !_popup.IsOpen;
+
+    public void Close() => _popup.IsOpen = false;
+
+    private static UIElement Build()
+    {
+        var grid = new Grid { Margin = new Thickness(8, 6, 8, 6) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var row = 0;
+        string? group = null;
+        foreach (var entry in FormulaBarKeys.All)
+        {
+            if (entry.Group != group)
+            {
+                group = entry.Group;
+                var top = row == 0 ? 0 : 6;
+                Add(grid, row++, 0, new TextBlock
+                {
+                    Text = group,
+                    FontWeight = FontWeights.Bold,
+                    Margin = new Thickness(0, top, 0, 1)
+                }, span: 2);
+            }
+
+            Add(grid, row, 0, new TextBlock
+            {
+                Text = entry.Keys,
+                FontFamily = FormulaBarTheme.Font,
+                Margin = new Thickness(8, 0, 12, 0)
+            });
+            Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
+        }
+
+        Add(grid, row, 0, new TextBlock
+        {
+            Text = "F1 or Esc closes this.",
+            Foreground = Brushes.Gray,
+            Margin = new Thickness(0, 6, 0, 0)
+        }, span: 2);
+
+        var border = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = Brushes.Gray,
+            BorderThickness = new Thickness(1),
+            Child = new ScrollViewer
+            {
+                Content = grid,
+                MaxHeight = 520,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Focusable = false
+            }
+        };
+        System.Windows.Documents.TextElement.SetFontSize(border, 11);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(border, "KeySheet");
+        return border;
+    }
+
+    private static void Add(Grid grid, int row, int column, UIElement element, int span = 1)
+    {
+        while (grid.RowDefinitions.Count <= row)
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(element, row);
+        Grid.SetColumn(element, column);
+        Grid.SetColumnSpan(element, span);
+        grid.Children.Add(element);
+    }
+}
