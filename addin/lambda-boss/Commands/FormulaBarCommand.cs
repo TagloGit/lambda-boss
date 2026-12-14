@@ -681,8 +681,13 @@ internal static class FormulaBarCommand
     {
         if (move == CommitMove.Stay)
             return;
-        object? ws = null;
-        object? next = null;
+        var fetched = new List<object?>(); // every COM object fetched here, released at the end
+        T Keep<T>(T o)
+        {
+            fetched.Add(o);
+            return o;
+        }
+
         try
         {
             dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
@@ -701,29 +706,81 @@ internal static class FormulaBarCommand
             var (dr, dc) = EnterStep(move, excelMoves, direction);
             if (dr == 0 && dc == 0)
                 return;
-            int row = (int)cell.Row + dr;
-            int col = (int)cell.Column + dc;
-            ws = (object)cell.Worksheet;
-            dynamic sheet = ws;
-            if (row < 1 || col < 1 || row > SheetRows || col > SheetColumns)
+            int row = cell.Row;
+            int column = cell.Column;
+            dynamic sheet = Keep((object)cell.Worksheet);
+            bool RowHidden(int r) => (bool)((dynamic)Keep((object)((dynamic)Keep((object)sheet.Rows))[r])).Hidden;
+            bool ColumnHidden(int c) => (bool)((dynamic)Keep((object)((dynamic)Keep((object)sheet.Columns))[c])).Hidden;
+
+            // A block selected around the cell: Enter moves within it, as Excel's does. Other
+            // selections (several areas, merged cells in it) stay on the cell. A merged cell alone
+            // selects its whole merge area: that's the one-cell case below.
+            var merge = BoxOf(Keep((object)cell.MergeArea), o => Keep(o));
+            dynamic selection = Keep((object?)app.Selection)!;
+            dynamic areas = Keep((object)selection.Areas);
+            if ((int)areas.Count != 1)
                 return;
-            next = (object)sheet.Cells[row, col];
-            ((dynamic)next).Select();
+            var box = BoxOf((object)selection, o => Keep(o));
+            if (box != merge)
+            {
+                if (selection.MergeCells is not false)
+                    return;
+                var inBlock = EnterSteps.NextInSelection(row, column, dr, dc, box, (r, c) => RowHidden(r) || ColumnHidden(c));
+                if (inBlock is not { } b)
+                    return;
+                dynamic target = Keep((object)sheet.Cells[b.Row, b.Column]);
+                if (!CanSelect(sheet, target))
+                    return;
+                target.Activate(); // keeps the block selected
+                ReadActiveCell();
+                return;
+            }
+
+            // From the edge of a merged area, over hidden rows or columns.
+            if (EnterSteps.Next(row, column, dr, dc, merge, RowHidden, ColumnHidden) is not { } next)
+                return;
+            dynamic nextCell = Keep((object)sheet.Cells[next.Row, next.Column]);
+            if (!CanSelect(sheet, nextCell))
+                return;
+            nextCell.Select();
             ReadActiveCell();
         }
         catch (Exception ex)
         {
+            // A protected sheet refusing the selection, or anything else: the selection stays.
             Logger.Error("FormulaBar/move after Enter", ex);
         }
         finally
         {
-            HiddenSheetEvaluator.Release(next);
-            HiddenSheetEvaluator.Release(ws);
+            for (var i = fetched.Count - 1; i >= 0; i--)
+                HiddenSheetEvaluator.Release(fetched[i]);
         }
     }
 
-    private const int SheetRows = 1048576;
-    private const int SheetColumns = 16384;
+    /// <summary>A range's rows and columns as a box, releasing what it fetches through <paramref name="keep" />.</summary>
+    private static CellBox BoxOf(object rangeObject, Func<object?, object?> keep)
+    {
+        dynamic range = rangeObject;
+        int top = range.Row;
+        int left = range.Column;
+        int rows = ((dynamic)keep((object)range.Rows)!).Count;
+        int columns = ((dynamic)keep((object)range.Columns)!).Count;
+        return new CellBox(top, left, top + rows - 1, left + columns - 1);
+    }
+
+    private const int XlNoSelection = -4142;
+    private const int XlUnlockedCells = 1;
+
+    /// <summary>A protected sheet lets the cell be selected (else Enter stays, where Excel would hunt for an unlocked one).</summary>
+    private static bool CanSelect(dynamic sheet, dynamic target)
+    {
+        if (!(bool)sheet.ProtectContents)
+            return true;
+        int mode = sheet.EnableSelection;
+        if (mode == XlNoSelection)
+            return false;
+        return mode != XlUnlockedCells || target.Locked is false;
+    }
 
     /// <summary>
     ///     What the status strip says when Excel refuses a formula: Excel gives no reason over COM,

@@ -119,7 +119,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 |---|---|---|
 | Sheet (Ready, grid focused) | F2 | edit the active cell in the overlay, caret at the end |
 | Sheet | `=` | start a new formula in the overlay (`FormulaBarEqualsStartsEdit`) |
-| Editing | Enter | close open brackets, write with Formula2, move down as Excel's Enter (`FormulaBarEnterMovesDown`, default on; reads Excel's MoveAfterReturn and direction); unchanged text writes nothing but still moves |
+| Editing | Enter | close open brackets, write with Formula2, move down as Excel's Enter (`FormulaBarEnterMovesDown`, default on; reads Excel's MoveAfterReturn and direction): from a merged area's edge, over hidden rows/columns, within a one-block selection (wrapping; a selection with merges or several areas stays); stays at the sheet's edge or where a protected sheet won't select the cell; unchanged text writes nothing but still moves |
 | Editing | Shift+Enter | write and move up (the reverse direction) |
 | Editing | Ctrl+Enter, Alt+Enter | new line |
 | Editing | Tab | two spaces; straight after a name, complete it (`FormulaBarAutocomplete`) |
@@ -167,5 +167,8 @@ Ctrl/Alt shortcuts stay Excel's (see Doubts).
 - The evaluation runs at the source cell's address on `__lbeval`, so ROW()/COLUMN()/`@` match the
   source cell, but `INDIRECT`/`OFFSET` with text addresses resolve on the hidden sheet.
 - A LAMBDA reached through an alias, IF or a defined name shows `#CALC!`, not "function".
+- Mid-edit, the first click on a sheet tab is sometimes eaten by Excel: click again. Replaying it
+  (`PostMessage` after 250 ms without SheetActivate, #556) didn't reach the tab in the VM, and could
+  double a slow "+" new-sheet click; dropped.
 - Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
   stays live and acts on the selected cell.
