@@ -43,6 +43,14 @@ public sealed class ExcelAddinFixture : IDisposable
 
         Workbook = Application.Workbooks.Add();
 
+        // Optional calculation compatibility version (2 or 3; 3 needs an Excel build that has
+        // nested arrays, e.g. Beta Channel). Unset leaves the new workbook's default.
+        var compat = Environment.GetEnvironmentVariable("LAMBDA_COMPAT_VERSION");
+        if (int.TryParse(compat, out var compatVersion))
+        {
+            Workbook.CompatibilityVersion = compatVersion;
+        }
+
         // Brief pause for AutoOpen to complete
         Thread.Sleep(2000);
     }

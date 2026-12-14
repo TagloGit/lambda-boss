@@ -12,6 +12,7 @@
                         2026-04-29  Claude      Initial version
                         2026-06-27  Claude      Add optional repetition flag (forwarded to COMBININDICES)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 COMBINATIONS = LAMBDA(
 //  Parameter Declarations
@@ -25,7 +26,7 @@ COMBINATIONS = LAMBDA(
         nItems,   ROWS(itemsCol),
         rep,      IF(ISOMITTED(repetition), FALSE, repetition),
         idx,      COMBININDICES(nItems, k, rep),
-        vals,     INDEX(itemsCol, idx),
+        vals,     INDEX(itemsCol, idx, 1),
         result,   IF(ISOMITTED(delim),
                      vals,
                      BYROW(vals, LAMBDA(rowVec, TEXTJOIN(delim, FALSE, rowVec)))),

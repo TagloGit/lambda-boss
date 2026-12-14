@@ -9,6 +9,7 @@
                         2026-08-20  Claude      Initial version
                         2026-11-06  Claude      Deltas read from _dirAll, so they follow the _mult constant (1000000) instead of a literal 100000 packing (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 DIRDELTA = LAMBDA(
 //  Parameter Declarations
@@ -25,10 +26,10 @@ DIRDELTA = LAMBDA(
         cleaned, SUBSTITUTE(SUBSTITUTE(UPPER(dir & ""), "-", ""), " ", ""),
         kNum, IF(ISNUMBER(dir),
                  XMATCH(dir, deltas, 0),
-                 INDEX(kCol, XMATCH(cleaned, tokenCol, 0))),
-        result, IF(out = 1, INDEX(arrows, kNum),
-                IF(out = 2, INDEX(codes, kNum),
-                   IF(ISNUMBER(dir), dir, INDEX(deltas, kNum)))),
+                 INDEX(kCol, XMATCH(cleaned, tokenCol, 0), 1)),
+        result, IF(out = 1, INDEX(arrows, kNum, 1),
+                IF(out = 2, INDEX(codes, kNum, 1),
+                   IF(ISNUMBER(dir), dir, INDEX(deltas, kNum, 1)))),
         result
 )
 );

@@ -16,6 +16,7 @@
                         2026-05-03  Claude      Treat predicate errors as a miss instead of poisoning the whole result
                         2026-05-03  Claude      Add DEBUGGING help line calling out the 2-arg predicate gotcha
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 FINDFIRST = LAMBDA(
 //  Parameter Declarations
@@ -31,7 +32,7 @@ FINDFIRST = LAMBDA(
         n, ROWS(flat),
         answers, MAP(flat, SEQUENCE(n), LAMBDA(cur, i, IFERROR(predicate(cur, i), sentinel))),
         matches, IFERROR(FILTER(answers, answers <> sentinel, sentinel), sentinel),
-        first, INDEX(matches, 1),
+        first, INDEX(matches, 1, 1),
         result, IF(@first = sentinel, notFound, first),
         result
 )

@@ -11,6 +11,7 @@
                         2026-07-01  Claude      Live in loops/ next to SCANLEAD (no cross-library dependency resolution). Inline the +1 circular rotation (MOD(cur, nP) + 1) to drop the CIRCPOS/math dependency — PLAYERTURNS is now self-contained in loops.
                         2026-07-01  Claude      start accepts a player label (text) as well as a 1-based index (number); type decides, so numeric player labels keep pure index semantics.
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 PLAYERTURNS = LAMBDA(
 //  Parameter Declarations
@@ -23,7 +24,7 @@ PLAYERTURNS = LAMBDA(
         nP, ROWS(ps),
         s0, IF(ISOMITTED(start), 1, IF(ISTEXT(start), XMATCH(start, ps), start)),
         idx, SCANLEAD(s0, advance, LAMBDA(cur, a, IF(a, MOD(cur, nP) + 1, cur))),
-        result, INDEX(ps, idx),
+        result, INDEX(ps, idx, 1),
         result
 )
 );

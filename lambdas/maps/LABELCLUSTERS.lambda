@@ -16,6 +16,7 @@
                         2026-09-12  Claude      Added values + link_fn (pairwise adjacency predicate) and headers; deltas renamed dir_deltas, default now 4-way (_dirOrthog); params re-ordered; help delimiter switched to ¦ so arrow glyphs no longer break the table
                         2026-11-06  Claude      Default stencil is _dirOrthog, which follows the _mult constant, was a literal 100000 packing (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 LABELCLUSTERS = LAMBDA(
 //  Parameter Declarations
@@ -45,8 +46,8 @@ LABELCLUSTERS = LAMBDA(
                         LET(idx, XMATCH(K + dlt, K),
                             found, ISNUMBER(idx),
                             idxS, IF(found, idx, SEQUENCE(n)),
-                            nl, INDEX(lab, idxS),
-                            ok, IFERROR(MAP(valsC, INDEX(valsC, idxS), linkOk), FALSE),
+                            nl, INDEX(lab, idxS, 1),
+                            ok, IFERROR(MAP(valsC, INDEX(valsC, idxS, 1), linkOk), FALSE),
                             IF(found * ok, IF(nl < acc, nl, acc), acc))))),
         relax, LAMBDA(self, lab,
                  LET(nxt, relaxStep(lab),
