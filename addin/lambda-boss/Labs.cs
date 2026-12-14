@@ -44,8 +44,14 @@ public static class Labs
         "Example check on fills and spills",
         "When a formula is filled to several cells, or spills, flags a value left in from the worked example (a typed 0.09 that is the example row's threshold, the example's district \"A\", a number from the level's example text). Silent otherwise. How it shows is the Example check setting below. Read-only: Excel's undo is untouched.");
 
+    /// <summary>The formula bar POC (spec 0023, #543): an editor over Excel's formula bar.</summary>
+    public static readonly LabsSwitch FormulaBar = new(
+        "formulabar",
+        "Formula bar (POC)",
+        "A proof of concept: an editor over Excel's formula bar that shows the active cell's formula, evaluates any part of it on a hidden sheet, and steps through folds. Rough by design: Tim keeps or prunes its features.");
+
     public static readonly IReadOnlyList<LabsSwitch> All =
-        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck };
+        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, FormulaBar };
 
     public static bool IsOn(LabsSwitch labsSwitch) =>
         Settings.Current.LabsSwitchesOn.Contains(labsSwitch.Id);
