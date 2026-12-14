@@ -41,18 +41,36 @@ internal sealed class ChainNames
         }
     }
 
-    public bool IsDefinedName(string name) => _defined.Contains(name);
+    /// <summary>
+    ///     A defined name, table or library LAMBDA, bare or qualified the way Excel writes it from
+    ///     another sheet (<c>Sheet1!my.sum</c>, <c>'My Sheet'!my.sum</c>): the part after the last
+    ///     <c>!</c> decides. A name in another workbook (<c>Book1.xlsx!my.sum</c>,
+    ///     <c>[1]Sheet1!x.y</c>) can't be checked, so it counts as one: it's never split.
+    /// </summary>
+    public bool IsDefinedName(string name)
+    {
+        if (_defined.Contains(name))
+            return true;
+        var bang = name.LastIndexOf('!');
+        if (bang < 0)
+            return false;
+        var qualifier = name.Substring(0, bang);
+        if (qualifier.IndexOf('[') >= 0 || qualifier.IndexOf(".xl", StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        return _defined.Contains(name.Substring(bang + 1));
+    }
 
     /// <summary>
     ///     Options for <paramref name="text" />: these names plus the LET names and LAMBDA parameters
-    ///     the text binds (for <see cref="ChainOptions.IsFunction" />: a binding can hold a LAMBDA).
+    ///     the text binds, as names (a dotted LET name is never split) and as functions (a binding
+    ///     can hold a LAMBDA).
     /// </summary>
     public ChainOptions OptionsFor(string text)
     {
         var bound = BoundNames(text);
         return new ChainOptions
         {
-            IsDefinedName = IsDefinedName,
+            IsDefinedName = n => IsDefinedName(n) || bound.Contains(n),
             IsFunction = n => _functions.Contains(n) || bound.Contains(n)
         };
     }
@@ -134,5 +152,49 @@ internal static class ChainLinkTarget
             if (best < 0 || Math.Abs(i - near) < Math.Abs(best - near))
                 best = i;
         return best;
+    }
+}
+
+/// <summary>What Enter does with the text, as far as dot chaining goes (#27).</summary>
+internal enum ChainCommitKind
+{
+    /// <summary>Write the text as it is (no chain, chaining off, or no names to read it with).</summary>
+    AsTyped,
+
+    /// <summary>Write <see cref="ChainCommit.Text" />, the nested formula.</summary>
+    Transpiled,
+
+    /// <summary>This edit's names haven't arrived yet: wait for them, then decide again.</summary>
+    WaitForNames,
+
+    /// <summary>Chained text that doesn't read: stay in edit mode and say why.</summary>
+    Refuse
+}
+
+/// <summary>The decision on Enter: what to write, or why not. Pure.</summary>
+internal sealed record ChainCommit(ChainCommitKind Kind, string Text, string? Message = null)
+{
+    /// <summary>
+    ///     Decides for <paramref name="text" />. <paramref name="namesArrived" /> is false while this
+    ///     edit's names snapshot is still being read; <paramref name="names" /> is null when it was
+    ///     given up on (read failed, or too slow). Without the names nothing is transpiled: a dotted
+    ///     defined name (<c>array.BIROW</c>, <c>my.sum</c>) would otherwise read as a chain.
+    /// </summary>
+    public static ChainCommit Decide(string text, bool chaining, bool namesArrived, ChainNames? names)
+    {
+        if (!chaining || text.IndexOf('.') < 0)
+            return new ChainCommit(ChainCommitKind.AsTyped, text);
+        if (!namesArrived)
+            return new ChainCommit(ChainCommitKind.WaitForNames, text);
+        if (names is null)
+            return new ChainCommit(ChainCommitKind.AsTyped, text);
+
+        var options = names.OptionsFor(text);
+        if (ChainTranspiler.ToNested(text, options) is { } nested)
+            return new ChainCommit(ChainCommitKind.Transpiled, nested);
+        if (ChainTranspiler.Problem(text, options) is { } problem)
+            return new ChainCommit(ChainCommitKind.Refuse, text,
+                $"Chain not understood: {problem} Excel would store it as a #NAME? formula. Fix it, or Esc to discard.");
+        return new ChainCommit(ChainCommitKind.AsTyped, text);
     }
 }

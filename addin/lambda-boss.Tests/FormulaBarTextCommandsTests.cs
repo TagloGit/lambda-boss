@@ -227,8 +227,28 @@ public class ChainNamesTests
     public void DottedDefinedNamesStayNames_InTheTranspiler()
     {
         Assert.Null(ChainTranspiler.ToNested("=my.sum+1", Names.OptionsFor("=my.sum+1")));
-        Assert.Equal("=sum(my)+1", ChainTranspiler.ToNested("=my.sum+1", ChainNames.Empty.OptionsFor("=my.sum+1")));
         Assert.Null(ChainTranspiler.ToNested("=array.BIROW(A1:C3)", Names.OptionsFor("=array.BIROW(A1:C3)")));
+    }
+
+    [Theory]
+    [InlineData("=Sheet1!my.sum+1")]
+    [InlineData("=Sheet2!my.sum*2")]
+    [InlineData("='My Sheet'!my.sum")]
+    [InlineData("=Book1.xlsx!other.max")] // another workbook's: never split
+    [InlineData("=[1]Sheet1!other.max")]
+    public void QualifiedDottedNamesStayNames(string text)
+    {
+        Assert.Null(ChainTranspiler.ToNested(text, Names.OptionsFor(text)));
+    }
+
+    [Fact]
+    public void ADottedLetNameStaysAName()
+    {
+        const string text = "=LET(a.sum,A1:A5,a.sum*2)";
+        Assert.Null(ChainTranspiler.ToNested(text, ChainNames.Empty.OptionsFor(text)));
+        // A plain LET name is still a receiver.
+        const string chained = "=LET(d,A1:A5,d.UNIQUE)";
+        Assert.Equal("=LET(d,A1:A5,UNIQUE(d))", ChainTranspiler.ToNested(chained, ChainNames.Empty.OptionsFor(chained)));
     }
 
     [Fact]
@@ -254,6 +274,37 @@ public class ChainNamesTests
 
 public class ChainCommandTests
 {
+    private static readonly ChainNames Library = new(Array.Empty<(string, string)>(), Array.Empty<string>(),
+        new[] { "array.BIROW" });
+
+    [Fact]
+    public void Enter_WithoutThisEditsNames_WaitsAndNeverTranspiles()
+    {
+        const string text = "=array.BIROW(A1:C3)";
+        Assert.Equal(ChainCommitKind.WaitForNames, ChainCommit.Decide(text, true, namesArrived: false, null).Kind);
+        // Given up on (too slow, or the read failed): written as typed.
+        var late = ChainCommit.Decide(text, true, namesArrived: true, null);
+        Assert.Equal(ChainCommitKind.AsTyped, late.Kind);
+        Assert.Equal(text, late.Text);
+        // With the names: a name, not a chain.
+        Assert.Equal(ChainCommitKind.AsTyped, ChainCommit.Decide(text, true, true, Library).Kind);
+    }
+
+    [Fact]
+    public void Enter_TranspilesChains_RefusesUnreadableOnes_AndSkipsTextWithoutDots()
+    {
+        var nested = ChainCommit.Decide("=A1:A5.UNIQUE.SORT", true, true, Library);
+        Assert.Equal(ChainCommitKind.Transpiled, nested.Kind);
+        Assert.Equal("=SORT(UNIQUE(A1:A5))", nested.Text);
+
+        var refused = ChainCommit.Decide("=A1:A5.FILTER(B1:B5=1", true, true, Library);
+        Assert.Equal(ChainCommitKind.Refuse, refused.Kind);
+        Assert.Contains("Esc", refused.Message, StringComparison.Ordinal);
+
+        Assert.Equal(ChainCommitKind.AsTyped, ChainCommit.Decide("=SUM(A1:A5)", true, false, null).Kind);
+        Assert.Equal(ChainCommitKind.AsTyped, ChainCommit.Decide("=A1:A5.UNIQUE", false, false, null).Kind);
+    }
+
     [Fact]
     public void Problem_OnlyForChainedTextThatDoesNotRead()
     {

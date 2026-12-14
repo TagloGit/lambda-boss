@@ -7,7 +7,6 @@ using ExcelDna.Integration;
 using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Folding;
 
-using LambdaBoss.Commands;
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Results;
@@ -38,8 +37,30 @@ internal sealed class FormulaBarTextCommands
     /// <summary>Format on edit starts with a one-line formula longer than this.</summary>
     internal const int FormatOnEditMinLength = 60;
 
-    // The last names read: a new edit uses them until its own read comes back.
-    private static ChainNames? _names;
+    /// <summary>How long Enter waits for this edit's names before writing the text as typed.</summary>
+    internal static readonly TimeSpan NamesWait = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>A names read of the same workbook younger than this is reused, not read again.</summary>
+    private static readonly TimeSpan NamesReuse = TimeSpan.FromSeconds(5);
+
+    // The last read (Excel's thread only): the workbook, when, and what.
+    private static string? _readBook;
+    private static DateTime _readUtc;
+    private static ChainNames? _readNames;
+
+    // This edit's names (window thread): the generation they were read for, null if the read failed.
+    private int _generation;
+    private int _namesGeneration = -1;
+    private ChainNames? _names;
+
+    // The last names that arrived for any edit: Chain / Expand / F9 use them meanwhile.
+    private ChainNames? _lastNames;
+
+    // Enter while this edit's names are still being read: committed again when they arrive, or
+    // written as typed after NamesWait.
+    private readonly DispatcherTimer _namesTimer;
+    private bool _commitPending;
+    private bool _namesGivenUp;
 
     private readonly FormulaBarOverlay _overlay;
     private readonly FormulaBarResults? _results;
@@ -52,9 +73,6 @@ internal sealed class FormulaBarTextCommands
     // Format on edit: the cell's text and the layout shown for it, until the edit ends.
     private string? _formattedFrom;
     private string? _formatted;
-
-    // Enter on chained text that doesn't read: refused once, written as it is on a second Enter.
-    private string? _refusedChain;
 
     private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results)
     {
@@ -71,6 +89,17 @@ internal sealed class FormulaBarTextCommands
         overlay.SidePanel.Children.Add(_minimap);
 
         _occurrences = new OccurrenceEditing(_editor, overlay.SetStatus);
+
+        _namesTimer = new DispatcherTimer { Interval = NamesWait };
+        _namesTimer.Tick += (_, _) =>
+        {
+            _namesTimer.Stop();
+            if (!_commitPending)
+                return;
+            Logger.Info("FormulaBar: names not read within 300 ms: Enter writes the text as typed");
+            _namesGivenUp = true;
+            RetryCommit();
+        };
 
         _editor.TextChanged += (_, _) => OnTextChanged();
         _editor.PreviewKeyDown += OnPreviewKeyDown;
@@ -93,8 +122,11 @@ internal sealed class FormulaBarTextCommands
     {
         _formatted = null;
         _formattedFrom = null;
-        _refusedChain = null;
-        CaptureNames();
+        _commitPending = false;
+        _namesGivenUp = false;
+        _namesTimer.Stop();
+        _generation++;
+        CaptureNames(_generation, _overlay.Source?.Workbook);
         UpdateMinimap();
 
         // After BeginEdit has set the text (a typed "=") and placed the caret.
@@ -108,12 +140,21 @@ internal sealed class FormulaBarTextCommands
         _rename?.Close();
         _formatted = null;
         _formattedFrom = null;
+        _commitPending = false;
+        _namesTimer.Stop();
         UpdateMinimap();
     }
 
     private void OnTextChanged()
     {
-        _refusedChain = null;
+        if (_commitPending)
+        {
+            // Typing after Enter: the pending commit is off.
+            _commitPending = false;
+            _namesTimer.Stop();
+            _overlay.SetStatus(null);
+        }
+
         UpdateFoldings();
         UpdateMinimap();
     }
@@ -273,20 +314,25 @@ internal sealed class FormulaBarTextCommands
             if (_formatted is not null && _formattedFrom is not null && text == Normalize(_formatted))
                 return _formattedFrom;
 
-            if (Settings.Current.FormulaBarChaining)
+            var arrived = _namesGivenUp || _namesGeneration == _generation;
+            var decision = ChainCommit.Decide(text, Settings.Current.FormulaBarChaining, arrived,
+                _namesGivenUp ? null : _names);
+            switch (decision.Kind)
             {
-                var options = (_names ?? ChainNames.Empty).OptionsFor(text);
-                if (ChainTranspiler.ToNested(text, options) is { } nested)
-                {
-                    Logger.Info("FormulaBar: chained text transpiled on Enter");
-                    text = nested;
-                }
-                else if (ChainTranspiler.Problem(text, options) is { } problem && _refusedChain != text)
-                {
-                    _refusedChain = text;
-                    _overlay.SetStatus($"Chain not understood: {problem} Fix it, or press Enter again to write it as it is.");
+                case ChainCommitKind.WaitForNames:
+                    // Never transpile without this edit's names: a dotted defined name would split.
+                    _commitPending = true;
+                    _namesTimer.Stop();
+                    _namesTimer.Start();
+                    _overlay.SetStatus("Reading the workbook's names…");
                     return null;
-                }
+                case ChainCommitKind.Refuse:
+                    _overlay.SetStatus(decision.Message);
+                    return null;
+                case ChainCommitKind.Transpiled:
+                    Logger.Info("FormulaBar: chained text transpiled on Enter");
+                    text = decision.Text;
+                    break;
             }
 
             if (text.Length > MaxFormulaLength)
@@ -406,7 +452,8 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ dot chaining (#25, #28)
 
-    private static ChainOptions Options(string text) => (_names ?? ChainNames.Empty).OptionsFor(text);
+    private ChainOptions Options(string text) =>
+        ((_namesGeneration == _generation ? _names : null) ?? _lastNames ?? ChainNames.Empty).OptionsFor(text);
 
     private void Chain()
     {
@@ -466,51 +513,116 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ the workbook's names
 
-    /// <summary>Reads the workbook's names on Excel's thread (Ready mode while the overlay edits) and keeps them.</summary>
-    private void CaptureNames()
+    /// <summary>
+    ///     Reads the edited workbook's names on Excel's thread (Ready mode while the overlay edits)
+    ///     for edit <paramref name="generation" />. A read of the same workbook under 5 s old is reused.
+    /// </summary>
+    private void CaptureNames(int generation, string? workbook)
     {
         var dispatcher = _editor.Dispatcher;
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            ChainNames? names = null;
             try
             {
-                var names = ReadNames();
-                dispatcher.BeginInvoke(new Action(() => _names = names));
+                names = ReadNames(workbook);
             }
             catch (Exception ex)
             {
                 Logger.Error("FormulaBar/chain names", ex);
             }
+
+            dispatcher.BeginInvoke(new Action(() => NamesArrived(generation, names)));
         });
     }
 
-    /// <summary>Macro context: Check Formula's snapshot gives tables and library names; each name's RefersTo the LAMBDAs.</summary>
-    private static ChainNames ReadNames()
+    /// <summary>Window thread: this edit's names (null: the read failed, so nothing is transpiled).</summary>
+    private void NamesArrived(int generation, ChainNames? names)
+    {
+        if (names is not null)
+            _lastNames = names;
+        if (generation != _generation)
+            return; // an earlier edit's
+        _names = names;
+        _namesGeneration = generation;
+        if (_commitPending)
+        {
+            _namesTimer.Stop();
+            RetryCommit();
+        }
+    }
+
+    /// <summary>Enter again, now the names question is settled.</summary>
+    private void RetryCommit()
+    {
+        _commitPending = false;
+        if (!_overlay.IsEditing)
+            return;
+        _overlay.SetStatus(null);
+        _overlay.ForwardKey(ForwardedKey.Enter, null);
+    }
+
+    /// <summary>
+    ///     Macro context: the workbook's defined names (with what they refer to), its tables, and the
+    ///     library LAMBDAs. Its own snapshot: Check Formula's is left alone.
+    /// </summary>
+    private static ChainNames ReadNames(string? workbook)
     {
         dynamic app = ExcelDnaUtil.Application;
-        FormulaNameContext context = WorkbookNames.Capture(app);
-        var pairs = new List<(string Name, string RefersTo)>();
-        var wb = app.ActiveWorkbook;
-        if (wb != null)
+        dynamic? wb = null;
+        if (workbook is not null)
         {
-            // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
-            dynamic names = wb.Names;
-            int count = names.Count;
-            for (var i = 1; i <= count; i++)
+            try
             {
-                try
-                {
-                    dynamic n = names.Item(i);
-                    pairs.Add(((string)n.Name, (string)n.RefersTo));
-                }
-                catch
-                {
-                    // A broken name: skip it.
-                }
+                wb = app.Workbooks[workbook];
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                wb = null;
             }
         }
 
-        return new ChainNames(pairs, context.Tables.Keys, context.LibraryNames);
+        wb ??= app.ActiveWorkbook;
+        if (wb == null)
+            return new ChainNames(Array.Empty<(string, string)>(), Array.Empty<string>(), LambdaHints.Catalog.Names());
+
+        string book = wb.FullName;
+        if (_readNames is not null && _readBook == book && DateTime.UtcNow - _readUtc < NamesReuse)
+            return _readNames;
+
+        // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
+        var pairs = new List<(string Name, string RefersTo)>();
+        dynamic names = wb.Names;
+        int count = names.Count;
+        for (var i = 1; i <= count; i++)
+        {
+            try
+            {
+                dynamic n = names.Item(i);
+                pairs.Add(((string)n.Name, (string)n.RefersTo));
+            }
+            catch
+            {
+                // A broken name: skip it.
+            }
+        }
+
+        var tables = new List<string>();
+        dynamic sheets = wb.Worksheets;
+        int sheetCount = sheets.Count;
+        for (var i = 1; i <= sheetCount; i++)
+        {
+            dynamic objects = sheets.Item(i).ListObjects;
+            int n = objects.Count;
+            for (var j = 1; j <= n; j++)
+                tables.Add((string)objects.Item(j).Name);
+        }
+
+        var result = new ChainNames(pairs, tables, LambdaHints.Catalog.Names());
+        _readBook = book;
+        _readUtc = DateTime.UtcNow;
+        _readNames = result;
+        return result;
     }
 
     // ------------------------------------------------------------ helpers
