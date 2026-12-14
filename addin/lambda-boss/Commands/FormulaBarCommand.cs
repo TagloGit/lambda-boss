@@ -97,6 +97,8 @@ internal static class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
+                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
                     }
                     catch (Exception ex)
                     {
@@ -232,6 +234,7 @@ internal static class FormulaBarCommand
                 string sheet = ws.Name;
                 string book = ws.Parent.Name;
                 var reference = PointingText.FormatReference(address, book, sheet, source.Workbook, source.Sheet);
+                Logger.Info($"FormulaBar: selection changed mid-edit to {reference}: pointed, overlay takes the keyboard back");
                 Post(o => o.InsertPointedReference(reference));
                 return;
             }
@@ -259,7 +262,27 @@ internal static class FormulaBarCommand
         }
     }
 
-    private static void OnSheetActivate(object sh) => OnExcelMoved();
+    private static void OnSheetActivate(object sh)
+    {
+        if (FormulaBarOverlay.EditingAnyThread && !_ownSelection)
+        {
+            // A sheet tab clicked mid-edit (the mouse hook let it through): the overlay is still
+            // editing and takes the keyboard back, so the next cell click points on this sheet.
+            try
+            {
+                Logger.Info($"FormulaBar: sheet {(string)((dynamic)sh).Name} activated mid-edit: overlay takes the keyboard back");
+            }
+            catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                Logger.Info("FormulaBar: a sheet activated mid-edit: overlay takes the keyboard back");
+            }
+
+            Post(o => o.FinishPointing());
+            return;
+        }
+
+        OnExcelMoved();
+    }
 
     private static void OnWorkbookActivate(Excel.Workbook wb) => OnExcelMoved();
 
@@ -410,10 +433,18 @@ internal static class FormulaBarCommand
             dynamic window = _anchorWindow;
             object? hit = window.RangeFromPoint(x, y);
             if (hit is null || !IsRange(hit))
+            {
+                if (phase == PointerPhase.Down)
+                    Logger.Info($"FormulaBar/pointer: down at ({x},{y}): no cell under it");
                 return false;
+            }
+
             // A click on the tab strip or a scroll bar can hit-test to a cell hidden under it.
             if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
+            {
+                Logger.Info($"FormulaBar/pointer: down at ({x},{y}) hit {((dynamic)hit).Address(false, false)} outside the visible cells (tab strip or scroll bar)");
                 return false;
+            }
 
             if (phase == PointerPhase.Down || _anchor is null)
             {
@@ -475,10 +506,14 @@ internal static class FormulaBarCommand
     {
         try
         {
+            // By index: foreach over Panes through dynamic fails (InvalidCastException to IEnumerable).
             dynamic app = _app!;
-            foreach (var pane in window.Panes)
+            dynamic panes = window.Panes;
+            int count = panes.Count;
+            for (var i = 1; i <= count; i++)
             {
-                object? visible = ((dynamic)pane).VisibleRange;
+                dynamic pane = panes.Item(i);
+                object? visible = pane.VisibleRange;
                 if (visible is not null && app.Intersect(visible, hit) is not null)
                     return true;
             }

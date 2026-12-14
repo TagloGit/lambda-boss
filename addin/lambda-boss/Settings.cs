@@ -171,6 +171,30 @@ public sealed class Settings
     public bool FormulaBarAutoEvaluate { get; set; } = true;
 
     /// <summary>
+    ///     The formula bar POC (#3, #12): greyed parameter names after the arguments typed in every
+    ///     open call, and red markers for missing or extra arguments. On by default; file-only.
+    /// </summary>
+    public bool FormulaBarGhostArguments { get; set; } = true;
+
+    /// <summary>
+    ///     The formula bar POC (#24): typing two letters of a name opens the completion list (LET
+    ///     names and LAMBDA parameters first). Ctrl+Space opens it either way. On by default; file-only.
+    /// </summary>
+    public bool FormulaBarAutocomplete { get; set; } = true;
+
+    /// <summary>
+    ///     The formula bar POC (spec 0023, #2): starting to edit a one-line formula longer than 60
+    ///     characters shows it laid out (one LET binding per line). Off by default; file-only.
+    /// </summary>
+    public bool FormulaBarFormatOnEdit { get; set; }
+
+    /// <summary>
+    ///     The formula bar POC (spec 0023, #23, #27): Enter on dot-chained text
+    ///     (<c>A1:A9.UNIQUE.SORT</c>) writes the ordinary nested formula. On by default; file-only.
+    /// </summary>
+    public bool FormulaBarChaining { get; set; } = true;
+
+    /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.
     /// </summary>
     public static Settings Current => _current ??= Load();

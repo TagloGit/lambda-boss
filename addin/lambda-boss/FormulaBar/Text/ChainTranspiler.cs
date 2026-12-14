@@ -30,7 +30,11 @@ internal sealed class ChainOptions
 ///     for <c>A3:A13.FILTER(B3:B13=1).UNIQUE</c> the second link's is
 ///     <c>UNIQUE(FILTER(A3:A13,B3:B13=1))</c>.
 /// </param>
-internal sealed record ChainLink(int Start, int End, string FunctionName, string Nested);
+internal sealed record ChainLink(int Start, int End, string FunctionName, string Nested)
+{
+    /// <summary>Index of the chain's receiver in the chained text (where <see cref="Nested" /> starts replacing it).</summary>
+    public int ChainStart { get; init; } = -1;
+}
 
 /// <summary>
 ///     The competitor's dot syntax (features #23, #27, #28, #29): <c>x.F(args)</c> means
@@ -202,6 +206,39 @@ internal static class ChainTranspiler
     }
 
     /// <summary>
+    ///     Why <paramref name="text" /> can't be transpiled when it has chain dots but doesn't read
+    ///     (<c>A1:A5.FILTER(</c>); null when it reads, or has no chain dot. Lets the editor refuse to
+    ///     commit chained text Excel would misread.
+    /// </summary>
+    public static string? Problem(string text, ChainOptions? options = null)
+    {
+        if (text is null)
+            throw new ArgumentNullException(nameof(text));
+
+        List<Tok> tokens;
+        try
+        {
+            tokens = new Lexer(options ?? ChainOptions.None).Lex(text);
+        }
+        catch (FormatException)
+        {
+            return null; // an unterminated string or bracket: Excel says so itself
+        }
+
+        if (!tokens.Any(t => t.Kind == K.Link))
+            return null;
+        try
+        {
+            new Parser(tokens).ParseFormula();
+            return null;
+        }
+        catch (FormatException ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>
     ///     Every link of every chain in <paramref name="chained" /> (outer chains first, then links
     ///     left to right), with the nested formula for the chain up to and including that link.
     ///     Empty when there is no chain or the text doesn't read.
@@ -222,7 +259,7 @@ internal static class ChainTranspiler
             foreach (var link in chain.Links)
             {
                 acc = doc.Apply(link, acc, expand: true);
-                result.Add(new ChainLink(link.Start, link.End, link.Name, acc));
+                result.Add(new ChainLink(link.Start, link.End, link.Name, acc) { ChainStart = chain.Start });
             }
         }
 

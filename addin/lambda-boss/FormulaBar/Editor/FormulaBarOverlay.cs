@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -26,9 +27,9 @@ internal sealed record SourceCell(string Workbook, string Sheet, string Address)
 ///     mode and takes COM calls throughout.
 ///     <para>
 ///         <b>Threading.</b> Everything here runs on the add-in's WPF window thread
-///         (<see cref="Commands.ShowLambdaPopupCommand.InvokeOnWindowThread"/>) except the members
+///         (<see cref="LambdaBoss.Commands.ShowLambdaPopupCommand.InvokeOnWindowThread"/>) except the members
 ///         marked "any thread". Excel work (reading cells, writing the formula) is done by
-///         <see cref="Commands.FormulaBarCommand"/> on Excel's thread; this class raises
+///         <see cref="LambdaBoss.Commands.FormulaBarCommand"/> on Excel's thread; this class raises
 ///         <see cref="CommitRequested"/> / <see cref="CancelRequested"/> and is told the outcome.
 ///     </para>
 ///     <para>
@@ -118,6 +119,10 @@ internal sealed class FormulaBarOverlay : Window
                 BeginEdit(null, caretAtEnd: false);
         };
         Editor.TextArea.PreviewKeyDown += OnEditorKeyDown;
+        AutomationProperties.SetName(this, "Formula editor");
+        AutomationProperties.SetAutomationId(this, "LambdaBossFormulaEditor");
+        AutomationProperties.SetName(Editor, "Formula text");
+        AutomationProperties.SetAutomationId(Editor, "FormulaText");
 
         _floatButton = new Button
         {
@@ -134,6 +139,8 @@ internal sealed class FormulaBarOverlay : Window
             ToolTip = "Float or dock the formula editor (Ctrl+Shift+D)"
         };
         _floatButton.Click += (_, _) => ToggleFloating();
+        AutomationProperties.SetName(_floatButton, "Float or dock");
+        AutomationProperties.SetAutomationId(_floatButton, "FloatButton");
 
         _status = new TextBlock
         {
@@ -146,14 +153,17 @@ internal sealed class FormulaBarOverlay : Window
         };
 
         ExtrasPanel = new StackPanel();
+        SidePanel = new DockPanel { LastChildFill = false };
 
         var dock = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(_status, Dock.Bottom);
         DockPanel.SetDock(ExtrasPanel, Dock.Bottom);
         DockPanel.SetDock(_floatButton, Dock.Right);
+        DockPanel.SetDock(SidePanel, Dock.Right);
         dock.Children.Add(_status);
         dock.Children.Add(ExtrasPanel);
         dock.Children.Add(_floatButton);
+        dock.Children.Add(SidePanel);
         dock.Children.Add(Editor);
 
         _frame = new Border
@@ -209,6 +219,22 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public StackPanel ExtrasPanel { get; }
 
+    /// <summary>A strip at the right of the text, left of the float button (the minimap).</summary>
+    public DockPanel SidePanel { get; }
+
+    /// <summary>
+    ///     Enter: given the text about to be written, returns the text to write instead (dot chaining
+    ///     transpiled, an over-long layout minified), or null to stay in edit mode (the filter says why
+    ///     with <see cref="SetStatus"/>). Text equal to the cell's own then writes nothing.
+    /// </summary>
+    public Func<string, string?>? CommitFilter { get; set; }
+
+    /// <summary>
+    ///     Pointing: given a pointed reference, returns true when it was placed already (in every
+    ///     Ctrl+D occurrence), so the overlay only takes the keyboard back.
+    /// </summary>
+    public Func<string, bool>? PointingOverride { get; set; }
+
     /// <summary>The Excel main window the overlay is owned by and docks to.</summary>
     public IntPtr ExcelWindow => _xlMain;
 
@@ -223,6 +249,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Esc: the edit was dropped; put Excel's selection back on the cell if pointing moved it.</summary>
     public event Action<SourceCell>? CancelRequested;
+
+    /// <summary>Enter, before the text is read: a handler may finish the text (close open brackets).</summary>
+    public event EventHandler? CommitStarting;
 
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
@@ -273,7 +302,11 @@ internal sealed class FormulaBarOverlay : Window
     public void Start(IntPtr xlMain)
     {
         SetExcelWindow(xlMain);
-        Interlocked.Exchange(ref _handleFlag, new WindowInteropHelper(this).EnsureHandle().ToInt64());
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        Interlocked.Exchange(ref _handleFlag, hwnd.ToInt64());
+        // For UI Automation scripts: AutomationElement.FromHandle(hwnd). An owned window is listed
+        // under its owner (XLMAIN) in the UIA tree, not as a child of the desktop.
+        Logger.Info($"FormulaBar: overlay window 0x{hwnd.ToInt64():X} (\"Formula editor\", owner XLMAIN 0x{xlMain.ToInt64():X})");
         _poll.Start();
         Poll();
     }
@@ -398,6 +431,13 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!IsEditing || _committing)
             return;
+        if (PointingOverride?.Invoke(reference) == true)
+        {
+            _refocusWhenMouseUp = true;
+            RefocusIfMouseUp();
+            return;
+        }
+
         var result = PointingText.Insert(Editor.Text, Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength,
             _pointed, reference);
         Editor.Document.Text = result.Text;
@@ -453,7 +493,14 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_committing || Source is null)
             return;
+        CommitStarting?.Invoke(this, EventArgs.Empty);
         var text = Editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+        if (CommitFilter is { } filter)
+        {
+            if (filter(text) is not { } filtered)
+                return;
+            text = filtered.Replace("\r\n", "\n").Replace('\r', '\n');
+        }
 
         // Unchanged (F2 then Enter): write nothing, so Excel's undo stack, a text cell's
         // apostrophe and the cell's value all stay as they were.
@@ -667,8 +714,18 @@ internal sealed class FormulaBarOverlay : Window
             extra += panel.DesiredSize.Height;
         }
 
-        var lines = IsEditing ? Editor.Document.LineCount : 1;
+        var lines = IsEditing ? VisibleLineCount(lineHeight) : 1;
         return OverlayGeometry.ContentHeight(lines, lineHeight, extra);
+    }
+
+    /// <summary>The document's lines less those hidden in folded sections.</summary>
+    private int VisibleLineCount(double lineHeight)
+    {
+        var count = Editor.Document.LineCount;
+        var height = Editor.TextArea.TextView.DocumentHeight;
+        if (height > 0 && lineHeight > 0)
+            count = Math.Min(count, Math.Max(1, (int)Math.Ceiling(height / lineHeight - 0.01)));
+        return count;
     }
 
     private void ShowOverlay()
