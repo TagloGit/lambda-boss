@@ -1,0 +1,107 @@
+using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Media.TextFormatting;
+
+using ICSharpCode.AvalonEdit.Document;
+using ICSharpCode.AvalonEdit.Rendering;
+
+namespace LambdaBoss.FormulaBar.Assist;
+
+/// <summary>How a hint is drawn.</summary>
+internal sealed class HintStyle
+{
+    public static readonly HintStyle Ghost = new(Frozen(0x9A, 0x9A, 0x9A), null, italic: true);
+    public static readonly HintStyle Problem = new(Frozen(0xC0, 0x00, 0x00), Frozen(0xFD, 0xE2, 0xE2), italic: false);
+
+    private HintStyle(Brush foreground, Brush? background, bool italic)
+    {
+        Foreground = foreground;
+        Background = background;
+        Italic = italic;
+    }
+
+    public Brush Foreground { get; }
+    public Brush? Background { get; }
+    public bool Italic { get; }
+
+    private static SolidColorBrush Frozen(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>
+///     Text drawn between two characters of the document that is not in it (ghost arguments,
+///     argument markers): zero document length, so it never becomes part of the text, and no caret
+///     stops of its own, so the caret sits before it.
+/// </summary>
+internal sealed class HintElement : VisualLineElement
+{
+    private readonly string _text;
+    private readonly HintStyle _style;
+
+    public HintElement(string text, HintStyle style) : base(text.Length, 0)
+    {
+        _text = text;
+        _style = style;
+    }
+
+    public override TextRun CreateTextRun(int startVisualColumn, ITextRunConstructionContext context)
+    {
+        // Set here, not at construction: the syntax colouring may have changed the properties since.
+        TextRunProperties.SetForegroundBrush(_style.Foreground);
+        TextRunProperties.SetBackgroundBrush(_style.Background);
+        var tf = TextRunProperties.Typeface;
+        TextRunProperties.SetTypeface(new Typeface(tf.FontFamily, _style.Italic ? FontStyles.Italic : FontStyles.Normal,
+            FontWeights.Normal, tf.Stretch));
+        var relative = Math.Max(0, startVisualColumn - VisualColumn);
+        return new TextCharacters(_text, relative, _text.Length - relative, TextRunProperties);
+    }
+
+    /// <summary>The document offset here is drawn before the hint.</summary>
+    public override int GetVisualColumn(int relativeTextOffset) => VisualColumn;
+
+    public override int GetNextCaretPosition(int visualColumn, LogicalDirection direction, CaretPositioningMode mode) => -1;
+
+    public override bool IsWhitespace(int visualColumn) => false;
+}
+
+/// <summary>Puts <see cref="HintElement"/>s into the editor's lines at the hints' offsets.</summary>
+internal sealed class HintGenerator : VisualLineElementGenerator
+{
+    private readonly HintStyle _style;
+    private IReadOnlyList<InlineHint> _hints = Array.Empty<InlineHint>();
+
+    public HintGenerator(HintStyle style) => _style = style;
+
+    /// <summary>Replaces the hints (sorted by offset, one per offset); true when they changed.</summary>
+    public bool SetHints(IReadOnlyList<InlineHint> hints)
+    {
+        if (hints.Count == _hints.Count && hints.Zip(_hints, (a, b) => a == b).All(x => x))
+            return false;
+        _hints = hints;
+        return true;
+    }
+
+    public bool HasHintAt(int offset) => _hints.Any(h => h.Offset == offset);
+
+    public override int GetFirstInterestedOffset(int startOffset)
+    {
+        var lineEnd = CurrentContext.VisualLine.LastDocumentLine.EndOffset;
+        foreach (var h in _hints)
+            if (h.Offset >= startOffset)
+                return h.Offset <= lineEnd ? h.Offset : -1;
+        return -1;
+    }
+
+    public override VisualLineElement? ConstructElement(int offset)
+    {
+        foreach (var h in _hints)
+            if (h.Offset == offset)
+                return new HintElement(_style.Background is null ? h.Text : $" {h.Text} ", _style);
+        return null;
+    }
+}

@@ -92,6 +92,7 @@ internal static class FormulaBarCommand
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
                         overlay.Start(xlMain);
+                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
                     }
                     catch (Exception ex)
                     {
