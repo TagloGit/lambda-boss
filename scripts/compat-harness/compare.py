@@ -32,6 +32,8 @@ def as_str(tag):
         return v
     if k == 'e':
         return str(int(v) - 2146828288)
+    if k == 'nest':
+        return '<nested:' + v + '>'
     return ''
 
 
@@ -57,7 +59,8 @@ def passes(case, r):
         return r['rows'] * r['cols'] > 1
     exp = case['expected']
     if isinstance(exp, list):
-        if len(exp) != r['rows']:
+        # The C# harness reads SpillingToRange, so a list expectation needs a real spill.
+        if r.get('spill') is False or len(exp) != r['rows']:
             return False
         for i, row in enumerate(exp):
             if isinstance(row, list):
@@ -84,6 +87,10 @@ r2, m2 = load(os.path.join(d, 'results-v2.jsonl'))
 r3, m3 = load(os.path.join(d, 'results-v3.jsonl'))
 print('v2 meta', m2[:2], [m for m in m2 if m['kind'] != 'meta'][-1:])
 print('v3 meta', m3[:2], [m for m in m3 if m['kind'] != 'meta'][-1:])
+for want, m in ((2, m2), (3, m3)):
+    got = next((x.get('compat') for x in m if x.get('kind') == 'meta'), None)
+    if got != want:
+        sys.exit(f'results-v{want}: workbook compatibility version is {got}, not {want}')
 for k in ('inject-fail',):
     for m in m2 + m3:
         if m['kind'] == k:

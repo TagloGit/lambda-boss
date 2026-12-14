@@ -19,7 +19,7 @@
                         2026-08-24  Claude      Add overflow modes — (0) clip [default], (1) pad to guaranteed rows x cols with centerCell dead-centre, (2) error — and fill value for pad mode (#349)
                         2026-11-06  Claude      Decode at the _mult constant (was a local 16385, which misread 100000-packed positions passed through TOPOS) (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
-                        2026-12-14  Claude      Index a value copy (VSTACK) of a range input: under calculation compatibility version 3 an array of references through IF gives #VALUE! or nested cells (#537)
+                        2026-12-14  Claude      Index a value copy (VSTACK) of the window only: under calculation compatibility version 3 an array of references through IF gives #VALUE! or nested cells (#537)
 */
 GRIDAREA = LAMBDA(
 //  Parameter Declarations
@@ -55,7 +55,7 @@ GRIDAREA = LAMBDA(
         botRow, MIN(endRow, ctrRow + hr),
         leftCol, MAX(originCol, ctrCol - hc),
         rightCol, MIN(endCol, ctrCol + hc),
-        clipResult, INDEX(VSTACK(grid), SEQUENCE(botRow - topRow + 1, 1, topRow - originRow + 1), SEQUENCE(1, rightCol - leftCol + 1, leftCol - originCol + 1)),
+        clipResult, VSTACK(TAKE(DROP(grid, topRow - originRow, leftCol - originCol), botRow - topRow + 1, rightCol - leftCol + 1)),
     //  Fixed window (modes 1 and 2): exactly winR x winC with the centre at (ceil(winR/2), ceil(winC/2))
         padTop, ctrRow - ROUNDUP(winR / 2, 0) + 1,
         padLeft, ctrCol - ROUNDUP(winC / 2, 0) + 1,
@@ -64,7 +64,10 @@ GRIDAREA = LAMBDA(
         inRange, (rRel >= 1) * (rRel <= nRows) * (cRel >= 1) * (cRel <= nCols),
         clampRow, IF(rRel < 1, 1, IF(rRel > nRows, nRows, rRel)),
         clampCol, IF(cRel < 1, 1, IF(cRel > nCols, nCols, cRel)),
-        padResult, IF(inRange, INDEX(VSTACK(grid), clampRow, clampCol), fillVal),
+        rLo, MIN(clampRow),
+        cLo, MIN(clampCol),
+        win, VSTACK(TAKE(DROP(grid, rLo - 1, cLo - 1), MAX(clampRow) - rLo + 1, MAX(clampCol) - cLo + 1)),
+        padResult, IF(inRange, INDEX(win, clampRow - rLo + 1, clampCol - cLo + 1), fillVal),
         exceeds, OR(rRel < 1, rRel > nRows, cRel < 1, cRel > nCols),
         result, IFS(ovf = 1, padResult,
                     ovf = 2, IF(exceeds, NA(), padResult),

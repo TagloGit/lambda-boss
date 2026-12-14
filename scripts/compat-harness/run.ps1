@@ -1,4 +1,4 @@
-param([int]$Version = 2, [string]$Dir = $PSScriptRoot, [string]$Filter = '', [string]$Cases = 'cases.jsonl', [string]$Tag = '')
+param([int]$Version = 2, [string]$Dir = $PSScriptRoot, [string]$Filter = '', [string]$Cases = 'cases.jsonl', [string]$Tag = '', [string]$Names = 'names.jsonl')
 $ErrorActionPreference = 'Stop'
 $inv = [System.Globalization.CultureInfo]::InvariantCulture
 $out = Join-Path $Dir "results$Tag-v$Version.jsonl"
@@ -33,10 +33,11 @@ $xl.DisplayAlerts = $false
 $wb = $xl.Workbooks.Add()
 $wb.CompatibilityVersion = $Version
 Emit @{ kind = 'meta'; build = $build; requested = $Version; compat = $wb.CompatibilityVersion; accuracy = $wb.AccuracyVersion; calcver = $wb.CalculationVersion }
+if ($wb.CompatibilityVersion -ne $Version) { throw "Asked for compatibility version $Version but the workbook reports $($wb.CompatibilityVersion)" }
 
 # Inject names with a retry loop (dependency order), as the C# harness does.
 $pending = New-Object System.Collections.ArrayList
-foreach ($l in Get-Content (Join-Path $Dir 'names.jsonl') -Encoding UTF8) { if ($l) { [void]$pending.Add(($l | ConvertFrom-Json)) } }
+foreach ($l in Get-Content (Join-Path $Dir $Names) -Encoding UTF8) { if ($l) { [void]$pending.Add(($l | ConvertFrom-Json)) } }
 $injected = 0
 while ($pending.Count -gt 0) {
   $done = @(); $lastErr = @{}
@@ -54,6 +55,7 @@ Emit @{ kind = 'injected'; count = $injected }
 function ReadCell($cell) {
   $res = @{}
   $res.formula2 = $cell.Formula2
+  $res.spill = [bool]$cell.HasSpill
   if ($cell.HasSpill) {
     $sr = $cell.SpillingToRange
     $res.rows = $sr.Rows.Count; $res.cols = $sr.Columns.Count

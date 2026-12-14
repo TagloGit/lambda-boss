@@ -49,6 +49,12 @@ public sealed class ExcelAddinFixture : IDisposable
         if (int.TryParse(compat, out var compatVersion))
         {
             Workbook.CompatibilityVersion = compatVersion;
+            int actual = Workbook.CompatibilityVersion;
+            if (actual != compatVersion)
+            {
+                throw new InvalidOperationException(
+                    $"Asked for compatibility version {compatVersion} but the workbook reports {actual}; this Excel build may not support it.");
+            }
         }
 
         // Brief pause for AutoOpen to complete
