@@ -280,7 +280,19 @@ internal sealed class FormulaScopes
             case FunctionCallNode call:
                 VisitName(call.NameToken, isCall: true, env, inRange: false);
                 var callContext = $"in {call.Name}";
-                foreach (var arg in call.Arguments) Visit(arg, env, callContext, depth, inRange: false);
+                for (var i = 0; i < call.Arguments.Count; i++)
+                {
+                    var arg = call.Arguments[i];
+                    // A bare built-in in a helper's function slot (=BYROW(r, SUM)) is the function,
+                    // not a defined name. Elsewhere a native spelling (map, rate) is still a name.
+                    if (IsFunctionSlot(call.Name, i, call.Arguments.Count)
+                        && arg is LeafNode { TokenType: FormulaTokenType.Name } bare
+                        && ExcelFunctions.IsNative(bare.Text)
+                        && Resolve(bare.Text, isCall: false, env, out _) == null)
+                        continue;
+                    Visit(arg, env, callContext, depth, inRange: false);
+                }
+
                 break;
 
             case BinaryNode { Operator: ":" } range:
@@ -427,9 +439,6 @@ internal sealed class FormulaScopes
         if (binding == null)
         {
             if (IsBoolean(name) || LetToLambdaBuilder.IsGridCell(name)) return;
-            // A bare built-in passed as a value (=BYROW(r, SUM)) is the function, not a defined name.
-            // T and N stay names: a range called t or n is ordinary, and they're rarely passed bare.
-            if (!isCall && name.Length > 1 && ExcelFunctions.IsNative(name)) return;
             // A bare column in A:A is a reference, not a name.
             if (inRange && IsColumn(name)) return;
         }
@@ -451,6 +460,26 @@ internal sealed class FormulaScopes
 
         builtIn = native;
         return null;
+    }
+
+    /// <summary>
+    ///     True for the argument slot where a LAMBDA helper takes its function, which may be an
+    ///     eta-reduced built-in: the last argument of BYROW, BYCOL, MAP, REDUCE, SCAN, MAKEARRAY;
+    ///     GROUPBY's third; PIVOTBY's fourth.
+    /// </summary>
+    private static bool IsFunctionSlot(string callName, int index, int count)
+    {
+        var name = callName.StartsWith(XlfnPrefix, StringComparison.OrdinalIgnoreCase)
+            ? callName[XlfnPrefix.Length..]
+            : callName;
+        if (name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase)) name = name["_xlws.".Length..];
+        return name.ToUpperInvariant() switch
+        {
+            "BYROW" or "BYCOL" or "MAP" or "REDUCE" or "SCAN" or "MAKEARRAY" => index == count - 1,
+            "GROUPBY" => index == 2,
+            "PIVOTBY" => index == 3,
+            _ => false,
+        };
     }
 
     /// <summary>LET or LAMBDA for a call to either (with or without <c>_xlfn.</c>), else null.</summary>

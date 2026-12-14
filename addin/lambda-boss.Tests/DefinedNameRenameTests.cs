@@ -186,6 +186,9 @@ public class DefinedNameRenameTests
     [InlineData("=BYROW(r, LAMBDA(x, SUM(x)))", "SUM", false)]
     [InlineData("=Sheet1!SUM + 1", "SUM", true)]
     [InlineData("=INDEX(t, 1, 1)", "t", true)]
+    [InlineData("=GROUPBY(a, b, SUM)", "SUM", false)]
+    [InlineData("=MAP(map, LAMBDA(v, v))", "map", true)]
+    [InlineData("=INDEX(rate, 1, 1) + map", "rate", true)]
     public void BareBuiltIns_AreNotNameUses(string formula, string name, bool expected)
     {
         Assert.Equal(expected, DefinedNameRename.Reads(formula, name));

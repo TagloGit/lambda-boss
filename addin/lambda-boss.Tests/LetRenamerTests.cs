@@ -259,8 +259,8 @@ public class LetRenamerTests
     {
         // Only a column or cell at the end of Sheet1!A1:… is on the sheet; another name is read.
         Assert.Equal(
-            "=LET(e, B5, SUM(Sheet1!A1:e) + SUM(Sheet1!A:b))",
-            Renamed("=LET(foo, B5, SUM(Sheet1!A1:foo) + SUM(Sheet1!A:b))", "foo", "e"));
+            "=LET(endCell, B5, SUM(Sheet1!A1:endCell) + SUM(Sheet1!A:b))",
+            Renamed("=LET(total, B5, SUM(Sheet1!A1:total) + SUM(Sheet1!A:b))", "total", "endCell"));
     }
 
     [Theory]
