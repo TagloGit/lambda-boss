@@ -157,6 +157,13 @@ public sealed class Settings
     public string ExampleCheckMode { get; set; } = "toast";
 
     /// <summary>
+    ///     The formula bar POC (spec 0023, Labs switch <c>formulabar</c>): typing <c>=</c> on the sheet
+    ///     in Ready mode opens the formula bar overlay with a new formula, instead of Excel's own cell
+    ///     edit. On by default; read at each press. No effect while the switch is off.
+    /// </summary>
+    public bool FormulaBarEqualsStartsEdit { get; set; } = true;
+
+    /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.
     /// </summary>
     public static Settings Current => _current ??= Load();

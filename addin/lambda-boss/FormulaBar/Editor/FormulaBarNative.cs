@@ -1,0 +1,110 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+using LambdaBoss.Common;
+
+namespace LambdaBoss.FormulaBar.Editor;
+
+/// <summary>Win32 calls the formula bar overlay uses (spec 0023, P1).</summary>
+internal static class FormulaBarNative
+{
+    /// <summary>The formula bar's text area: a direct child of <c>XLMAIN</c>.</summary>
+    public const string FormulaBarClass = "EXCEL<";
+
+    public const string ExcelMainClass = "XLMAIN";
+
+    /// <summary>The sheet grid, which has the keyboard focus in Ready mode.</summary>
+    public const string SheetGridClass = "EXCEL7";
+
+    /// <summary>The formula bar's window under <paramref name="xlMain"/>, or zero.</summary>
+    public static IntPtr FindFormulaBar(IntPtr xlMain) =>
+        xlMain == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(xlMain, IntPtr.Zero, FormulaBarClass, null);
+
+    /// <summary>The window's screen rect in physical pixels, or null.</summary>
+    public static PixelRect? RectOf(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var r))
+            return null;
+        return new PixelRect(r.Left, r.Top, r.Width, r.Height);
+    }
+
+    /// <summary>The bottom of the work area of the monitor the window is on.</summary>
+    public static int WorkAreaBottom(IntPtr hwnd)
+    {
+        var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest);
+        var info = NativeMethods.Monitorinfo.Create();
+        return NativeMethods.GetMonitorInfo(monitor, ref info) ? info.rcWork.Bottom : int.MaxValue;
+    }
+
+    public static string ClassOf(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+            return "";
+        var sb = new StringBuilder(64);
+        return GetClassName(hwnd, sb, sb.Capacity) > 0 ? sb.ToString() : "";
+    }
+
+    /// <summary>The foreground window when it is an <c>XLMAIN</c> of this process, else zero.</summary>
+    public static IntPtr ForegroundExcelMain()
+    {
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+            return IntPtr.Zero;
+        GetWindowThreadProcessId(fg, out var pid);
+        if (pid != (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+            return IntPtr.Zero;
+        return ClassOf(fg) == ExcelMainClass ? fg : IntPtr.Zero;
+    }
+
+    public static void MoveTo(IntPtr hwnd, PixelRect rect) =>
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
+            NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string? lpszClass, string? lpszWindow);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    /// <summary>The window with the keyboard focus on the calling thread.</summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int nVirtKey);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern short VkKeyScan(char ch);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+}
