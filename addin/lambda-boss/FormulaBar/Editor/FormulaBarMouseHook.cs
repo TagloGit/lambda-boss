@@ -45,6 +45,28 @@ internal static class FormulaBarMouseHook
     private static IntPtr _hook;
     private static Func<PointerPhase, int, int, IntPtr, bool>? _handler;
     private static bool _dragging;
+    private static int _passUntil;
+    private static volatile bool _passing;
+
+    /// <summary>
+    ///     For the next <paramref name="ms"/> ms left clicks go to Excel untouched (a replayed tab
+    ///     click, which mustn't be read as pointing). Any thread.
+    /// </summary>
+    public static void PassClicksFor(int ms)
+    {
+        Volatile.Write(ref _passUntil, Environment.TickCount + ms);
+        _passing = true;
+    }
+
+    private static bool Passing()
+    {
+        if (!_passing)
+            return false;
+        if (unchecked(Environment.TickCount - Volatile.Read(ref _passUntil)) < 0)
+            return true;
+        _passing = false;
+        return false;
+    }
 
     /// <summary>
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
@@ -88,7 +110,8 @@ internal static class FormulaBarMouseHook
                     var msg = (int)wParam.ToInt64();
                     var info = Marshal.PtrToStructure<MouseHookStruct>(lParam);
                     var onGrid = info.HitTestCode == HtClient
-                                 && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass;
+                                 && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass
+                                 && !(msg is WmLButtonDown or WmLButtonUp or WmLButtonDblClk && !_dragging && Passing());
                     switch (msg)
                     {
                         case WmLButtonDown or WmLButtonDblClk when onGrid:
