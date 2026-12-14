@@ -79,4 +79,10 @@ text.
 
 - Undo: every evaluation is a COM write and clears Excel's undo stack.
 - Volatile functions recalculate on each evaluation; a protected workbook can't take the sheet.
-- The hidden sheet travels with a saved workbook unless removed before save.
+- The hidden sheet travels with a saved workbook unless removed before save; every evaluation
+  marks the workbook changed, and on AutoSave/shared files `__lbeval` syncs too.
+- The evaluation runs at the source cell's address on `__lbeval`, so ROW()/COLUMN()/`@` match the
+  source cell, but `INDIRECT`/`OFFSET` with text addresses resolve on the hidden sheet.
+- A LAMBDA reached through an alias, IF or a defined name shows `#CALC!`, not "function".
+- Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
+  stays live and acts on the selected cell.
