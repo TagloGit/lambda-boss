@@ -296,6 +296,19 @@ public class SubExpressionBuilderTests
     }
 
     [Fact]
+    public void BuiltInCall_IsNotAReadOfASameNamedParameter()
+    {
+        // N(5) is the built-in, even inside LAMBDA(n, …): no binding for n is needed.
+        Assert.Equal("=N(5)", Ok(Select("=MAP(A1:A2,LAMBDA(n,N(5)))", "N(5)")));
+    }
+
+    [Fact]
+    public void CallOfALetBoundLambda_StillCarriesIt()
+    {
+        Assert.Equal("=LET(n,LAMBDA(v,v*2),n(5))", Ok(Select("=LET(n,LAMBDA(v,v*2),n(5))", "n(5)")));
+    }
+
+    [Fact]
     public void ExtraBindings_ForNamesNotInScope_AreIgnored()
     {
         Assert.Equal("=1+2", Ok(Select("=1+2", "1+2", Bind(("r", "5")))));
@@ -376,6 +389,49 @@ public class SubExpressionBuilderTests
     public void LetNamesThatLookLikeCells_AreNotQualified()
     {
         Assert.Equal("=LET(x1,5,x1+Sheet1!A1)", Ok(Select("=LET(x1,5,x1+A1)", "x1+A1")));
+    }
+
+    [Fact]
+    public void ColumnNamedLikeALaterLetName_IsStillTheColumn()
+    {
+        // Review on #545: in d's own value d isn't bound yet, so D:D is column D, not d:d.
+        Assert.Equal("=LET(d,Sheet1!D:D,COUNTA(d))", Ok(Select("=LET(d,D:D,COUNTA(d))", "COUNTA(d)")));
+    }
+
+    [Fact]
+    public void LetsOfColumnsNamedByTheirLetters_AreQualified()
+    {
+        Assert.Equal("=LET(a,Sheet1!A:A,b,Sheet1!B:B,SUM(a,b))",
+            Ok(Select("=LET(a,A:A,b,B:B,SUM(a,b))", "SUM(a,b)")));
+        var formula = "=LET(a,A:A,b,B:B,SUM(a,b))";
+        Assert.Equal("=LET(a,Sheet1!A:A,b,Sheet1!B:B,SUM(a,b))",
+            Ok(SubExpressionBuilder.Build(formula, 1, formula.Length, Sheet)));
+    }
+
+    [Fact]
+    public void ANameBoundElsewhere_DoesNotShadowTheColumnHere()
+    {
+        var formula = "=SUM(X:X)+MAP(B1:B2,LAMBDA(x,x))";
+        Assert.Equal("=SUM(Sheet1!X:X)+MAP(Sheet1!B1:B2,LAMBDA(x,x))",
+            Ok(SubExpressionBuilder.Build(formula, 1, formula.Length, Sheet)));
+        var other = "=LET(a,1,a)+SUM(A:A)";
+        Assert.Equal("=LET(a,1,a)+SUM(Sheet1!A:A)",
+            Ok(SubExpressionBuilder.Build(other, 1, other.Length, Sheet)));
+    }
+
+    [Fact]
+    public void ACellNamedLetName_IsACellInItsOwnValue()
+    {
+        var formula = "=LET(a1,A1*2,a1+1)";
+        Assert.Equal("=LET(a1,Sheet1!A1*2,a1+1)", Ok(SubExpressionBuilder.Build(formula, 1, formula.Length, Sheet)));
+        Assert.Equal("=LET(a1,Sheet1!A1*2,a1+1)", Ok(Select(formula, "a1+1")));
+    }
+
+    [Fact]
+    public void ThreeDAndTwoSheetRangesAndQualifiedSpills_AreLeftAlone()
+    {
+        var formula = "=SUM(Sheet1:Sheet3!A1)+SUM(Sheet1!A1:Sheet1!B2)+SUM(Sheet2!A1#)";
+        Assert.Equal(formula, Ok(SubExpressionBuilder.Build(formula, 1, formula.Length, Sheet)));
     }
 
     [Fact]

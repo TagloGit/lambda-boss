@@ -145,43 +145,48 @@ internal static class SubExpressionBuilder
             }
         }
 
-        // Keep only the scope the node reads, following names back through earlier bindings.
+        // Keep only the scope the node reads, following names back through earlier bindings. A
+        // call (n(…)) reads a LET binding that holds a LAMBDA, never a parameter of the same name:
+        // N(…) is the built-in even inside LAMBDA(n, …).
         var needed = selfName is not null
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selfName }
-            : FreeNames(target);
-        var kept = new List<ScopeEntry>();
+            ? new Reads(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selfName })
+            : FreeReads(target);
+        var kept = new List<int>();
         for (var i = entries.Count - 1; i >= 0; i--)
         {
             var entry = entries[i];
-            if (!needed.Remove(entry.Name))
+            var read = needed.Names.Remove(entry.Name);
+            if (entry.Kind == ScopeKind.Let)
+                read |= needed.Calls.Remove(entry.Name);
+            if (!read)
                 continue;
             if (entry.Kind == ScopeKind.Unbound)
                 return SubExpression.Refuse(
                     $"`{entry.Name}` is a LAMBDA parameter: step the fold to give it a value.",
                     target.Start, target.End);
-            needed.UnionWith(entry.FreeNames());
-            kept.Add(entry);
+            needed.Add(entry.FreeReads());
+            kept.Add(i);
         }
 
         kept.Reverse();
 
-        // Names that aren't cells here: everything the formula or the steppers bind.
-        var shadowed = StateStepParser.InnerNames(ast.Root);
-        shadowed.UnionWith(entries.Select(e => e.Name));
-        shadowed.UnionWith(extras.Keys);
-
+        // A name is a LET name or parameter, not a cell or column, only where it's in scope: in
+        // LET(d, D:D, …) the D:D is still column D. Each value sees the names bound before it.
         var prefix = SheetPrefix(sheetName);
-        var expression = selfName ?? Qualify(formula, target, shadowed, prefix);
+        var inScope = entries.Select(e => e.Name).ToList();
+        var expression = selfName ?? Qualify(formula, target, inScope, prefix);
 
         var readName = selfName ?? NameOf(target);
+        var keptEntries = kept.Select(i => entries[i]).ToList();
         var isFunction = IsLambdaCall(target)
-                         || (readName is not null && BindingOf(kept, readName) is { } bound && bound.IsLambda());
+                         || (readName is not null && BindingOf(keptEntries, readName) is { } bound && bound.IsLambda());
 
         var sb = new StringBuilder("=");
         var open = 0;
         var group = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in kept)
+        foreach (var i in kept)
         {
+            var entry = entries[i];
             if (open == 0 || !group.Add(entry.Name))
             {
                 // A new LET for the first binding, and again when a name repeats (an inner LET or
@@ -193,7 +198,7 @@ internal static class SubExpressionBuilder
             }
 
             sb.Append(entry.Name).Append(',')
-                .Append(entry.ValueText(formula, shadowed, prefix)).Append(',');
+                .Append(entry.ValueText(formula, inScope.Take(i).ToList(), prefix)).Append(',');
         }
 
         sb.Append(expression);
@@ -320,14 +325,44 @@ internal static class SubExpressionBuilder
 
     // ------------------------------------------------------------ names
 
+    /// <summary>What a node reads: names as values, and names it calls (a binding can hold a LAMBDA).</summary>
+    internal sealed class Reads
+    {
+        public Reads(HashSet<string>? names = null, HashSet<string>? calls = null)
+        {
+            Names = names ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Calls = calls ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        public HashSet<string> Names { get; }
+        public HashSet<string> Calls { get; }
+
+        public void Add(Reads other)
+        {
+            Names.UnionWith(other.Names);
+            Calls.UnionWith(other.Calls);
+        }
+    }
+
     /// <summary>
-    ///     The names <paramref name="node" /> reads that it doesn't bind itself: name leaves and
-    ///     called names (a binding can hold a LAMBDA), minus what an inner LET or LAMBDA binds
-    ///     around them. Case-insensitive, as Excel's names are.
+    ///     The names <paramref name="node" /> reads that it doesn't bind itself, read and called,
+    ///     together. See <see cref="FreeReads" />.
     /// </summary>
     internal static HashSet<string> FreeNames(FormulaNode node)
     {
-        var free = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var reads = FreeReads(node);
+        reads.Names.UnionWith(reads.Calls);
+        return reads.Names;
+    }
+
+    /// <summary>
+    ///     The names <paramref name="node" /> reads that it doesn't bind itself: name leaves (as
+    ///     values) and called names (kept apart: <c>n(…)</c> never reads a parameter <c>n</c>), minus
+    ///     what an inner LET or LAMBDA binds around them. Case-insensitive, as Excel's names are.
+    /// </summary>
+    internal static Reads FreeReads(FormulaNode node)
+    {
+        var free = new Reads();
         Visit(node, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         return free;
 
@@ -337,49 +372,62 @@ internal static class SubExpressionBuilder
             {
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
                     if (!bound.Contains(leaf.Text))
-                        free.Add(leaf.Text);
+                        free.Names.Add(leaf.Text);
                     return;
 
                 case FunctionCallNode call when StateStepParser.IsNamed(call.Name, "LET"):
-                {
-                    var inner = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
-                    var args = call.Arguments;
-                    var i = 0;
-                    for (; i + 1 < args.Count; i += 2)
-                    {
-                        Visit(args[i + 1], inner);
-                        if (NameOf(args[i]) is { } name)
-                            inner = new HashSet<string>(inner, StringComparer.OrdinalIgnoreCase) { name };
-                        else
-                            Visit(args[i], inner);
-                    }
-
-                    if (i < args.Count)
-                        Visit(args[i], inner);
+                    ForEachLetScope(call, bound, Visit);
                     return;
-                }
 
                 case FunctionCallNode call when StateStepParser.IsNamed(call.Name, "LAMBDA"):
-                {
-                    var inner = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
-                    var args = call.Arguments;
-                    for (var i = 0; i < args.Count - 1; i++)
-                        if (NameOf(args[i]) is { } name)
-                            inner.Add(name.Trim('[', ']'));
-                    if (args.Count > 0)
-                        Visit(args[args.Count - 1], inner);
+                    ForLambdaBody(call, bound, Visit);
                     return;
-                }
 
                 case FunctionCallNode call:
                     if (!bound.Contains(call.Name))
-                        free.Add(call.Name);
+                        free.Calls.Add(call.Name);
                     break;
             }
 
             foreach (var child in StateStepParser.Children(n))
                 Visit(child, bound);
         }
+    }
+
+    /// <summary>
+    ///     Visits a LET's values and body, each with the names in scope at it: a value sees the names
+    ///     bound before it, the body sees them all. Name leaves aren't visited.
+    /// </summary>
+    private static void ForEachLetScope(FunctionCallNode let, HashSet<string> bound,
+        Action<FormulaNode, HashSet<string>> visit)
+    {
+        var inner = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
+        var args = let.Arguments;
+        var i = 0;
+        for (; i + 1 < args.Count; i += 2)
+        {
+            visit(args[i + 1], inner);
+            if (NameOf(args[i]) is { } name)
+                inner = new HashSet<string>(inner, StringComparer.OrdinalIgnoreCase) { name };
+            else
+                visit(args[i], inner);
+        }
+
+        if (i < args.Count)
+            visit(args[i], inner);
+    }
+
+    /// <summary>Visits a LAMBDA's body with its parameters in scope. Parameter leaves aren't visited.</summary>
+    private static void ForLambdaBody(FunctionCallNode lambda, HashSet<string> bound,
+        Action<FormulaNode, HashSet<string>> visit)
+    {
+        var inner = new HashSet<string>(bound, StringComparer.OrdinalIgnoreCase);
+        var args = lambda.Arguments;
+        for (var i = 0; i < args.Count - 1; i++)
+            if (NameOf(args[i]) is { } name)
+                inner.Add(name.Trim('[', ']'));
+        if (args.Count > 0)
+            visit(args[args.Count - 1], inner);
     }
 
     // ------------------------------------------------------------ sheet qualification
@@ -404,19 +452,20 @@ internal static class SubExpressionBuilder
 
     /// <summary>
     ///     The source text of <paramref name="node" /> with every unqualified cell, range, whole
-    ///     column/row and spill reference prefixed with <paramref name="prefix" />. Names in
-    ///     <paramref name="shadowed" /> (LET names, LAMBDA parameters) are left alone even when they
-    ///     look like a cell (<c>x1</c>), as are qualified refs, defined names, table refs, function
-    ///     names and literals.
+    ///     column/row and spill reference prefixed with <paramref name="prefix" />. A name is left
+    ///     alone where a LET or LAMBDA has it in scope, even when it looks like a cell (<c>x1</c>) or
+    ///     a column (<c>d</c> in <c>d:d</c>): <paramref name="inScope" /> around the node, and the
+    ///     node's own LETs and LAMBDAs inside it. Qualified refs, defined names, table refs, function
+    ///     names and literals are left alone too.
     /// </summary>
-    internal static string Qualify(string source, FormulaNode node, HashSet<string> shadowed, string prefix)
+    internal static string Qualify(string source, FormulaNode node, IEnumerable<string> inScope, string prefix)
     {
         var text = source.Substring(node.Start, node.End - node.Start);
         if (prefix.Length == 0)
             return text;
 
         var inserts = new List<int>();
-        Collect(node);
+        Collect(node, new HashSet<string>(inScope, StringComparer.OrdinalIgnoreCase));
         if (inserts.Count == 0)
             return text;
 
@@ -430,12 +479,12 @@ internal static class SubExpressionBuilder
 
         return sb.Append(source, copied, node.End - copied).ToString();
 
-        void Collect(FormulaNode n)
+        void Collect(FormulaNode n, HashSet<string> bound)
         {
             switch (n)
             {
                 case BinaryNode { Operator: ":", Left: LeafNode left, Right: LeafNode right }
-                    when EndpointKind(left, shadowed) is { } kind && kind == EndpointKind(right, shadowed):
+                    when EndpointKind(left, bound) is { } kind && kind == EndpointKind(right, bound):
                     // A1:B5, A:A, 1:1. Only the first end takes the sheet: Sheet1!A1:B5. A first end
                     // already qualified (Sheet2!A1:B5 lexes as Sheet2!A1 : B5) leaves the second alone.
                     if (!left.Text.Contains('!'))
@@ -443,23 +492,31 @@ internal static class SubExpressionBuilder
                     return;
 
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
-                    if (LetToLambdaBuilder.IsGridCell(leaf.Text) && !shadowed.Contains(leaf.Text))
+                    if (LetToLambdaBuilder.IsGridCell(leaf.Text) && !bound.Contains(leaf.Text))
                         inserts.Add(leaf.Start);
+                    return;
+
+                case FunctionCallNode call when StateStepParser.IsNamed(call.Name, "LET"):
+                    ForEachLetScope(call, bound, Collect);
+                    return;
+
+                case FunctionCallNode call when StateStepParser.IsNamed(call.Name, "LAMBDA"):
+                    ForLambdaBody(call, bound, Collect);
                     return;
             }
 
             foreach (var child in StateStepParser.Children(n))
-                Collect(child);
+                Collect(child, bound);
         }
     }
 
     /// <summary>What a range end is: a cell, a column, a row, or (null) not a range end.</summary>
-    private static string? EndpointKind(LeafNode leaf, HashSet<string> shadowed)
+    private static string? EndpointKind(LeafNode leaf, HashSet<string> bound)
     {
         var text = leaf.Text;
         var bang = text.LastIndexOf('!');
         var address = bang >= 0 ? text[(bang + 1)..] : text;
-        if (bang < 0 && shadowed.Contains(text))
+        if (bang < 0 && bound.Contains(text))
             return null;
 
         if (leaf.TokenType == FormulaTokenType.Number)
@@ -515,25 +572,24 @@ internal static class SubExpressionBuilder
             new(ScopeKind.Extra, name, null, text.TrimStart().TrimStart('='));
         public static ScopeEntry Unbound(string name) => new(ScopeKind.Unbound, name, null, null);
 
-        public HashSet<string> FreeNames()
+        public Reads FreeReads()
         {
             if (Value is not null)
-                return SubExpressionBuilder.FreeNames(Value);
-            return ParseText() is { } root
-                ? SubExpressionBuilder.FreeNames(root)
-                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                return SubExpressionBuilder.FreeReads(Value);
+            return ParseText() is { } root ? SubExpressionBuilder.FreeReads(root) : new Reads();
         }
 
         public bool IsLambda() => Value is not null
             ? IsLambdaCall(Value)
             : ParseText() is { } root && IsLambdaCall(root);
 
-        public string ValueText(string source, HashSet<string> shadowed, string prefix)
+        /// <summary>The value's text, qualified with <paramref name="inScope" /> (the names bound before it).</summary>
+        public string ValueText(string source, IReadOnlyCollection<string> inScope, string prefix)
         {
             if (Value is not null)
-                return Qualify(source, Value, shadowed, prefix);
+                return Qualify(source, Value, inScope, prefix);
             var text = Text ?? "";
-            return ParseText() is { } root ? Qualify(text, root, shadowed, prefix) : text;
+            return ParseText() is { } root ? Qualify(text, root, inScope, prefix) : text;
         }
 
         private FormulaNode? ParseText()
