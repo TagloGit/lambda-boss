@@ -41,6 +41,8 @@ sheet works at any time. Enter writes the cell with `Formula2`; Esc discards. Th
   his video). We may try that later; it doesn't change the evaluator.
 - every COM write clears Excel's undo stack: an evaluation does too (doubt, below).
 
+**Facts found on the way:** folds pass cell *references* (MAP/REDUCE/SCAN/BYROW: `ISREF` TRUE), so stepping binds elements with `INDEX` on the argument, never TOCOL; `LET(a,,…)` accepts an omitted value; MAP over arrays of different shapes broadcasts with #N/A; Excel refuses periods in LET names; Formula2 sometimes auto-closes brackets and sometimes refuses (`=SEQUENCE(3` was refused), so the editor closes them itself.
+
 **Editor component: AvalonEdit** (ICSharpCode.AvalonEdit, MIT, targets net462+), not Monaco in
 WebView2. Reasons: pure managed, packs into the XLL like the other references, no browser runtime
 or JS bundle in Excel's process, and the whole codebase is WPF. It gives syntax colouring, line
@@ -71,9 +73,42 @@ text.
 
 ## Feature table
 
+Status: **built** = merged and seen working in real Excel (VM); **built, unproven** = merged and
+unit-tested, not yet driven in Excel; **partial** = a narrower version. Minutes are guesses per
+engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 v3; entry stalls
+~92 s over 8 recordings; R1 L13 renaming ~4 min; LET-name typos ~50 s over 8 recordings).
+
 | # | Feature | Status | PR | Why / notes | Minutes saved (guess) |
 |---|---|---|---|---|---|
-| — | (filled in as PRs merge) | | | | |
+| 1 | Editor surface over the bar | built | #547 | AvalonEdit window on `EXCEL<`; F2 / `=` / click edit with Excel in Ready mode; Enter commits via Formula2; pointing by click and drag (mouse hook) | enabler |
+| 2 | Auto-format / indent | built | #549, #554 | Ctrl+Shift+F / M; optional format-on-edit | 0.5–1 (reading long LETs) |
+| 3 | Ghost arguments at any depth | built | #553 | zero-length elements, natives + workbook/library/LET LAMBDAs | ~0.3 |
+| 4 | Result when a call closes | built | #551 | auto on `)` after 300 ms, also on unfinished formulas | with #5 |
+| 5 | Evaluate selection / function name | built | #545, #551 | F9, Ctrl+Click; hidden sheet at the source address; 2–15 ms | 2–5 (replaces F9-and-undo, typed debug cells) |
+| 6 | Pin results | built, unproven | #551 | pins re-find their expression and re-evaluate; not driven in the VM (no UIA handle on the card buttons until #554) | with #5 |
+| 7 | REDUCE stepper | built | #552, #555 | `‹ k / n ›`; step card shows the body's value | 2–6 (biggest measured cost: stepping folds) |
+| 8 | SCAN stepper | built | #552, #555 | same engine as REDUCE (proven formulas) | with #7 |
+| 9 | MAP stepper | built | #552, #555 | MAP/BYROW/BYCOL/MAKEARRAY too; elements keep cell references | with #7 |
+| 10 | Nested steppers | built, unproven in UI | #552, #555 | engine formulas proven (BYROW 2 / SCAN 3 = 15); UI nesting not yet driven | with #7 |
+| 11 | Bracket matching | built | #547 | pair highlight, unmatched red | small |
+| 12 | Missing argument by name | built | #553 | red "Missing num_digits" / "Too many arguments" | ~0.2 |
+| 13 | Rename LET name | built | #554 | Ctrl+Shift+R, scope-aware (inner shadowing untouched) | 1–3 when renaming |
+| 14 | Multi-cursor | partial | #554 | Ctrl+D linked editing of whole-token occurrences, pointing replaces all; not true multi-caret | small |
+| 15 | Debugger: Steps + breakpoint | built (Steps); breakpoint unproven | #552, #555 | Steps table one formula; "first step where" / first error | with #7 |
+| 16 | Watches | built, unproven | #552, #555 | engine proven (`hp*10` = 40); panel tab not driven | small |
+| 17 | Errors tab / error origin | built | #551, #555 | innermost failing parts, taken branch only; inside a LAMBDA → stepper's first error | 1–5 (the "#VALUE! everywhere" case) |
+| 18 | Minimap | built, unproven | #554 | text blocks + viewport, from 9 lines | ~0 |
+| 19 | Floating / dockable | built | #547 | Ctrl+Shift+D | ~0 |
+| 20 | Code folding | built, unproven | #554 | fold margin seen; folding not driven | small |
+| 21 | User LAMBDAs | built | #551, #553 | workbook LAMBDAs evaluate; bare name shows "function"; signatures in ghosts/completion | with #5 |
+| 22 | Shown outside edit mode | built | #547 | read-only view follows the selection | small |
+| 23 | Dot chaining | built | #549, #554 | `A3:A13.FILTER(B3:B13=1).UNIQUE.SORT` → nested on Enter; names snapshot guards dotted names | unknown (new way to type; needs drilling) |
+| 24 | Autocomplete with signatures | built | #553 | non-focus list, LET names first, opens after a 250 ms pause; Tab completes | ~0.5 |
+| 25 | Value of a chain link | built | #554 | F9 / Ctrl+Click on a link | with #5 |
+| 26 | Chain off a LAMBDA parameter + stepper | built, unproven together | #554, #555 | both parts work; not driven together | with #7 |
+| 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names, else writes as typed | with #23 |
+| 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up / Down | with #23 |
+| 29 | Pipe slot per function | built, unproven in UI | #549 | TEXTJOIN slot 3; REDUCE/SCAN/FIND/SEARCH 2 (our guess); ghost drops the piped argument | with #23 |
 
 ## Doubts
 
