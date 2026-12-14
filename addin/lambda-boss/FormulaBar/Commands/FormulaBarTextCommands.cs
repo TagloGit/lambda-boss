@@ -358,6 +358,19 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ rename (#13)
 
+    /// <summary>
+    ///     Ctrl+Shift+R pressed while Excel's grid had the keyboard mid-edit (Names routes it here):
+    ///     take the keyboard back and rename at the caret. Overlay thread.
+    /// </summary>
+    internal void RenameFromExcel()
+    {
+        if (!_overlay.IsEditing || _rename is not null)
+            return;
+        _overlay.Activate();
+        Keyboard.Focus(_editor.TextArea);
+        StartRename();
+    }
+
     private void StartRename()
     {
         var target = RenameScope.Find(_editor.Text, _editor.CaretOffset, out var error);
