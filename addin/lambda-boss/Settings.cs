@@ -108,6 +108,27 @@ public sealed class Settings
 
     public const string DefaultCheckFormulaShortcut = "^+C";
 
+    /// <summary>Names (spec 0022, Labs): name the selection. OnKey format; default Ctrl+Shift+N.</summary>
+    public string NameSelectionShortcut { get; set; } = DefaultNameSelectionShortcut;
+
+    public const string DefaultNameSelectionShortcut = "^+N";
+
+    /// <summary>Names (spec 0022, Labs): rename the name at hand. OnKey format; default Ctrl+Shift+R.</summary>
+    public string RenameShortcut { get; set; } = DefaultRenameShortcut;
+
+    public const string DefaultRenameShortcut = "^+R";
+
+    /// <summary>Names (spec 0022, Labs): the Names window. OnKey format; default Ctrl+F3 (native Name Manager's key).</summary>
+    public string NamesWindowShortcut { get; set; } = DefaultNamesWindowShortcut;
+
+    public const string DefaultNamesWindowShortcut = "^{F3}";
+
+    /// <summary>
+    ///     Names (spec 0022, Labs): the Name Box guard, which turns a Name Box name made on a spill's
+    ///     range into <c>=A1#</c>. On by default while the <c>names</c> switch is on.
+    /// </summary>
+    public bool NameBoxGuard { get; set; } = true;
+
     /// <summary>
     ///     What the popup opens on (spec 0017). Commands by default; Libraries is the old behaviour.
     /// </summary>
