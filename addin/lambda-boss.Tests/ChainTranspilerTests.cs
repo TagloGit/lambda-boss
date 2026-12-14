@@ -215,9 +215,9 @@ public class ChainTranspilerTests
         var links = ChainTranspiler.ChainLinks(Chained);
         Assert.Equal(3, links.Count);
 
-        Assert.Equal(new ChainLink(7, 24, "FILTER", "FILTER(A3:A13,B3:B13=1)"), links[0]);
-        Assert.Equal(new ChainLink(24, 31, "UNIQUE", "UNIQUE(FILTER(A3:A13,B3:B13=1))"), links[1]);
-        Assert.Equal(new ChainLink(31, 36, "SORT", "SORT(UNIQUE(FILTER(A3:A13,B3:B13=1)))"), links[2]);
+        Assert.Equal(new ChainLink(7, 24, "FILTER", "FILTER(A3:A13,B3:B13=1)") { ChainStart = 1 }, links[0]);
+        Assert.Equal(new ChainLink(24, 31, "UNIQUE", "UNIQUE(FILTER(A3:A13,B3:B13=1))") { ChainStart = 1 }, links[1]);
+        Assert.Equal(new ChainLink(31, 36, "SORT", "SORT(UNIQUE(FILTER(A3:A13,B3:B13=1)))") { ChainStart = 1 }, links[2]);
         Assert.Equal(".FILTER(B3:B13=1)", Chained.Substring(links[0].Start, links[0].End - links[0].Start));
     }
 
