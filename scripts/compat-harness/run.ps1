@@ -33,7 +33,7 @@ $xl.DisplayAlerts = $false
 $wb = $xl.Workbooks.Add()
 $wb.CompatibilityVersion = $Version
 Emit @{ kind = 'meta'; build = $build; requested = $Version; compat = $wb.CompatibilityVersion; accuracy = $wb.AccuracyVersion; calcver = $wb.CalculationVersion }
-if ($wb.CompatibilityVersion -ne $Version) { throw "Asked for compatibility version $Version but the workbook reports $($wb.CompatibilityVersion)" }
+if ($wb.CompatibilityVersion -ne $Version) { $wb.Close($false); $xl.Quit(); throw "Asked for compatibility version $Version but the workbook reports $($wb.CompatibilityVersion)" }
 
 # Inject names with a retry loop (dependency order), as the C# harness does.
 $pending = New-Object System.Collections.ArrayList

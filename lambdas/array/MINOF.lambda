@@ -16,7 +16,7 @@ MINOF = LAMBDA(
     [labels],
     LET(
     //  Procedure
-        result, INDEX(TOCOL(labels), XMATCH(MIN(values), TOCOL(values)), 1),
+        result, INDEX(TOCOL(labels), XMATCH(MIN(values), values), 1),
         result
 )
 );
