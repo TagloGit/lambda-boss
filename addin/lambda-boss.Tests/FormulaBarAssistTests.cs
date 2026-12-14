@@ -469,4 +469,33 @@ public class FormulaBarAssistTests
 
     private static string Apply(string text, CompletionEdit edit) =>
         text.Substring(0, edit.Start) + edit.Insert + text.Substring(edit.Start + edit.Length);
+
+    // ------------------------------------------------------------ hints between refreshes
+
+    [Fact]
+    public void Shifted_TextTypedAtAHint_GoesBeforeIt()
+    {
+        // "1234" typed at offset 9, where a marker sits: the marker moves to 13, one before stays.
+        var hints = new[] { new InlineHint(3, "a", 0), new InlineHint(9, "b", 0) };
+        var moved = HintGenerator.Shifted(hints, o => o >= 9 ? o + 4 : o);
+        Assert.Equal(new[] { 3, 13 }, moved.Select(h => h.Offset));
+        Assert.Equal(new[] { "a", "b" }, moved.Select(h => h.Text));
+    }
+
+    [Fact]
+    public void Shifted_NothingMoved_SameList()
+    {
+        var hints = new[] { new InlineHint(3, "a", 0) };
+        Assert.Same(hints, HintGenerator.Shifted(hints, o => o));
+    }
+
+    [Fact]
+    public void Shifted_DeletionMergesOffsets_KeepsOnePerOffset()
+    {
+        // Text 4..8 deleted: hints at 5 and 8 both land on 4.
+        var hints = new[] { new InlineHint(5, "a", 0), new InlineHint(8, "b", 0) };
+        var moved = HintGenerator.Shifted(hints, o => o <= 4 ? o : Math.Max(4, o - 4));
+        Assert.Single(moved);
+        Assert.Equal(4, moved[0].Offset);
+    }
 }
