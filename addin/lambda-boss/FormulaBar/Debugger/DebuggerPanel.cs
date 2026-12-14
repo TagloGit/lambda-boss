@@ -177,7 +177,7 @@ internal sealed class DebuggerPanel : Border
         _foldErrorKey = null;
         _watchKey = null;
         _variableKey = null;
-        _stepsList.ItemsSource = null;
+        ClearStepsTable();
         _originRows.Children.Clear();
         _originStatus.Text = "";
         Refresh();
@@ -283,7 +283,7 @@ internal sealed class DebuggerPanel : Border
             _stepsFold = null;
             _stepsKey = null;
             _stepsGeneration++;
-            _stepsList.ItemsSource = null;
+            ClearStepsTable();
             _stepsTitle.Text = "Put the caret in a LAMBDA passed to REDUCE, SCAN, MAP, BYROW, BYCOL or MAKEARRAY.";
             _stepsStatus.Text = "";
             _breakHint.Text = "";
@@ -308,7 +308,7 @@ internal sealed class DebuggerPanel : Border
 
         _stepsKey = key;
         var generation = ++_stepsGeneration;
-        _stepsList.ItemsSource = null;
+        ClearStepsTable();
         _stepsStatus.Text = "evaluating…";
         try
         {
@@ -354,6 +354,13 @@ internal sealed class DebuggerPanel : Border
         _owner.State.IsSteppable(fold)
             ? $": step {_owner.State.K(fold).ToString(CultureInfo.InvariantCulture)} / {_owner.State.Count(fold)!.Value.ToString(CultureInfo.InvariantCulture)}"
             : _owner.State.Refusal(fold) is { } why ? " (not stepped: " + why + ")" : "";
+
+    /// <summary>No rows and no column headers (another fold's headers would read as this one's).</summary>
+    private void ClearStepsTable()
+    {
+        _stepsList.ItemsSource = null;
+        _stepsList.View = null;
+    }
 
     private void SetColumns(IReadOnlyList<string> headers)
     {
