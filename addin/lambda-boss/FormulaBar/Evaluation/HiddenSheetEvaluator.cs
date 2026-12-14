@@ -33,16 +33,23 @@ internal static class HiddenSheetEvaluator
         if (wb is null)
             return EvalResult.Refused("No workbook is open.", formula);
 
+        // Every COM object taken here is released at the end (each fetch counts on its RCW, so a
+        // release per fetch is balanced): left to the finalizer they kept Excel alive after Quit.
         var app = wb.Application;
         var events = app.EnableEvents;
+        // An evaluation isn't an edit: a saved workbook stays saved (no "save changes?" at close).
+        var saved = wb.Saved;
+        Excel.Worksheet? ws = null;
         Excel.Range? cell = null;
+        Excel.Range? spill = null;
+        Excel.Range? read = null;
         try
         {
             // Our writes aren't the user's: other handlers (the example check, the editor's
             // selection tracking) mustn't see the sheet being added or the cell being written.
             app.EnableEvents = false;
 
-            var ws = FindSheet(wb);
+            ws = FindSheet(wb);
             if (ws is null)
             {
                 if (wb.ProtectStructure)
@@ -63,14 +70,15 @@ internal static class HiddenSheetEvaluator
             }
 
             EvalResult result;
-            if (Com.Get(cell, "HasSpill") is true && Com.Get(cell, "SpillingToRange") is Excel.Range spill)
+            if (Com.Get(cell, "HasSpill") is true && Com.Get(cell, "SpillingToRange") is Excel.Range spilled)
             {
-                var rows = spill.Rows.Count;
-                var cols = spill.Columns.Count;
-                var read = rows > EvalResult.MaxRows || cols > EvalResult.MaxCols
+                spill = spilled;
+                var rows = Count(spill, "Rows");
+                var cols = Count(spill, "Columns");
+                read = rows > EvalResult.MaxRows || cols > EvalResult.MaxCols
                     ? spill.Resize[Math.Min(rows, EvalResult.MaxRows), Math.Min(cols, EvalResult.MaxCols)]
-                    : spill;
-                object? value = read.Value2;
+                    : null;
+                object? value = (read ?? spill).Value2;
                 clock.Stop();
                 result = EvalResult.FromValue2(value, formula, clock.Elapsed.TotalMilliseconds, rows, cols);
             }
@@ -94,7 +102,50 @@ internal static class HiddenSheetEvaluator
                 Logger.Error("FormulaBar/Evaluate clear", ex);
             }
 
+            try
+            {
+                if (saved && !wb.Saved)
+                    wb.Saved = true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/Evaluate saved", ex);
+            }
+
             app.EnableEvents = events;
+            Release(read);
+            Release(spill);
+            Release(cell);
+            Release(ws);
+            Release(app);
+        }
+    }
+
+    /// <summary>A range's <c>Rows.Count</c> or <c>Columns.Count</c>, releasing the collection.</summary>
+    private static int Count(Excel.Range range, string part)
+    {
+        var o = Com.Get(range, part) as Excel.Range;
+        try
+        {
+            return o?.Count ?? 0;
+        }
+        finally
+        {
+            Release(o);
+        }
+    }
+
+    /// <summary>Releases one fetch of a COM object (never throws).</summary>
+    internal static void Release(object? o)
+    {
+        try
+        {
+            if (o is not null && Marshal.IsComObject(o))
+                Marshal.ReleaseComObject(o);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/release", ex);
         }
     }
 
@@ -110,11 +161,15 @@ internal static class HiddenSheetEvaluator
         if (ws is null)
             return true;
         if (wb.ProtectStructure)
+        {
+            Release(ws);
             return false;
+        }
 
         var app = wb.Application;
         var alerts = app.DisplayAlerts;
         var events = app.EnableEvents;
+        var saved = wb.Saved;
         try
         {
             app.DisplayAlerts = false;
@@ -139,8 +194,20 @@ internal static class HiddenSheetEvaluator
         }
         finally
         {
+            try
+            {
+                if (saved && !wb.Saved)
+                    wb.Saved = true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/RemoveFrom saved", ex);
+            }
+
             app.DisplayAlerts = alerts;
             app.EnableEvents = events;
+            Release(ws);
+            Release(app);
         }
     }
 
@@ -165,10 +232,22 @@ internal static class HiddenSheetEvaluator
 
     private static Excel.Worksheet? FindSheet(Excel.Workbook wb)
     {
-        foreach (var sheet in wb.Worksheets)
-            if (sheet is Excel.Worksheet ws && string.Equals(ws.Name, SheetName, StringComparison.OrdinalIgnoreCase))
-                return ws;
-        return null;
+        var sheets = wb.Worksheets;
+        try
+        {
+            foreach (var sheet in sheets)
+            {
+                if (sheet is Excel.Worksheet ws && string.Equals(ws.Name, SheetName, StringComparison.OrdinalIgnoreCase))
+                    return ws;
+                Release(sheet);
+            }
+
+            return null;
+        }
+        finally
+        {
+            Release(sheets);
+        }
     }
 
     /// <summary>
@@ -185,9 +264,20 @@ internal static class HiddenSheetEvaluator
         try
         {
             app.ScreenUpdating = false;
-            object last = wb.Sheets[wb.Sheets.Count];
-            object added = wb.Worksheets.Add(After: last);
-            ws = (Excel.Worksheet)added;
+            var sheets = wb.Sheets;
+            var worksheets = wb.Worksheets;
+            object last = sheets[sheets.Count];
+            try
+            {
+                ws = (Excel.Worksheet)worksheets.Add(After: last);
+            }
+            finally
+            {
+                Release(last);
+                Release(worksheets);
+                Release(sheets);
+            }
+
             ws.Name = SheetName;
             Activate(active);
             ws.Visible = Excel.XlSheetVisibility.xlSheetVeryHidden;
@@ -214,6 +304,8 @@ internal static class HiddenSheetEvaluator
         finally
         {
             app.ScreenUpdating = screen;
+            Release(active);
+            Release(app);
         }
     }
 

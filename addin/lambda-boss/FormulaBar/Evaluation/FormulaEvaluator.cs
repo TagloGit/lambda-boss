@@ -116,11 +116,18 @@ internal static class FormulaEvaluator
                     return;
                 }
 
-                var result = HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
-                // A bare reference to a workbook LAMBDA (#21) is a function, not the #CALC! Excel shows.
-                if (bareName is not null && result.ErrorText == "#CALC!" && IsNamedLambda(wb, bareName))
-                    result = EvalResult.Function(formula) with { ElapsedMs = result.ElapsedMs };
-                tcs.TrySetResult(result);
+                try
+                {
+                    var result = HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
+                    // A bare reference to a workbook LAMBDA (#21) is a function, not the #CALC! Excel shows.
+                    if (bareName is not null && result.ErrorText == "#CALC!" && IsNamedLambda(wb, bareName))
+                        result = EvalResult.Function(formula) with { ElapsedMs = result.ElapsedMs };
+                    tcs.TrySetResult(result);
+                }
+                finally
+                {
+                    HiddenSheetEvaluator.Release(wb);
+                }
             }
             catch (Exception ex)
             {
@@ -153,25 +160,38 @@ internal static class FormulaEvaluator
     /// <summary>The workbook (or one of its sheets) defines <paramref name="name" /> as a LAMBDA. Macro context.</summary>
     private static bool IsNamedLambda(Excel.Workbook wb, string name)
     {
+        Excel.Names? names = null;
         try
         {
-            foreach (var o in wb.Names)
+            names = wb.Names;
+            foreach (var o in names)
             {
-                if (o is not Excel.Name n)
-                    continue;
-                var full = n.Name;
-                var bang = full.LastIndexOf('!');
-                var local = bang >= 0 ? full[(bang + 1)..] : full;
-                if (!string.Equals(local, name, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (n.RefersTo is string refersTo
-                    && refersTo.TrimStart('=', ' ').StartsWith("LAMBDA(", StringComparison.OrdinalIgnoreCase))
-                    return true;
+                try
+                {
+                    if (o is not Excel.Name n)
+                        continue;
+                    var full = n.Name;
+                    var bang = full.LastIndexOf('!');
+                    var local = bang >= 0 ? full[(bang + 1)..] : full;
+                    if (!string.Equals(local, name, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (n.RefersTo is string refersTo
+                        && refersTo.TrimStart('=', ' ').StartsWith("LAMBDA(", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                finally
+                {
+                    HiddenSheetEvaluator.Release(o);
+                }
             }
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/IsNamedLambda", ex);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(names);
         }
 
         return false;
@@ -181,9 +201,21 @@ internal static class FormulaEvaluator
     {
         if (string.IsNullOrEmpty(name))
             return app.ActiveWorkbook;
-        foreach (var o in app.Workbooks)
-            if (o is Excel.Workbook wb && string.Equals(wb.Name, name, StringComparison.OrdinalIgnoreCase))
-                return wb;
-        return null;
+        var books = app.Workbooks;
+        try
+        {
+            foreach (var o in books)
+            {
+                if (o is Excel.Workbook wb && string.Equals(wb.Name, name, StringComparison.OrdinalIgnoreCase))
+                    return wb;
+                HiddenSheetEvaluator.Release(o);
+            }
+
+            return null;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(books);
+        }
     }
 }

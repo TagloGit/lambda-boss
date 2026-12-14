@@ -71,6 +71,8 @@ internal static class FormulaBarCommand
             _app.SheetActivate += OnSheetActivate;
             _app.WorkbookActivate += OnWorkbookActivate;
             _app.WindowActivate += OnWindowActivate;
+            _app.WorkbookBeforeClose += OnWorkbookBeforeClose;
+            _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
 
@@ -127,6 +129,8 @@ internal static class FormulaBarCommand
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
             Unsubscribe(() => _app.WorkbookActivate -= OnWorkbookActivate);
             Unsubscribe(() => _app.WindowActivate -= OnWindowActivate);
+            Unsubscribe(() => _app.WorkbookBeforeClose -= OnWorkbookBeforeClose);
+            Unsubscribe(() => _app.WorkbookBeforeSave -= OnWorkbookBeforeSave);
         }
 
         _app = null;
@@ -186,6 +190,7 @@ internal static class FormulaBarCommand
             GC.WaitForPendingFinalizers();
             GC.Collect();
             GC.WaitForPendingFinalizers();
+            Logger.Info("FormulaBar: released Excel objects");
         }
         catch (Exception ex)
         {
@@ -250,6 +255,27 @@ internal static class FormulaBarCommand
     private static void OnWorkbookActivate(Excel.Workbook wb) => OnExcelMoved();
 
     private static void OnWindowActivate(Excel.Workbook wb, Excel.Window wn) => OnExcelMoved();
+
+    /// <summary>
+    ///     The evaluator's hidden sheet doesn't travel with the file or outlive the workbook: it's
+    ///     removed before a save and at close, keeping a saved workbook saved. The next evaluation
+    ///     adds it again.
+    /// </summary>
+    private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel) => RemoveHiddenSheet(wb);
+
+    private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel) => RemoveHiddenSheet(wb);
+
+    private static void RemoveHiddenSheet(Excel.Workbook wb)
+    {
+        try
+        {
+            HiddenSheetEvaluator.RemoveFrom(wb);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/remove hidden sheet", ex);
+        }
+    }
 
     private static void OnExcelMoved()
     {
@@ -376,6 +402,9 @@ internal static class FormulaBarCommand
             object? hit = window.RangeFromPoint(x, y);
             if (hit is null || !IsRange(hit))
                 return false;
+            // A click on the tab strip or a scroll bar can hit-test to a cell hidden under it.
+            if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
+                return false;
 
             if (phase == PointerPhase.Down || _anchor is null)
             {
@@ -430,6 +459,28 @@ internal static class FormulaBarCommand
         }
 
         return app.ActiveWindow;
+    }
+
+    /// <summary>The cell is in a pane's visible range; true when that can't be told.</summary>
+    private static bool InVisibleCells(dynamic window, object hit)
+    {
+        try
+        {
+            dynamic app = _app!;
+            foreach (var pane in window.Panes)
+            {
+                object? visible = ((dynamic)pane).VisibleRange;
+                if (visible is not null && app.Intersect(visible, hit) is not null)
+                    return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/visible cells", ex);
+            return true;
+        }
     }
 
     /// <summary>RangeFromPoint gives a Shape over a picture or chart: only a Range points.</summary>
