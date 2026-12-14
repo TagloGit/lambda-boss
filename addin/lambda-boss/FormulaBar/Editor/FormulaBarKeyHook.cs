@@ -52,6 +52,9 @@ internal enum ForwardedKey
     Backspace,
     Delete,
     Enter,
+
+    /// <summary>Shift+Enter: commit and move back (up), as Excel does.</summary>
+    ShiftEnter,
     Escape,
     Tab
 }
@@ -183,6 +186,8 @@ internal static class FormulaBarKeyHook
                 var vk = (int)wParam.ToInt64();
                 var typed = Typed(vk, lParam);
                 var kind = EditingKeys.Classify(vk, IsDown(VkControl), IsDown(VkMenu), typed);
+                if (kind == ForwardedKey.Enter && IsDown(VkShift))
+                    kind = ForwardedKey.ShiftEnter;
                 if (kind != ForwardedKey.None)
                 {
                     forward(kind, kind == ForwardedKey.Text ? typed : null);

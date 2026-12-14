@@ -57,6 +57,9 @@ internal sealed class FormulaBarDebugger
     private SourceCell? _panelSource;
     private bool _shutdown;
 
+    /// <summary>The docked panel was closed by the end of an edit: the next edit opens it again.</summary>
+    private bool _reopenOnEdit;
+
     public FormulaBarDebugger(FormulaBarOverlay overlay, FormulaBarResults results)
     {
         _overlay = overlay;
@@ -93,9 +96,29 @@ internal sealed class FormulaBarDebugger
         {
             // The sheet's data may have changed since the counts: count again, using them meanwhile.
             State.MarkStale();
+            if (_reopenOnEdit)
+            {
+                // Closed when the last edit ended (docked): back on the cell now being edited.
+                _reopenOnEdit = false;
+                OpenPanel(true);
+                return;
+            }
+
             ScheduleCount();
         };
-        overlay.EditEnded += (_, _) => ScheduleCount();
+        overlay.EditEnded += (_, _) =>
+        {
+            // Docked, the panel hangs under the bar over the grid's top rows, where clicks would land
+            // on it: it closes with the edit and comes back on the next one. Floating, it stays.
+            if (Panel.IsOpen && !_overlay.IsFloating && !_shutdown)
+            {
+                OpenPanel(false);
+                _reopenOnEdit = true; // after OpenPanel, which forgets it
+                return;
+            }
+
+            ScheduleCount();
+        };
         overlay.PreviewKeyDown += OnWindowKeyDown;
         overlay.PreviewMouseLeftButtonDown += OnWindowMouseDown;
     }
@@ -149,6 +172,7 @@ internal sealed class FormulaBarDebugger
     {
         if (_shutdown)
             return;
+        _reopenOnEdit = false; // an explicit open or close stands
         _panelSource = open ? _overlay.Source : null;
         Panel.SetOpen(open);
         _overlay.RequestLayout();

@@ -522,6 +522,8 @@ internal sealed class FormulaBarTextCommands
         var dispatcher = _editor.Dispatcher;
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("the chain names read"))
+                return;
             ChainNames? names = null;
             try
             {
@@ -559,7 +561,7 @@ internal sealed class FormulaBarTextCommands
         if (!_overlay.IsEditing)
             return;
         _overlay.SetStatus(null);
-        _overlay.ForwardKey(ForwardedKey.Enter, null);
+        _overlay.RetryCommit();
     }
 
     /// <summary>
@@ -568,61 +570,87 @@ internal sealed class FormulaBarTextCommands
     /// </summary>
     private static ChainNames ReadNames(string? workbook)
     {
+        // Every COM object fetched here is released before returning: left to the finalizer, an
+        // object read late in the session could keep an automation-started Excel alive after Quit.
         dynamic app = ExcelDnaUtil.Application;
-        dynamic? wb = null;
-        if (workbook is not null)
+        object? books = null;
+        object? wb = null;
+        try
         {
-            try
+            if (workbook is not null)
             {
-                wb = app.Workbooks[workbook];
+                try
+                {
+                    books = (object)app.Workbooks;
+                    wb = (object)((dynamic)books)[workbook];
+                }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    wb = null;
+                }
             }
-            catch (System.Runtime.InteropServices.COMException)
+
+            wb ??= (object?)app.ActiveWorkbook;
+            if (wb == null)
+                return new ChainNames(Array.Empty<(string, string)>(), Array.Empty<string>(), LambdaHints.Catalog.Names());
+
+            dynamic book = wb;
+            string fullName = book.FullName;
+            if (_readNames is not null && _readBook == fullName && DateTime.UtcNow - _readUtc < NamesReuse)
+                return _readNames;
+
+            // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
+            var pairs = new List<(string Name, string RefersTo)>();
+            ForEachItem((object)book.Names, n => pairs.Add(((string)((dynamic)n).Name, (string)((dynamic)n).RefersTo)),
+                skipBroken: true);
+            var tables = new List<string>();
+            ForEachItem((object)book.Worksheets, ws =>
+                ForEachItem((object)((dynamic)ws).ListObjects, lo => tables.Add((string)((dynamic)lo).Name)));
+
+            var result = new ChainNames(pairs, tables, LambdaHints.Catalog.Names());
+            _readBook = fullName;
+            _readUtc = DateTime.UtcNow;
+            _readNames = result;
+            return result;
+        }
+        finally
+        {
+            Evaluation.HiddenSheetEvaluator.Release(wb);
+            Evaluation.HiddenSheetEvaluator.Release(books);
+        }
+    }
+
+    /// <summary>Runs <paramref name="each" /> over a COM collection by index, releasing every item and the collection.</summary>
+    private static void ForEachItem(object? collection, Action<object> each, bool skipBroken = false)
+    {
+        if (collection is null)
+            return;
+        try
+        {
+            dynamic items = collection;
+            int count = items.Count;
+            for (var i = 1; i <= count; i++)
             {
-                wb = null;
+                object? item = null;
+                try
+                {
+                    item = (object)items.Item(i);
+                    each(item);
+                }
+                catch when (skipBroken)
+                {
+                    // A broken name: skip it.
+                }
+                finally
+                {
+                    Evaluation.HiddenSheetEvaluator.Release(item);
+                }
             }
         }
-
-        wb ??= app.ActiveWorkbook;
-        if (wb == null)
-            return new ChainNames(Array.Empty<(string, string)>(), Array.Empty<string>(), LambdaHints.Catalog.Names());
-
-        string book = wb.FullName;
-        if (_readNames is not null && _readBook == book && DateTime.UtcNow - _readUtc < NamesReuse)
-            return _readNames;
-
-        // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
-        var pairs = new List<(string Name, string RefersTo)>();
-        dynamic names = wb.Names;
-        int count = names.Count;
-        for (var i = 1; i <= count; i++)
+        finally
         {
-            try
-            {
-                dynamic n = names.Item(i);
-                pairs.Add(((string)n.Name, (string)n.RefersTo));
-            }
-            catch
-            {
-                // A broken name: skip it.
-            }
+            Evaluation.HiddenSheetEvaluator.Release(collection);
         }
-
-        var tables = new List<string>();
-        dynamic sheets = wb.Worksheets;
-        int sheetCount = sheets.Count;
-        for (var i = 1; i <= sheetCount; i++)
-        {
-            dynamic objects = sheets.Item(i).ListObjects;
-            int n = objects.Count;
-            for (var j = 1; j <= n; j++)
-                tables.Add((string)objects.Item(j).Name);
-        }
-
-        var result = new ChainNames(pairs, tables, LambdaHints.Catalog.Names());
-        _readBook = book;
-        _readUtc = DateTime.UtcNow;
-        _readNames = result;
-        return result;
     }
 
     // ------------------------------------------------------------ helpers

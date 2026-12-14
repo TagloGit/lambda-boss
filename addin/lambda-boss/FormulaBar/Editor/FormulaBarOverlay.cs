@@ -19,6 +19,14 @@ internal sealed record SourceCell(string Workbook, string Sheet, string Address)
     public override string ToString() => $"[{Workbook}]{Sheet}!{Address}";
 }
 
+/// <summary>Where Excel's selection goes after Enter: nowhere, on (Enter) or back (Shift+Enter), as Excel's own Enter.</summary>
+internal enum CommitMove
+{
+    Stay,
+    Next,
+    Previous
+}
+
 /// <summary>
 ///     The formula bar POC's editor surface (spec 0023, #543; features #1, #11, #19, #22): an
 ///     AvalonEdit editor in a borderless window owned by Excel's <c>XLMAIN</c>, laid over the formula
@@ -54,12 +62,14 @@ internal sealed class FormulaBarOverlay : Window
     private readonly Border _frame;
     private readonly TextBlock _status;
     private readonly Button _floatButton;
+    private readonly KeySheetPopup _keySheet;
 
     private IntPtr _xlMain;
     private PixelRect? _lastRect;
     private string _shownText = "";
     private PointedReference? _pointed;
     private bool _committing;
+    private CommitMove _commitMove;
     private bool _refocusWhenMouseUp;
 
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
@@ -174,6 +184,7 @@ internal sealed class FormulaBarOverlay : Window
         };
         Content = _frame;
 
+        _keySheet = new KeySheetPopup(Editor);
         PreviewKeyDown += (_, e) =>
         {
             // Ctrl+Shift+D anywhere in the window, also when the editor isn't focused.
@@ -181,8 +192,24 @@ internal sealed class FormulaBarOverlay : Window
             {
                 e.Handled = true;
                 ToggleFloating();
+                return;
+            }
+
+            // The key sheet: F1 or Ctrl+Shift+/ toggles it, Esc closes it before anything else.
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (FormulaBarKeys.IsSheetKey(key, Keyboard.Modifiers))
+            {
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    _keySheet.Toggle();
+            }
+            else if (_keySheet.IsOpen && key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                _keySheet.Close();
             }
         };
+        Deactivated += (_, _) => _keySheet.Close();
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
 
@@ -244,11 +271,17 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The shown cell changed (selection moved, or a commit re-read the cell).</summary>
     public event EventHandler? SourceChanged;
 
-    /// <summary>Enter: write this text to this cell. The handler answers with <see cref="CommitSucceeded"/> or <see cref="CommitFailed"/>.</summary>
-    public event Action<string, SourceCell>? CommitRequested;
+    /// <summary>
+    ///     Enter: write this text to this cell, then move Excel's selection as asked. The handler
+    ///     answers with <see cref="CommitSucceeded"/> or <see cref="CommitFailed"/>.
+    /// </summary>
+    public event Action<string, SourceCell, CommitMove>? CommitRequested;
 
-    /// <summary>Esc: the edit was dropped; put Excel's selection back on the cell if pointing moved it.</summary>
-    public event Action<SourceCell>? CancelRequested;
+    /// <summary>
+    ///     Esc (Stay), or Enter on unchanged text: the edit was dropped; put Excel's selection back on
+    ///     the cell if pointing moved it, then move it as asked.
+    /// </summary>
+    public event Action<SourceCell, CommitMove>? CancelRequested;
 
     /// <summary>Enter, before the text is read: a handler may finish the text (close open brackets).</summary>
     public event EventHandler? CommitStarting;
@@ -314,6 +347,7 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Stops following and closes the window.</summary>
     public void Shutdown()
     {
+        _keySheet.Close();
         _poll.Stop();
         _editingFlag = false;
         _canTakeKeysFlag = false;
@@ -480,7 +514,10 @@ internal sealed class FormulaBarOverlay : Window
                 Editor.TextArea.Selection.ReplaceSelectionWithText("  ");
                 break;
             case ForwardedKey.Enter:
-                Commit();
+                Commit(EnterMove(shift: false));
+                break;
+            case ForwardedKey.ShiftEnter:
+                Commit(EnterMove(shift: true));
                 break;
             case ForwardedKey.Escape:
                 Cancel();
@@ -489,10 +526,24 @@ internal sealed class FormulaBarOverlay : Window
         }
     }
 
-    private void Commit()
+    /// <summary>Enter again, with the move the last Enter asked for (a commit that waited on the names).</summary>
+    public void RetryCommit()
+    {
+        if (IsEditing)
+            Commit(_commitMove);
+    }
+
+    /// <summary>Enter's move: on (Shift: back) when <c>FormulaBarEnterMovesDown</c> is on, else stay.</summary>
+    private static CommitMove EnterMove(bool shift) =>
+        !Settings.Current.FormulaBarEnterMovesDown ? CommitMove.Stay
+        : shift ? CommitMove.Previous
+        : CommitMove.Next;
+
+    private void Commit(CommitMove move)
     {
         if (_committing || Source is null)
             return;
+        _commitMove = move;
         CommitStarting?.Invoke(this, EventArgs.Empty);
         var text = Editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
         if (CommitFilter is { } filter)
@@ -506,25 +557,25 @@ internal sealed class FormulaBarOverlay : Window
         // apostrophe and the cell's value all stay as they were.
         if (text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n'))
         {
-            Cancel();
+            Cancel(move); // Excel's Enter moves on also when nothing changed
             return;
         }
 
         _committing = true;
         SetStatus(null);
         if (CommitRequested is { } handler)
-            handler(text, Source);
+            handler(text, Source, move);
         else
             CommitSucceeded(text);
     }
 
-    private void Cancel()
+    private void Cancel(CommitMove move = CommitMove.Stay)
     {
         var source = Source;
         EndEdit();
         ShowCell(source, _shownText);
         if (source is not null)
-            CancelRequested?.Invoke(source);
+            CancelRequested?.Invoke(source, move);
         FocusExcel();
     }
 
@@ -545,6 +596,7 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         SetStatus(null);
+        _keySheet.Close();
         UpdateFlags();
         RequestLayout();
         EditEnded?.Invoke(this, EventArgs.Empty);
@@ -584,7 +636,12 @@ internal sealed class FormulaBarOverlay : Window
         {
             case Key.Enter when mods == ModifierKeys.None:
                 e.Handled = true;
-                Commit();
+                Commit(EnterMove(shift: false));
+                break;
+            case Key.Enter when mods == ModifierKeys.Shift:
+                // Excel's Shift+Enter: write and move back (up).
+                e.Handled = true;
+                Commit(EnterMove(shift: true));
                 break;
             case Key.Enter when mods is ModifierKeys.Control or ModifierKeys.Alt:
                 e.Handled = true;

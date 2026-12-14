@@ -52,6 +52,7 @@ internal sealed class FormulaBarAssist
     private bool _accepting;
     private bool _selectionMoved;
     private bool _rightKey;
+    private bool _closingBrackets;
 
     private FormulaBarAssist(FormulaBarOverlay overlay)
     {
@@ -81,9 +82,15 @@ internal sealed class FormulaBarAssist
         view.ElementGenerators.Add(_ghosts);
         view.ElementGenerators.Add(_problems);
 
+        // Typing faster than the refresh delay restarts it on every key, so the hints on screen are
+        // older than the text: ghosts are hidden until the refresh (they'd sit before what was typed
+        // since, and may belong to another argument now), and the markers move with the text.
+        _editor.Document.Changed += (_, e) => OnDocumentChanged(e);
         _editor.TextChanged += (_, _) =>
         {
-            _checkAll = false;
+            // Closing brackets on Enter is part of the commit: the show-all-markers mode stays on.
+            if (!_closingBrackets)
+                _checkAll = false;
             _selectionMoved = false;
             ScheduleRefresh();
             UpdateList();
@@ -161,6 +168,22 @@ internal sealed class FormulaBarAssist
         }
     }
 
+    private void OnDocumentChanged(ICSharpCode.AvalonEdit.Document.DocumentChangeEventArgs e)
+    {
+        try
+        {
+            var changed = _ghosts.SetHints(Array.Empty<InlineHint>());
+            changed |= _problems.Shift(offset =>
+                e.GetNewOffset(offset, ICSharpCode.AvalonEdit.Document.AnchorMovementType.AfterInsertion));
+            if (changed)
+                _editor.TextArea.TextView.Redraw();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/assist shift hints", ex);
+        }
+    }
+
     private void OnCaretMoved()
     {
         if (_fixingCaret)
@@ -229,12 +252,23 @@ internal sealed class FormulaBarAssist
             CloseList();
             var closers = FormulaScan.Closers(_editor.Text);
             if (closers.Length > 0)
+            {
+                _closingBrackets = true;
                 _editor.Document.Insert(_editor.Document.TextLength, closers);
+            }
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/assist close brackets", ex);
         }
+        finally
+        {
+            _closingBrackets = false;
+        }
+
+        // The markers for the closed text at once: if Excel refuses, they say why.
+        if (_checkAll)
+            Refresh();
     }
 
     // ------------------------------------------------------------ keys
@@ -248,7 +282,7 @@ internal sealed class FormulaBarAssist
         _rightKey = key == Key.Right && mods == ModifierKeys.None;
 
         if (_popup.IsOpen && key == Key.Enter && mods != ModifierKeys.None)
-            CloseList(); // Ctrl/Shift/Alt+Enter: a line break, never an insert
+            CloseList(); // Ctrl/Alt+Enter (a line break) or Shift+Enter (commit, move up): never an insert
 
         if (_popup.IsOpen && mods == ModifierKeys.None)
         {
@@ -290,7 +324,7 @@ internal sealed class FormulaBarAssist
             return;
         }
 
-        if (key == Key.Enter && mods == ModifierKeys.None)
+        if (key == Key.Enter && mods is ModifierKeys.None or ModifierKeys.Shift)
         {
             // An Enter attempt shows every missing argument, also in the call being typed (#12). The
             // overlay then commits as usual (closing open brackets first); if Excel refuses, the
@@ -483,6 +517,8 @@ internal sealed class FormulaBarAssist
     {
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("the assist's names read"))
+                return;
             AssistNames names;
             try
             {

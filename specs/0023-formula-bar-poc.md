@@ -110,6 +110,54 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 | 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up / Down | with #23 |
 | 29 | Pipe slot per function | built, unproven in UI | #549 | TEXTJOIN slot 3; REDUCE/SCAN/FIND/SEARCH 2 (our guess); ghost drops the piped argument | with #23 |
 
+## Keys
+
+The overlay's keys after the polish round (#543). The same list is `FormulaBarKeys.All`
+(`FormulaBar/Editor/KeySheet.cs`), shown by F1 or Ctrl+Shift+/ in the overlay; change both together.
+
+| Where | Keys | What |
+|---|---|---|
+| Sheet (Ready, grid focused) | F2 | edit the active cell in the overlay, caret at the end |
+| Sheet | `=` | start a new formula in the overlay (`FormulaBarEqualsStartsEdit`) |
+| Editing | Enter | close open brackets, write with Formula2, move down as Excel's Enter (`FormulaBarEnterMovesDown`, default on; reads Excel's MoveAfterReturn and direction): from a merged area's edge, over hidden rows/columns, within a one-block selection (wrapping; a selection with merges or several areas stays); stays at the sheet's edge or where a protected sheet won't select the cell; unchanged text writes nothing but still moves |
+| Editing | Shift+Enter | write and move up (the reverse direction) |
+| Editing | Ctrl+Enter, Alt+Enter | new line |
+| Editing | Tab | two spaces; straight after a name, complete it (`FormulaBarAutocomplete`) |
+| Editing | Esc | discard the edit and the unpinned card |
+| Editing | click / drag on cells | pointing: type the reference |
+| Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
+| Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
+| List open | Ctrl+Space | open the list (also with it closed) |
+| List open | Up, Down, PgUp, PgDn | move |
+| List open | Tab | insert the selected item |
+| List open | Enter | insert an item picked with the arrows that the typed word is a strict prefix of; otherwise close the list and commit |
+| List open | `(` | insert the selected function and its bracket |
+| List open | Esc | close the list only |
+| Results | F9 | a chain link at the caret, else the selection, else the innermost call (read-only too) |
+| Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (`FormulaBarAutoEvaluate`) |
+| Results | Ctrl+Shift+E | error origin |
+| Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
+| Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
+| Text | Ctrl+D | next occurrence (Esc ends; Backspace/Delete act on all) |
+| Text | Ctrl+Shift+[, Ctrl+Shift+] | fold, unfold at the caret (read-only too) |
+| Text | Ctrl+Shift+Up, Ctrl+Shift+Down | chain, expand |
+| Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last) |
+| Debugger | Ctrl+Shift+G | panel; docked, it closes when the edit ends and reopens on the next edit |
+| Read-only floating, focused | Enter, F2 / Esc | edit / keyboard back to Excel |
+
+**Order, where keys meet.** Window first (Ctrl+Shift+D, F1, Ctrl+Shift+/, Esc while the key sheet
+is open, Ctrl+Shift+G), then the editor (the completion list, then the text commands: F9 on a chain
+link, Ctrl+D, Esc ending Ctrl+D), then the text area (the overlay's Enter/Esc/Tab, the results' F9 and
+Ctrl+Shift+E, the steppers' Alt+arrows). So Esc closes the key sheet, then the list, then Ctrl+D, and
+only then discards the edit; Enter inserts from the list only as above, and with a dot chain waiting
+on the workbook's names (≤300 ms) it commits once they arrive, with the move the Enter asked for.
+**Not bound:** Ctrl+Shift+U stays Excel's (grow the bar) when the grid has focus and does nothing in
+the overlay; F1 on the grid stays Excel's help. AvalonEdit's own Ctrl+D (delete line) is never
+reached while editing (the text commands take Ctrl+D first) and is inert read-only. Mid-edit keys
+that reach the grid: text, Backspace, Delete, Enter, Shift+Enter, Esc and Tab go to the overlay;
+Ctrl/Alt shortcuts stay Excel's (see Doubts).
+
 ## Doubts
 
 - Undo: every evaluation is a COM write and clears Excel's undo stack.
@@ -119,5 +167,8 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 - The evaluation runs at the source cell's address on `__lbeval`, so ROW()/COLUMN()/`@` match the
   source cell, but `INDIRECT`/`OFFSET` with text addresses resolve on the hidden sheet.
 - A LAMBDA reached through an alias, IF or a defined name shows `#CALC!`, not "function".
+- Mid-edit, the first click on a sheet tab is sometimes eaten by Excel: click again. Replaying it
+  (`PostMessage` after 250 ms without SheetActivate, #556) didn't reach the tab in the VM, and could
+  double a slow "+" new-sheet click; dropped.
 - Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
   stays live and acts on the selected cell.

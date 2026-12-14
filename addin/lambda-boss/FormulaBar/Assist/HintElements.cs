@@ -88,6 +88,36 @@ internal sealed class HintGenerator : VisualLineElementGenerator
 
     public bool HasHintAt(int offset) => _hints.Any(h => h.Offset == offset);
 
+    /// <summary>
+    ///     Moves the hints with a document change (text typed at a hint's offset goes before it), so
+    ///     until the next refresh they stay beside the text they were worked out for. True when any moved.
+    /// </summary>
+    public bool Shift(Func<int, int> newOffset)
+    {
+        var moved = Shifted(_hints, newOffset);
+        if (ReferenceEquals(moved, _hints))
+            return false;
+        _hints = moved;
+        return true;
+    }
+
+    /// <summary>The hints at their new offsets (one per offset, the first kept); the same list when none moved. Pure.</summary>
+    internal static IReadOnlyList<InlineHint> Shifted(IReadOnlyList<InlineHint> hints, Func<int, int> newOffset)
+    {
+        if (hints.Count == 0 || hints.All(h => newOffset(h.Offset) == h.Offset))
+            return hints;
+        var seen = new HashSet<int>();
+        var result = new List<InlineHint>(hints.Count);
+        foreach (var h in hints)
+        {
+            var offset = newOffset(h.Offset);
+            if (seen.Add(offset))
+                result.Add(h with { Offset = offset });
+        }
+
+        return result.OrderBy(h => h.Offset).ToList();
+    }
+
     public override int GetFirstInterestedOffset(int startOffset)
     {
         var lineEnd = CurrentContext.VisualLine.LastDocumentLine.EndOffset;

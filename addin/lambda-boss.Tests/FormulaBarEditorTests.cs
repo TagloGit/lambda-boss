@@ -319,3 +319,124 @@ public class FormulaBarCellTextTests
         Assert.Equal(expected, FormulaBarCommand.WithPrefix(text, prefix, hasFormula));
     }
 }
+
+public class FormulaBarEnterMoveTests
+{
+    [Theory]
+    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlDown, 1, 0)]
+    [InlineData((int)CommitMove.Previous, true, FormulaBarCommand.XlDown, -1, 0)] // Shift+Enter: up
+    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlToRight, 0, 1)]
+    [InlineData((int)CommitMove.Previous, true, FormulaBarCommand.XlToRight, 0, -1)]
+    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlUp, -1, 0)]
+    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlToLeft, 0, -1)]
+    [InlineData((int)CommitMove.Next, false, FormulaBarCommand.XlDown, 0, 0)] // Excel's option off
+    [InlineData((int)CommitMove.Stay, true, FormulaBarCommand.XlDown, 0, 0)]
+    public void Enter_moves_as_Excels_own_Enter(int move, bool excelMoves, int direction, int rows, int columns)
+    {
+        Assert.Equal((rows, columns), FormulaBarCommand.EnterStep((CommitMove)move, excelMoves, direction));
+    }
+}
+
+public class FormulaBarKeySheetTests
+{
+    [Fact]
+    public void No_key_means_two_things_in_one_place()
+    {
+        var keys = FormulaBarKeys.All
+            .SelectMany(e => e.Keys.Split(new[] { ", " }, StringSplitOptions.None).Select(k => (e.Group, Key: k)))
+            .GroupBy(x => x)
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key.Group}: {g.Key.Key}");
+        Assert.Empty(keys);
+    }
+
+    [Theory]
+    [InlineData(System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.None, true)]
+    [InlineData(System.Windows.Input.Key.OemQuestion, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift, true)]
+    [InlineData(System.Windows.Input.Key.OemQuestion, System.Windows.Input.ModifierKeys.None, false)] // typing /
+    [InlineData(System.Windows.Input.Key.F1, System.Windows.Input.ModifierKeys.Shift, false)]
+    public void Opens_with_F1_or_ctrl_shift_slash(System.Windows.Input.Key key, System.Windows.Input.ModifierKeys mods, bool expected)
+    {
+        Assert.Equal(expected, FormulaBarKeys.IsSheetKey(key, mods));
+    }
+}
+
+public class FormulaBarEnterStepsTests
+{
+    private static readonly Func<int, bool> None = _ => false;
+
+    private static CellBox Cell(int row, int column) => new(row, column, row, column);
+
+    [Fact]
+    public void Down_one_row()
+    {
+        Assert.Equal((6, 1), EnterSteps.Next(5, 1, 1, 0, Cell(5, 1), None, None));
+    }
+
+    [Fact]
+    public void Down_skips_filtered_rows()
+    {
+        // A5, rows 6-9 filtered out: A10, never a hidden cell.
+        Assert.Equal((10, 1), EnterSteps.Next(5, 1, 1, 0, Cell(5, 1), r => r is >= 6 and <= 9, None));
+    }
+
+    [Fact]
+    public void Up_skips_hidden_rows()
+    {
+        Assert.Equal((2, 3), EnterSteps.Next(5, 3, -1, 0, Cell(5, 3), r => r is 3 or 4, None));
+    }
+
+    [Fact]
+    public void Right_skips_hidden_columns_not_rows()
+    {
+        Assert.Equal((5, 4), EnterSteps.Next(5, 2, 0, 1, Cell(5, 2), _ => true, c => c == 3));
+    }
+
+    [Fact]
+    public void From_a_merged_area_steps_from_its_edge()
+    {
+        // A1:A3 merged, editing A1: Enter goes to A4 (A2 would select the merge again and stay on A1).
+        Assert.Equal((4, 1), EnterSteps.Next(1, 1, 1, 0, new CellBox(1, 1, 3, 1), None, None));
+        // A1:C1 merged, direction right: D1.
+        Assert.Equal((1, 4), EnterSteps.Next(1, 1, 0, 1, new CellBox(1, 1, 1, 3), None, None));
+        // Shift+Enter from A4:A6 merged: A3.
+        Assert.Equal((3, 1), EnterSteps.Next(4, 1, -1, 0, new CellBox(4, 1, 6, 1), None, None));
+    }
+
+    [Fact]
+    public void At_the_sheet_edge_or_only_hidden_ahead_it_stays()
+    {
+        Assert.Null(EnterSteps.Next(1, 1, -1, 0, Cell(1, 1), None, None));
+        Assert.Null(EnterSteps.Next(EnterSteps.SheetRows, 1, 1, 0, Cell(EnterSteps.SheetRows, 1), None, None));
+        Assert.Null(EnterSteps.Next(5, 1, 1, 0, Cell(5, 1), r => r > 5, None));
+        Assert.Null(EnterSteps.Next(5, 1, 0, 0, Cell(5, 1), None, None));
+    }
+
+    [Fact]
+    public void In_a_block_moves_down_the_column_then_wraps_to_the_next()
+    {
+        var block = new CellBox(1, 1, 3, 2); // A1:B3
+        var none = new Func<int, int, bool>((_, _) => false);
+        Assert.Equal((2, 1), EnterSteps.NextInSelection(1, 1, 1, 0, block, none));
+        Assert.Equal((1, 2), EnterSteps.NextInSelection(3, 1, 1, 0, block, none)); // A3 -> B1
+        Assert.Equal((1, 1), EnterSteps.NextInSelection(3, 2, 1, 0, block, none)); // B3 -> A1
+        Assert.Equal((3, 2), EnterSteps.NextInSelection(1, 1, -1, 0, block, none)); // Shift+Enter: A1 -> B3
+    }
+
+    [Fact]
+    public void In_a_block_moving_right_goes_across_the_row()
+    {
+        var block = new CellBox(1, 1, 2, 3); // A1:C2
+        var none = new Func<int, int, bool>((_, _) => false);
+        Assert.Equal((1, 2), EnterSteps.NextInSelection(1, 1, 0, 1, block, none));
+        Assert.Equal((2, 1), EnterSteps.NextInSelection(1, 3, 0, 1, block, none)); // C1 -> A2
+    }
+
+    [Fact]
+    public void In_a_block_skips_hidden_cells_and_stays_when_none_else_visible()
+    {
+        var block = new CellBox(1, 1, 4, 1); // A1:A4
+        Assert.Equal((4, 1), EnterSteps.NextInSelection(1, 1, 1, 0, block, (r, _) => r is 2 or 3));
+        Assert.Null(EnterSteps.NextInSelection(1, 1, 1, 0, block, (r, _) => r != 1));
+    }
+}

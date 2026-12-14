@@ -183,6 +183,13 @@ public sealed class Settings
     public bool FormulaBarAutocomplete { get; set; } = true;
 
     /// <summary>
+    ///     The formula bar POC: after Enter writes the cell, the selection moves on as Excel's own
+    ///     Enter does (Excel's "After pressing Enter, move selection" option and direction; Shift+Enter
+    ///     the other way). Off: Enter writes and stays. On by default; file-only.
+    /// </summary>
+    public bool FormulaBarEnterMovesDown { get; set; } = true;
+
+    /// <summary>
     ///     The formula bar POC (spec 0023, #2): starting to edit a one-line formula longer than 60
     ///     characters shows it laid out (one LET binding per line). Off by default; file-only.
     /// </summary>

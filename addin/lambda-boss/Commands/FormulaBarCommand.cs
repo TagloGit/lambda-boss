@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
@@ -44,6 +45,11 @@ internal static class FormulaBarCommand
     /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
     private static bool _everStarted;
 
+    /// <summary>For the shutdown log: what <see cref="Stop"/> released.</summary>
+    private static int _sinksRemoved;
+
+    private static int _releasedAnchors;
+
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
@@ -67,6 +73,7 @@ internal static class FormulaBarCommand
         // Started first, so a failure part way is unwound by Stop (which tolerates what never ran).
         _started = true;
         _everStarted = true;
+        ExcelGate.Open();
         try
         {
             _app = (Excel.Application)ExcelDnaUtil.Application;
@@ -131,6 +138,7 @@ internal static class FormulaBarCommand
         if (_app != null)
         {
             // One at a time: a handler that was never added (a failed start) mustn't stop the rest.
+            _sinksRemoved = 0;
             Unsubscribe(() => _app.SheetSelectionChange -= OnSheetSelectionChange);
             Unsubscribe(() => _app.SheetChange -= OnSheetChange);
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
@@ -141,6 +149,11 @@ internal static class FormulaBarCommand
         }
 
         _app = null;
+        // The pointing gesture's range and window, if one was cut short: released now, not left
+        // in a static for the rest of the session.
+        _releasedAnchors = (_anchor is not null ? 1 : 0) + (_anchorWindow is not null ? 1 : 0);
+        HiddenSheetEvaluator.Release(_anchor);
+        HiddenSheetEvaluator.Release(_anchorWindow);
         _anchor = null;
         _anchorWindow = null;
 
@@ -179,6 +192,7 @@ internal static class FormulaBarCommand
         try
         {
             remove();
+            _sinksRemoved++;
         }
         catch (Exception ex)
         {
@@ -197,11 +211,19 @@ internal static class FormulaBarCommand
             return;
         try
         {
+            // Nothing queued from here on calls Excel (an evaluation, a names read, a commit): its
+            // COM objects would come after the collections below and wait for a finalizer that
+            // never runs. The WPF side's teardown (Stop) is posted, not awaited; with the gate shut,
+            // whatever its timers still start is refused.
+            ExcelGate.Close();
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            Logger.Info("FormulaBar: released Excel objects");
+            Logger.Info($"FormulaBar: released Excel objects at shutdown: {_sinksRemoved} Application event sinks removed, "
+                        + $"{_releasedAnchors} pointing RCW(s) released, Excel gate closed "
+                        + $"({ExcelGate.Skipped} queued call(s) skipped so far), 2 GC passes for the event "
+                        + "arguments' and reads' RCWs");
         }
         catch (Exception ex)
         {
@@ -331,14 +353,21 @@ internal static class FormulaBarCommand
         SourceCell? source = null;
         var text = "";
         string? error = null;
+        // Released here: read on every selection change, they'd pile up for the finalizer.
+        object? cellObject = null;
+        object? wsObject = null;
+        object? bookObject = null;
         try
         {
             dynamic? app = _app;
-            dynamic? cell = app?.ActiveCell;
-            if (cell != null)
+            cellObject = (object?)app?.ActiveCell;
+            if (cellObject != null)
             {
-                dynamic ws = cell.Worksheet;
-                source = new SourceCell((string)ws.Parent.Name, (string)ws.Name, (string)cell.Address(false, false));
+                dynamic cell = cellObject;
+                wsObject = (object)cell.Worksheet;
+                dynamic ws = wsObject;
+                bookObject = (object)ws.Parent;
+                source = new SourceCell((string)((dynamic)bookObject).Name, (string)ws.Name, (string)cell.Address(false, false));
                 text = CellText(cell);
                 if ((bool)cell.HasFormula)
                     error = ErrorOf((object?)cell.Value2);
@@ -348,6 +377,12 @@ internal static class FormulaBarCommand
         {
             // A chart sheet or no workbook: no active cell.
             Logger.Info($"FormulaBar: no active cell ({ex.Message})");
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(bookObject);
+            HiddenSheetEvaluator.Release(wsObject);
+            HiddenSheetEvaluator.Release(cellObject);
         }
 
         Post(o =>
@@ -544,9 +579,11 @@ internal static class FormulaBarCommand
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
-    private static void OnCommitRequested(string text, SourceCell source) =>
+    private static void OnCommitRequested(string text, SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("a commit"))
+                return;
             _ownSelection = true;
             try
             {
@@ -572,6 +609,7 @@ internal static class FormulaBarCommand
 
                 string stored = CellText(cell);
                 Post(o => o.CommitSucceeded(stored));
+                MoveAfterEnter(cell, move);
             }
             catch (Exception ex)
             {
@@ -585,14 +623,19 @@ internal static class FormulaBarCommand
             }
         });
 
-    private static void OnCancelRequested(SourceCell source) =>
+    private static void OnCancelRequested(SourceCell source, CommitMove move) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
+            if (!ExcelGate.Allows("a cancel"))
+                return;
             _ownSelection = true;
             try
             {
                 if (Resolve(source) is { } cell)
+                {
                     SelectIfMoved(cell, source);
+                    MoveAfterEnter(cell, move);
+                }
             }
             catch (Exception ex)
             {
@@ -603,6 +646,141 @@ internal static class FormulaBarCommand
                 _ownSelection = false;
             }
         });
+
+    // Excel's XlDirection values (MoveAfterReturnDirection).
+    internal const int XlDown = -4121;
+    internal const int XlUp = -4162;
+    internal const int XlToRight = -4161;
+    internal const int XlToLeft = -4159;
+
+    /// <summary>
+    ///     The step Enter takes from the written cell (rows, columns): Excel's own
+    ///     <c>MoveAfterReturn</c> / <c>MoveAfterReturnDirection</c>, reversed for Shift+Enter; none
+    ///     for <see cref="CommitMove.Stay"/> or when Excel's option is off. Pure.
+    /// </summary>
+    internal static (int Rows, int Columns) EnterStep(CommitMove move, bool excelMoves, int direction)
+    {
+        if (move == CommitMove.Stay || !excelMoves)
+            return (0, 0);
+        var (r, c) = direction switch
+        {
+            XlUp => (-1, 0),
+            XlToRight => (0, 1),
+            XlToLeft => (0, -1),
+            _ => (1, 0)
+        };
+        return move == CommitMove.Previous ? (-r, -c) : (r, c);
+    }
+
+    /// <summary>
+    ///     After Enter (spec 0023, setting <c>FormulaBarEnterMovesDown</c>): selects the next cell as
+    ///     Excel's Enter would, and shows it. Nothing at the sheet's edge. Macro context, inside
+    ///     <c>_ownSelection</c>.
+    /// </summary>
+    private static void MoveAfterEnter(dynamic cell, CommitMove move)
+    {
+        if (move == CommitMove.Stay)
+            return;
+        var fetched = new List<object?>(); // every COM object fetched here, released at the end
+        T Keep<T>(T o)
+        {
+            fetched.Add(o);
+            return o;
+        }
+
+        try
+        {
+            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+            bool excelMoves = true;
+            int direction = XlDown;
+            try
+            {
+                excelMoves = (bool)app.MoveAfterReturn;
+                direction = (int)app.MoveAfterReturnDirection;
+            }
+            catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+            {
+                // Can't read Excel's option: down, as its default.
+            }
+
+            var (dr, dc) = EnterStep(move, excelMoves, direction);
+            if (dr == 0 && dc == 0)
+                return;
+            int row = cell.Row;
+            int column = cell.Column;
+            dynamic sheet = Keep((object)cell.Worksheet);
+            bool RowHidden(int r) => (bool)((dynamic)Keep((object)((dynamic)Keep((object)sheet.Rows))[r])).Hidden;
+            bool ColumnHidden(int c) => (bool)((dynamic)Keep((object)((dynamic)Keep((object)sheet.Columns))[c])).Hidden;
+
+            // A block selected around the cell: Enter moves within it, as Excel's does. Other
+            // selections (several areas, merged cells in it) stay on the cell. A merged cell alone
+            // selects its whole merge area: that's the one-cell case below.
+            var merge = BoxOf(Keep((object)cell.MergeArea), o => Keep(o));
+            dynamic selection = Keep((object?)app.Selection)!;
+            dynamic areas = Keep((object)selection.Areas);
+            if ((int)areas.Count != 1)
+                return;
+            var box = BoxOf((object)selection, o => Keep(o));
+            if (box != merge)
+            {
+                if (selection.MergeCells is not false)
+                    return;
+                var inBlock = EnterSteps.NextInSelection(row, column, dr, dc, box, (r, c) => RowHidden(r) || ColumnHidden(c));
+                if (inBlock is not { } b)
+                    return;
+                dynamic target = Keep((object)sheet.Cells[b.Row, b.Column]);
+                if (!CanSelect(sheet, target))
+                    return;
+                target.Activate(); // keeps the block selected
+                ReadActiveCell();
+                return;
+            }
+
+            // From the edge of a merged area, over hidden rows or columns.
+            if (EnterSteps.Next(row, column, dr, dc, merge, RowHidden, ColumnHidden) is not { } next)
+                return;
+            dynamic nextCell = Keep((object)sheet.Cells[next.Row, next.Column]);
+            if (!CanSelect(sheet, nextCell))
+                return;
+            nextCell.Select();
+            ReadActiveCell();
+        }
+        catch (Exception ex)
+        {
+            // A protected sheet refusing the selection, or anything else: the selection stays.
+            Logger.Error("FormulaBar/move after Enter", ex);
+        }
+        finally
+        {
+            for (var i = fetched.Count - 1; i >= 0; i--)
+                HiddenSheetEvaluator.Release(fetched[i]);
+        }
+    }
+
+    /// <summary>A range's rows and columns as a box, releasing what it fetches through <paramref name="keep" />.</summary>
+    private static CellBox BoxOf(object rangeObject, Func<object?, object?> keep)
+    {
+        dynamic range = rangeObject;
+        int top = range.Row;
+        int left = range.Column;
+        int rows = ((dynamic)keep((object)range.Rows)!).Count;
+        int columns = ((dynamic)keep((object)range.Columns)!).Count;
+        return new CellBox(top, left, top + rows - 1, left + columns - 1);
+    }
+
+    private const int XlNoSelection = -4142;
+    private const int XlUnlockedCells = 1;
+
+    /// <summary>A protected sheet lets the cell be selected (else Enter stays, where Excel would hunt for an unlocked one).</summary>
+    private static bool CanSelect(dynamic sheet, dynamic target)
+    {
+        if (!(bool)sheet.ProtectContents)
+            return true;
+        int mode = sheet.EnableSelection;
+        if (mode == XlNoSelection)
+            return false;
+        return mode != XlUnlockedCells || target.Locked is false;
+    }
 
     /// <summary>
     ///     What the status strip says when Excel refuses a formula: Excel gives no reason over COM,
