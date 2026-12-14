@@ -160,6 +160,9 @@ internal static class FormulaBarCommand
 
         _dispatcher?.BeginInvoke(new Action(() =>
         {
+            // Timers first: a tick after the switch is off mustn't queue an evaluation.
+            Debugger?.Shutdown();
+            Results?.Shutdown();
             Overlay?.Shutdown();
             Overlay = null;
             Results = null;

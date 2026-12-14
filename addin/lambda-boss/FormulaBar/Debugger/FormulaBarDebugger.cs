@@ -31,8 +31,10 @@ namespace LambdaBoss.FormulaBar.Debugger;
 ///         </item>
 ///         <item>Ctrl+Shift+G toggles the <see cref="DebuggerPanel" /> under the editor.</item>
 ///     </list>
-///     Steppers are live while the overlay edits, floats, or shows the panel: counting is a COM
-///     write per fold, so a plain move of the selection doesn't do it. Window thread only.
+///     Steppers are live while the overlay edits, or while the panel is open on the cell it was
+///     opened on (Ctrl+Shift+G, or "Debug this cell" in it). Counting and the panel's evaluations
+///     are COM writes, which clear Excel's undo, so a move of Excel's selection never starts them.
+///     Window thread only.
 /// </summary>
 internal sealed class FormulaBarDebugger
 {
@@ -52,6 +54,8 @@ internal sealed class FormulaBarDebugger
     private int _cardGeneration;
     private string? _activeKey;
     private bool _stepCardClosed;
+    private SourceCell? _panelSource;
+    private bool _shutdown;
 
     public FormulaBarDebugger(FormulaBarOverlay overlay, FormulaBarResults results)
     {
@@ -85,7 +89,12 @@ internal sealed class FormulaBarDebugger
         editor.TextArea.PreviewKeyDown += OnEditorKeyDown;
         editor.TextArea.Caret.PositionChanged += (_, _) => Panel.CaretMoved();
         overlay.SourceChanged += (_, _) => OnSourceChanged();
-        overlay.EditStarted += (_, _) => ScheduleCount();
+        overlay.EditStarted += (_, _) =>
+        {
+            // The sheet's data may have changed since the counts: count again, using them meanwhile.
+            State.MarkStale();
+            ScheduleCount();
+        };
         overlay.EditEnded += (_, _) => ScheduleCount();
         overlay.PreviewKeyDown += OnWindowKeyDown;
         overlay.PreviewMouseLeftButtonDown += OnWindowMouseDown;
@@ -101,8 +110,13 @@ internal sealed class FormulaBarDebugger
 
     public DebuggerPanel Panel { get; }
 
-    /// <summary>Steppers are drawn and used: the overlay edits, floats, or shows the panel.</summary>
-    public bool IsLive => _overlay.IsEditing || _overlay.IsFloating || Panel.IsOpen;
+    /// <summary>
+    ///     Steppers are drawn and used, and the panel evaluates: the overlay edits, or the panel is
+    ///     open on the cell it was opened on.
+    /// </summary>
+    public bool IsLive =>
+        !_shutdown && (_overlay.IsEditing
+                       || (Panel.IsOpen && _panelSource is not null && _panelSource == _overlay.Source));
 
     /// <summary>The fold last stepped (still in the text), or null.</summary>
     public Fold? ActiveFold => _activeKey is null ? null : State.Folds.FirstOrDefault(f => State.KeyOf(f) == _activeKey);
@@ -120,12 +134,37 @@ internal sealed class FormulaBarDebugger
     /// <summary>True when the folds were found in the text the editor shows now.</summary>
     public bool IsCurrent => State.Formula == _overlay.Text;
 
-    /// <summary>Opens or closes the panel (Ctrl+Shift+G).</summary>
+    /// <summary>
+    ///     Ctrl+Shift+G: opens the panel on the shown cell, or closes it. Open on another cell (the
+    ///     selection moved), it moves to this one.
+    /// </summary>
     public void TogglePanel()
     {
-        Panel.SetOpen(!Panel.IsOpen);
+        var close = Panel.IsOpen && _panelSource == _overlay.Source;
+        OpenPanel(!close);
+    }
+
+    /// <summary>Opens the panel on the shown cell (that cell may now be evaluated), or closes it.</summary>
+    public void OpenPanel(bool open)
+    {
+        if (_shutdown)
+            return;
+        _panelSource = open ? _overlay.Source : null;
+        Panel.SetOpen(open);
         _overlay.RequestLayout();
         ScheduleCount(immediately: true);
+    }
+
+    /// <summary>The switch went off: stop the timers and every evaluation still to come. Window thread.</summary>
+    public void Shutdown()
+    {
+        _shutdown = true;
+        _countTimer.Stop();
+        _stepTimer.Stop();
+        _countGeneration++;
+        _cardGeneration++;
+        _results.StepContext = null;
+        Panel.Shutdown();
     }
 
     /// <summary>Moves <paramref name="fold" />'s step; evaluation follows after a short pause.</summary>
@@ -137,6 +176,8 @@ internal sealed class FormulaBarDebugger
         State.Step(fold, move, to);
         if (State.K(fold) == before)
             return;
+        // A count in flight was made at the old step: it mustn't be stored (AfterStep counts again).
+        _countGeneration++;
         _activeKey = State.KeyOf(fold);
         _stepCardClosed = false;
         Redraw();
@@ -150,6 +191,8 @@ internal sealed class FormulaBarDebugger
     private void ScheduleCount(bool immediately = false)
     {
         _countTimer.Stop();
+        if (_shutdown)
+            return;
         if (immediately)
             Recount();
         else
@@ -177,6 +220,8 @@ internal sealed class FormulaBarDebugger
     {
         _countTimer.Stop();
         var generation = ++_countGeneration;
+        if (_shutdown)
+            return;
         try
         {
             var text = _overlay.Text;
@@ -212,7 +257,7 @@ internal sealed class FormulaBarDebugger
         var generation = ++_countGeneration;
         try
         {
-            if (!IsCurrent)
+            if (_shutdown || !IsLive || !IsCurrent)
                 return;
             if (await CountMissing(generation) is null)
                 return;
@@ -224,14 +269,18 @@ internal sealed class FormulaBarDebugger
         }
     }
 
-    /// <summary>Counts every fold not counted, outer before inner: how many it counted, or null when a newer count took over.</summary>
+    /// <summary>
+    ///     Counts every fold not counted (or stale), outer before inner: how many it counted, or null
+    ///     when a newer count or a step took over. A count is stored only at the outer steps it was
+    ///     made at.
+    /// </summary>
     private async Task<int?> CountMissing(int generation)
     {
         var text = State.Formula;
         var counted = 0;
         foreach (var fold in State.Folds.OrderBy(f => f.Depth).ToList())
         {
-            if (State.IsCounted(fold))
+            if (!State.NeedsCount(fold))
                 continue;
             if (fold.StepRefusal is { } why)
             {
@@ -247,10 +296,12 @@ internal sealed class FormulaBarDebugger
 
             if (ContextFor(fold) is not { } ctx)
                 return null;
+            var at = State.OuterSteps(fold);
             var n = await Stepper.CountAsync(fold, ctx);
-            if (generation != _countGeneration || State.Formula != text)
+            if (generation != _countGeneration || State.Formula != text || !IsLive)
                 return null;
-            State.SetCount(fold, n, n is null ? WhyNoCount(fold) : null);
+            if (!State.SetCount(fold, n, n is null ? WhyNoCount(fold) : null, at))
+                return null;
             counted++;
             Redraw();
         }

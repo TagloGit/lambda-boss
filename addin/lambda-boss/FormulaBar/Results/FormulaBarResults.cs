@@ -99,6 +99,16 @@ internal sealed class FormulaBarResults
             ? Stepper.EvaluateAtStepAsync(text, start, end, ctx)
             : FormulaEvaluator.EvaluateAsync(text, start, end, source.Sheet, null, source.Address, source.Workbook);
 
+    /// <summary>The switch went off: stop the timers and the error search, ignore results still coming.</summary>
+    public void Shutdown()
+    {
+        _autoTimer.Stop();
+        _pinTimer.Stop();
+        CancelErrorSearch();
+        _generation++;
+        StepContext = null;
+    }
+
     /// <summary>Re-evaluates the shown cell's pins now (a stepper's step changed).</summary>
     public void RefreshPinsNow() => RefreshPins();
 

@@ -42,6 +42,7 @@ internal sealed class DebuggerPanel : Border
     private readonly TabItem _variablesTab;
     private readonly TabItem _errorsTab;
     private readonly DispatcherTimer _caretTimer;
+    private readonly Border _notLive = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(4, 24, 4, 4) };
 
     // Steps
     private readonly TextBlock _stepsTitle = Line();
@@ -61,11 +62,13 @@ internal sealed class DebuggerPanel : Border
     private readonly TextBlock _watchStatus = Line(muted: true);
     private readonly Dictionary<SourceCell, List<string>> _watches = new();
     private int _watchGeneration;
+    private string? _watchKey;
 
     // Variables
     private readonly StackPanel _variableRows = new();
     private readonly TextBlock _variableStatus = Line(muted: true);
     private int _variableGeneration;
+    private string? _variableKey;
 
     // Errors
     private readonly StackPanel _originRows = new();
@@ -116,8 +119,12 @@ internal sealed class DebuggerPanel : Border
         var close = SmallButton("✕", "Close the debugger (Ctrl+Shift+G)", () => _owner.TogglePanel());
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.VerticalAlignment = VerticalAlignment.Top;
+        _notLive.Child = ResultCard.Link("Debug this cell (Ctrl+Shift+G)",
+            "Count its folds and evaluate the tabs here: each evaluation clears Excel's undo", "Debug this cell",
+            () => _owner.OpenPanel(true));
         var grid = new Grid();
         grid.Children.Add(_tabs);
+        grid.Children.Add(_notLive);
         grid.Children.Add(close);
         Child = grid;
     }
@@ -137,7 +144,7 @@ internal sealed class DebuggerPanel : Border
     /// <summary>The caret moved: refresh after a pause (the fold or scope at the caret may differ).</summary>
     public void CaretMoved()
     {
-        if (!IsOpen)
+        if (!IsOpen || !_owner.IsLive)
             return;
         _caretTimer.Stop();
         _caretTimer.Start();
@@ -150,6 +157,17 @@ internal sealed class DebuggerPanel : Border
             HighlightStep();
     }
 
+    /// <summary>The switch went off: no more evaluations from here.</summary>
+    public void Shutdown()
+    {
+        _caretTimer.Stop();
+        CancelOriginSearch();
+        _stepsGeneration++;
+        _watchGeneration++;
+        _variableGeneration++;
+        _foldErrorGeneration++;
+    }
+
     /// <summary>Another cell: its watches, nothing of the last cell's.</summary>
     public void SourceChanged()
     {
@@ -157,6 +175,8 @@ internal sealed class DebuggerPanel : Border
         _stepsKey = null;
         _stepsFold = null;
         _foldErrorKey = null;
+        _watchKey = null;
+        _variableKey = null;
         _stepsList.ItemsSource = null;
         _originRows.Children.Clear();
         _originStatus.Text = "";
@@ -167,6 +187,12 @@ internal sealed class DebuggerPanel : Border
     public void Refresh()
     {
         if (!IsOpen)
+            return;
+        // Open on another cell (the selection moved): nothing is evaluated until asked.
+        var live = _owner.IsLive;
+        _notLive.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        _tabs.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        if (!live)
             return;
         try
         {
@@ -392,11 +418,16 @@ internal sealed class DebuggerPanel : Border
         }
 
         _breakStatus.Text = "searching…";
+        var startedAt = StepsKeyOf(fold);
         try
         {
             var k = await _owner.Stepper.FirstStepWhereAsync(fold, condition, ctx);
-            if (!ReferenceEquals(fold, _stepsFold))
+            if (!ReferenceEquals(fold, _stepsFold) || StepsKeyOf(fold) != startedAt)
+            {
+                // The text or an outer step changed meanwhile: that step belongs to the old one.
+                _breakStatus.Text = "The steps changed while searching: search again.";
                 return;
+            }
             if (k is null)
             {
                 _breakStatus.Text = firstError
@@ -474,10 +505,11 @@ internal sealed class DebuggerPanel : Border
 
     private async void RefreshWatches()
     {
-        var generation = ++_watchGeneration;
         var list = CurrentWatches().ToList();
         if (list.Count == 0)
         {
+            _watchGeneration++;
+            _watchKey = null;
             _watchRows.Children.Clear();
             _watchStatus.Text = "Select an expression in the editor and press \"+ Watch selection\", or type one.";
             return;
@@ -487,13 +519,18 @@ internal sealed class DebuggerPanel : Border
         var ctx = fold is not null && _owner.State.IsSteppable(fold) ? _owner.ContextFor(fold) : _owner.EmptyContext();
         if (ctx is null || !_owner.IsCurrent)
             return;
+        var key = ContextKey(ctx) + "\u0001" + string.Join("\u0002", list);
+        if (key == _watchKey)
+            return; // shown, or being evaluated
+        _watchKey = key;
+        var generation = ++_watchGeneration;
         _watchStatus.Text = fold is not null && _owner.State.IsSteppable(fold)
             ? "In " + FoldName(fold) + StepText(fold)
             : "Step a fold (caret in its LAMBDA) to watch expressions in it.";
         try
         {
-            var results = await _owner.Stepper.WatchAsync(list, ctx);
-            if (generation != _watchGeneration)
+            var results = await EvaluateEach(list, ctx, null, () => generation == _watchGeneration);
+            if (results is null)
                 return;
             _watchRows.Children.Clear();
             for (var i = 0; i < list.Count; i++)
@@ -509,6 +546,8 @@ internal sealed class DebuggerPanel : Border
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/watches", ex);
+            if (generation == _watchGeneration)
+                _watchKey = null;
         }
     }
 
@@ -525,12 +564,13 @@ internal sealed class DebuggerPanel : Border
 
     private async void RefreshVariables()
     {
-        var generation = ++_variableGeneration;
         if (!_owner.IsCurrent)
             return;
         var at = ScopeVariables.At(_owner.State.Formula, _owner.Overlay.CaretOffset);
         if (at.Scope is not { } scope || at.Names.Count == 0)
         {
+            _variableGeneration++;
+            _variableKey = null;
             _variableRows.Children.Clear();
             _variableStatus.Text = "Put the caret inside a LET or a LAMBDA's body.";
             return;
@@ -540,13 +580,20 @@ internal sealed class DebuggerPanel : Border
         var ctx = fold is not null ? _owner.ContextFor(fold) : _owner.EmptyContext();
         if (ctx is null)
             return;
+        // One run per scope and steps: a held arrow or a repeated refresh doesn't queue it again.
+        var key = ContextKey(ctx) + "\u0001" + scope.Start.ToString(CultureInfo.InvariantCulture) + ","
+                  + scope.End.ToString(CultureInfo.InvariantCulture);
+        if (key == _variableKey)
+            return;
+        _variableKey = key;
+        var generation = ++_variableGeneration;
         _variableStatus.Text = (fold is not null ? "At " + FoldName(fold) + StepText(fold) + ". " : "")
                                + (at.Names.Count >= ScopeVariables.MaxNames ? $"The innermost {ScopeVariables.MaxNames}." : "");
         try
         {
             var names = at.Names.Select(n => n.Name).ToList();
-            var results = await _owner.Stepper.WatchAsync(names, ctx, scope);
-            if (generation != _variableGeneration)
+            var results = await EvaluateEach(names, ctx, scope, () => generation == _variableGeneration);
+            if (results is null)
                 return;
             _variableRows.Children.Clear();
             for (var i = 0; i < names.Count; i++)
@@ -555,8 +602,33 @@ internal sealed class DebuggerPanel : Border
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/variables", ex);
+            if (generation == _variableGeneration)
+                _variableKey = null;
         }
     }
+
+    /// <summary>
+    ///     Evaluates the expressions one at a time, stopping as soon as <paramref name="current" />
+    ///     says a newer run took over (so a stale run queues at most one more evaluation); null then.
+    /// </summary>
+    private async Task<List<EvalResult>?> EvaluateEach(IReadOnlyList<string> expressions, FoldContext ctx,
+        TextSpan? scope, Func<bool> current)
+    {
+        var results = new List<EvalResult>();
+        foreach (var expression in expressions)
+        {
+            if (!current() || !_owner.IsLive)
+                return null;
+            var one = await _owner.Stepper.WatchAsync(new[] { expression }, ctx, scope);
+            results.Add(one[0]);
+        }
+
+        return current() ? results : null;
+    }
+
+    /// <summary>A context's text and steps, for telling one run from another.</summary>
+    private static string ContextKey(FoldContext ctx) =>
+        ctx.Formula + "\u0001" + string.Join(",", ctx.Steps.Select(s => s.K.ToString(CultureInfo.InvariantCulture)));
 
     // ------------------------------------------------------------ Errors (#17)
 
