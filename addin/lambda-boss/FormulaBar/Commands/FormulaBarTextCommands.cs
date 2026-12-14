@@ -1,0 +1,541 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+
+using ExcelDna.Integration;
+
+using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Folding;
+
+using LambdaBoss.Commands;
+using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Results;
+using LambdaBoss.FormulaBar.Text;
+
+namespace LambdaBoss.FormulaBar.Commands;
+
+/// <summary>
+///     Text features in the formula bar overlay (spec 0023, #543). Keys while editing:
+///     <list type="bullet">
+///         <item>Ctrl+Shift+F format, Ctrl+Shift+M minify (#2); setting <c>FormulaBarFormatOnEdit</c>
+///         lays out a long one-line formula when editing starts</item>
+///         <item>Ctrl+Shift+R rename the LET name or LAMBDA parameter at the caret in its scope (#13)</item>
+///         <item>Ctrl+D select the token, then its next occurrences; typing or pointing changes them all (#14)</item>
+///         <item>Ctrl+Shift+[ / ] fold / unfold the call at the caret; the margin folds too (#20)</item>
+///         <item>a minimap at the right when the text has more than 8 lines (#18)</item>
+///         <item>Ctrl+Shift+Up chain the call at the caret, Ctrl+Shift+Down expand the chain (#28);
+///         F9 or Ctrl+Click on a link shows the chain's value up to it (#25); Enter writes chained
+///         text as the nested formula (#23, #27; setting <c>FormulaBarChaining</c>)</item>
+///     </list>
+///     Window thread; the workbook's names are read on Excel's thread when editing starts.
+/// </summary>
+internal sealed class FormulaBarTextCommands
+{
+    /// <summary>Excel's longest formula.</summary>
+    internal const int MaxFormulaLength = 8192;
+
+    /// <summary>Format on edit starts with a one-line formula longer than this.</summary>
+    internal const int FormatOnEditMinLength = 60;
+
+    // The last names read: a new edit uses them until its own read comes back.
+    private static ChainNames? _names;
+
+    private readonly FormulaBarOverlay _overlay;
+    private readonly FormulaBarResults? _results;
+    private readonly TextEditor _editor;
+    private readonly FoldingManager _folding;
+    private readonly FormulaMinimap _minimap;
+    private readonly OccurrenceEditing _occurrences;
+    private RenameBox? _rename;
+
+    // Format on edit: the cell's text and the layout shown for it, until the edit ends.
+    private string? _formattedFrom;
+    private string? _formatted;
+
+    // Enter on chained text that doesn't read: refused once, written as it is on a second Enter.
+    private string? _refusedChain;
+
+    private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results)
+    {
+        _overlay = overlay;
+        _results = results;
+        _editor = overlay.Editor;
+
+        _folding = FoldingManager.Install(_editor.TextArea);
+        foreach (var margin in _editor.TextArea.LeftMargins.OfType<FoldingMargin>())
+            margin.MouseLeftButtonUp += (_, _) => AfterFoldChange();
+
+        _minimap = new FormulaMinimap(_editor);
+        System.Windows.Controls.DockPanel.SetDock(_minimap, System.Windows.Controls.Dock.Right);
+        overlay.SidePanel.Children.Add(_minimap);
+
+        _occurrences = new OccurrenceEditing(_editor, overlay.SetStatus);
+
+        _editor.TextChanged += (_, _) => OnTextChanged();
+        _editor.PreviewKeyDown += OnPreviewKeyDown;
+        overlay.PreviewMouseLeftButtonDown += OnWindowMouseDown;
+        overlay.EditStarted += (_, _) => OnEditStarted();
+        overlay.EditEnded += (_, _) => OnEditEnded();
+        overlay.SourceChanged += (_, _) => UpdateFoldings();
+        overlay.CommitFilter = FilterCommit;
+        overlay.PointingOverride = reference => _occurrences.ReplaceAll(reference);
+        UpdateFoldings();
+    }
+
+    /// <summary>Adds the text features to the overlay. Window thread.</summary>
+    public static FormulaBarTextCommands Attach(FormulaBarOverlay overlay, FormulaBarResults? results) =>
+        new(overlay, results);
+
+    // ------------------------------------------------------------ the overlay's events
+
+    private void OnEditStarted()
+    {
+        _formatted = null;
+        _formattedFrom = null;
+        _refusedChain = null;
+        CaptureNames();
+        UpdateMinimap();
+
+        // After BeginEdit has set the text (a typed "=") and placed the caret.
+        var startText = _editor.Text;
+        _editor.Dispatcher.BeginInvoke(new Action(() => FormatOnEdit(startText)), DispatcherPriority.Background);
+    }
+
+    private void OnEditEnded()
+    {
+        _occurrences.End();
+        _rename?.Close();
+        _formatted = null;
+        _formattedFrom = null;
+        UpdateMinimap();
+    }
+
+    private void OnTextChanged()
+    {
+        _refusedChain = null;
+        UpdateFoldings();
+        UpdateMinimap();
+    }
+
+    // ------------------------------------------------------------ keys
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        try
+        {
+            if (_rename is not null)
+                return; // the rename box has the keyboard
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var mods = Keyboard.Modifiers;
+            var ctrlShift = mods == (ModifierKeys.Control | ModifierKeys.Shift);
+
+            // Folding is a view: also in the floating window, not editing.
+            if (ctrlShift && key is Key.OemOpenBrackets or Key.OemCloseBrackets)
+            {
+                e.Handled = true;
+                FoldAtCaret(key == Key.OemOpenBrackets);
+                return;
+            }
+
+            if (!_overlay.IsEditing)
+            {
+                if (key == Key.F9 && mods == ModifierKeys.None && EvaluateLinkAt(SelectionEndOrCaret()))
+                    e.Handled = true;
+                return;
+            }
+
+            if (_occurrences.IsActive && mods == ModifierKeys.None)
+            {
+                switch (key)
+                {
+                    case Key.Escape:
+                        e.Handled = true;
+                        _occurrences.End();
+                        return;
+                    case Key.Back or Key.Delete:
+                        if (_occurrences.OnDeleteKey(key == Key.Back))
+                            e.Handled = true;
+                        return;
+                }
+            }
+
+            switch (key)
+            {
+                case Key.F when ctrlShift:
+                    e.Handled = true;
+                    Reformat(minify: false);
+                    break;
+                case Key.M when ctrlShift:
+                    e.Handled = true;
+                    Reformat(minify: true);
+                    break;
+                case Key.R when ctrlShift:
+                    e.Handled = true;
+                    StartRename();
+                    break;
+                case Key.D when mods == ModifierKeys.Control:
+                    e.Handled = true;
+                    _occurrences.SelectNext();
+                    break;
+                case Key.Up when ctrlShift:
+                    e.Handled = true;
+                    Chain();
+                    break;
+                case Key.Down when ctrlShift:
+                    e.Handled = true;
+                    Expand();
+                    break;
+                case Key.F9 when mods == ModifierKeys.None:
+                    if (EvaluateLinkAt(SelectionEndOrCaret()))
+                        e.Handled = true; // else the results' F9
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/text keys", ex);
+        }
+    }
+
+    private int SelectionEndOrCaret() =>
+        _editor.SelectionLength > 0 ? _editor.SelectionStart + _editor.SelectionLength : _editor.CaretOffset;
+
+    /// <summary>Ctrl+Click on a chain link (#25), before the results' Ctrl+Click (which can't read chained text).</summary>
+    private void OnWindowMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        try
+        {
+            if (!FormulaBarResults.IsCtrlClick() || _overlay.Source is null)
+                return;
+            if (_editor.GetPositionFromPoint(e.GetPosition(_editor)) is not { } pos)
+                return;
+            var offset = _editor.Document.GetOffset(pos.Location);
+            if (!EvaluateLinkAt(offset))
+                return;
+            e.Handled = true;
+            if (!_overlay.IsEditing)
+                _overlay.ReturnFocusToExcel();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/chain link click", ex);
+        }
+    }
+
+    // ------------------------------------------------------------ format (#2)
+
+    private void Reformat(bool minify)
+    {
+        var text = _editor.Text;
+        var result = minify ? FormulaPrettyPrinter.Minify(text) : FormulaPrettyPrinter.Format(text);
+        if (result == text)
+        {
+            if (!ResultTargets.Parses(text))
+                _overlay.SetStatus("The formula doesn't parse, so it can't be laid out.");
+            return;
+        }
+
+        var caret = CaretMap.AfterWhitespaceChange(text, _editor.CaretOffset, result);
+        ReplaceText(result, caret);
+    }
+
+    private void FormatOnEdit(string startText)
+    {
+        try
+        {
+            if (!_overlay.IsEditing || !Settings.Current.FormulaBarFormatOnEdit || _editor.Text != startText)
+                return;
+            if (startText.Length <= FormatOnEditMinLength || startText.IndexOf('\n') >= 0 || startText.IndexOf('\r') >= 0)
+                return;
+            var formatted = FormulaPrettyPrinter.Format(startText);
+            if (formatted == startText)
+                return;
+            var caret = CaretMap.AfterWhitespaceChange(startText, _editor.CaretOffset, formatted);
+            ReplaceText(formatted, caret);
+            _formattedFrom = startText;
+            _formatted = formatted;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/format on edit", ex);
+        }
+    }
+
+    // ------------------------------------------------------------ commit (#2, #27)
+
+    /// <summary>The overlay's commit filter: what Enter writes.</summary>
+    private string? FilterCommit(string text)
+    {
+        try
+        {
+            // Laid out on edit and not changed since: the cell's own text, so nothing is written.
+            if (_formatted is not null && _formattedFrom is not null && text == Normalize(_formatted))
+                return _formattedFrom;
+
+            if (Settings.Current.FormulaBarChaining)
+            {
+                var options = (_names ?? ChainNames.Empty).OptionsFor(text);
+                if (ChainTranspiler.ToNested(text, options) is { } nested)
+                {
+                    Logger.Info("FormulaBar: chained text transpiled on Enter");
+                    text = nested;
+                }
+                else if (ChainTranspiler.Problem(text, options) is { } problem && _refusedChain != text)
+                {
+                    _refusedChain = text;
+                    _overlay.SetStatus($"Chain not understood: {problem} Fix it, or press Enter again to write it as it is.");
+                    return null;
+                }
+            }
+
+            if (text.Length > MaxFormulaLength)
+            {
+                var minified = FormulaPrettyPrinter.Minify(text);
+                if (minified.Length < text.Length)
+                {
+                    Logger.Info($"FormulaBar: {text.Length} characters minified to {minified.Length} on Enter");
+                    text = minified;
+                }
+            }
+
+            return text;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/commit filter", ex);
+            return text;
+        }
+    }
+
+    private static string Normalize(string s) => s.Replace("\r\n", "\n").Replace('\r', '\n');
+
+    // ------------------------------------------------------------ rename (#13)
+
+    private void StartRename()
+    {
+        var target = RenameScope.Find(_editor.Text, _editor.CaretOffset, out var error);
+        if (target is null)
+        {
+            _overlay.SetStatus($"Rename: {error}");
+            return;
+        }
+
+        var text = _editor.Text;
+        var at = target.Occurrences.FirstOrDefault(o => o.Touches(_editor.CaretOffset));
+        if (at.Length == 0)
+            at = target.Occurrences[0];
+        _overlay.SetStatus($"Rename {target.Name} ({target.Occurrences.Count} places): Enter to rename, Esc to cancel.");
+        _rename = RenameBox.Open(_editor, at.Start, target.Name, newName =>
+        {
+            if (_editor.Text != text)
+                return "The formula changed: press Esc and Ctrl+Shift+R again.";
+            var renamed = RenameScope.Apply(text, target, newName, out var why);
+            if (renamed is null)
+            {
+                _overlay.SetStatus($"Rename: {why}");
+                return why;
+            }
+
+            ApplyRename(target, newName.Trim());
+            _overlay.SetStatus(null);
+            return null;
+        }, () =>
+        {
+            _rename = null;
+            if (_overlay.IsEditing)
+                _overlay.SetStatus(null);
+        });
+        if (_rename is null)
+            _overlay.SetStatus("Rename: the editor isn't ready.");
+    }
+
+    /// <summary>Renames each occurrence in place, as one undo step, keeping the caret where it was.</summary>
+    private void ApplyRename(RenameTarget target, string newName)
+    {
+        var doc = _editor.Document;
+        var caret = doc.CreateAnchor(_editor.CaretOffset);
+        doc.BeginUpdate();
+        try
+        {
+            foreach (var span in target.Occurrences.OrderByDescending(s => s.Start))
+            {
+                var old = doc.GetText(span.Start, span.Length);
+                doc.Replace(span.Start, span.Length, old.StartsWith("[", StringComparison.Ordinal) ? "[" + newName + "]" : newName);
+            }
+        }
+        finally
+        {
+            doc.EndUpdate();
+        }
+
+        _editor.CaretOffset = caret.IsDeleted ? Math.Min(_editor.CaretOffset, doc.TextLength) : caret.Offset;
+    }
+
+    // ------------------------------------------------------------ folding (#20)
+
+    private void UpdateFoldings()
+    {
+        var regions = FoldRegions.Find(_editor.Text);
+        if (regions is null)
+            return; // mid-typing: keep the last ones (AvalonEdit moves them with the text)
+        var foldings = regions.Select(r => new NewFolding(r.Start, r.End) { Name = "…" });
+        _folding.UpdateFoldings(foldings, -1);
+    }
+
+    private void FoldAtCaret(bool fold)
+    {
+        var caret = _editor.CaretOffset;
+        var around = _folding.AllFoldings.Where(f => f.StartOffset <= caret && caret <= f.EndOffset).ToList();
+        // Fold the innermost open one; unfold the outermost folded one (it hides the rest).
+        var section = fold
+            ? around.Where(f => !f.IsFolded).OrderBy(f => f.Length).FirstOrDefault()
+            : around.Where(f => f.IsFolded).OrderByDescending(f => f.Length).FirstOrDefault();
+        if (section is null)
+            return;
+        section.IsFolded = fold;
+        AfterFoldChange();
+    }
+
+    private void AfterFoldChange() =>
+        _editor.Dispatcher.BeginInvoke(new Action(_overlay.RequestLayout), DispatcherPriority.Background);
+
+    // ------------------------------------------------------------ minimap (#18)
+
+    private void UpdateMinimap() => _minimap.Update(_overlay.IsEditing || _overlay.IsFloating);
+
+    // ------------------------------------------------------------ dot chaining (#25, #28)
+
+    private static ChainOptions Options(string text) => (_names ?? ChainNames.Empty).OptionsFor(text);
+
+    private void Chain()
+    {
+        var text = _editor.Text;
+        var (start, end) = (_editor.SelectionStart, _editor.SelectionStart + _editor.SelectionLength);
+        if (_editor.SelectionLength == 0)
+            start = end = _editor.CaretOffset;
+        var result = ChainTranspiler.ToChain(text, start, end, Options(text));
+        if (result == text)
+        {
+            _overlay.SetStatus("Chain: no call here can be written as a chain.");
+            return;
+        }
+
+        ReplaceText(result, CommonPrefix(text, result));
+    }
+
+    private void Expand()
+    {
+        var text = _editor.Text;
+        var (start, end) = (_editor.SelectionStart, _editor.SelectionStart + _editor.SelectionLength);
+        if (_editor.SelectionLength == 0)
+            start = end = _editor.CaretOffset;
+        var result = ChainTranspiler.ToNestedPart(text, start, end, Options(text));
+        if (result == text)
+        {
+            _overlay.SetStatus("Expand: no chain here.");
+            return;
+        }
+
+        ReplaceText(result, CommonPrefix(text, result));
+    }
+
+    /// <summary>
+    ///     F9 or Ctrl+Click inside a chain link (#25): the chain's value up to that link, evaluated in
+    ///     the formula with every chain nested (so LET names around it resolve). False when the offset
+    ///     isn't in a link.
+    /// </summary>
+    private bool EvaluateLinkAt(int offset)
+    {
+        if (_results is null || _overlay.Source is null)
+            return false;
+        var text = _editor.Text;
+        var options = Options(text);
+        var link = ChainLinkTarget.At(ChainTranspiler.ChainLinks(text, options), offset);
+        if (link is null || link.ChainStart < 0)
+            return false;
+
+        var replaced = text.Substring(0, link.ChainStart) + link.Nested + text.Substring(link.End);
+        var full = ChainTranspiler.ToNested(replaced, options) ?? replaced;
+        var at = ChainLinkTarget.NearestIndex(full, link.Nested, link.ChainStart);
+        if (at < 0)
+            return false;
+        _results.EvaluateIn(full, at, at + link.Nested.Length);
+        return true;
+    }
+
+    // ------------------------------------------------------------ the workbook's names
+
+    /// <summary>Reads the workbook's names on Excel's thread (Ready mode while the overlay edits) and keeps them.</summary>
+    private void CaptureNames()
+    {
+        var dispatcher = _editor.Dispatcher;
+        ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            try
+            {
+                var names = ReadNames();
+                dispatcher.BeginInvoke(new Action(() => _names = names));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/chain names", ex);
+            }
+        });
+    }
+
+    /// <summary>Macro context: Check Formula's snapshot gives tables and library names; each name's RefersTo the LAMBDAs.</summary>
+    private static ChainNames ReadNames()
+    {
+        dynamic app = ExcelDnaUtil.Application;
+        FormulaNameContext context = WorkbookNames.Capture(app);
+        var pairs = new List<(string Name, string RefersTo)>();
+        var wb = app.ActiveWorkbook;
+        if (wb != null)
+        {
+            // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
+            dynamic names = wb.Names;
+            int count = names.Count;
+            for (var i = 1; i <= count; i++)
+            {
+                try
+                {
+                    dynamic n = names.Item(i);
+                    pairs.Add(((string)n.Name, (string)n.RefersTo));
+                }
+                catch
+                {
+                    // A broken name: skip it.
+                }
+            }
+        }
+
+        return new ChainNames(pairs, context.Tables.Keys, context.LibraryNames);
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    /// <summary>Replaces the text as one undo step (only the part that changed), caret at <paramref name="caret" />.</summary>
+    private void ReplaceText(string newText, int caret)
+    {
+        var old = _editor.Text;
+        var prefix = CommonPrefix(old, newText);
+        var suffix = 0;
+        while (suffix < old.Length - prefix && suffix < newText.Length - prefix
+                                            && old[old.Length - 1 - suffix] == newText[newText.Length - 1 - suffix])
+            suffix++;
+        _editor.Document.Replace(prefix, old.Length - prefix - suffix, newText.Substring(prefix, newText.Length - prefix - suffix));
+        _editor.Select(Math.Min(caret, newText.Length), 0);
+        _editor.CaretOffset = Math.Min(caret, newText.Length);
+        _editor.TextArea.Caret.BringCaretToView();
+        _overlay.SetStatus(null);
+    }
+
+    private static int CommonPrefix(string a, string b)
+    {
+        var n = 0;
+        while (n < a.Length && n < b.Length && a[n] == b[n])
+            n++;
+        return n;
+    }
+}
