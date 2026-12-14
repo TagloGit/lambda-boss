@@ -9,6 +9,7 @@
     REVISIONS:          Date        Developer   Description
                         2026-05-04  Claude      Initial version
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      Index a value copy (VSTACK) of a range input: under calculation compatibility version 3 an array of references through IF gives #VALUE! or nested cells (#537)
 */
 INSERTAT = LAMBDA(
 //  Parameter Declarations
@@ -22,7 +23,7 @@ INSERTAT = LAMBDA(
         idx, SEQUENCE(IF(horiz, 1, len + 1), IF(horiz, len + 1, 1)),
         src, idx - (idx > pos),
         safe, IF(src > len, len, src),
-        result, IF(idx = pos, value, IF(horiz, INDEX(array, 1, safe), INDEX(array, safe, 1))),
+        result, IF(idx = pos, value, IF(horiz, INDEX(VSTACK(array), 1, safe), INDEX(VSTACK(array), safe, 1))),
         result
 )
 );

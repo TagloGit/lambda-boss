@@ -9,6 +9,7 @@
     NOTE:               Off-board neighbours are left out, never wrapped: an edge cell has 3 orthogonal neighbours, a corner 2. One round of a whole-board rule (ivy covers an open panel with at least t covered neighbours, all at once): LAMBDA(b, i, b + (b = 0) * open * (NEIGHBOUROP(b) >= t)) as a REDUCE step.
     REVISIONS:          Date        Developer   Description
                         2026-11-21  Claude      Initial version
+                        2026-12-14  Claude      A 1x1 function result is taken as its value, so cells stay scalar under calculation compatibility version 3 (#537)
 */
 NEIGHBOUROP = LAMBDA(
 //  Parameter Declarations
@@ -42,7 +43,7 @@ NEIGHBOUROP = LAMBDA(
                         HSTACK(acc, TOCOL(TAKE(DROP(framed, pad + dRow, pad + d - dRow * _mult), n, m)))))), , 1),
                 WRAPROWS(BYROW(cols, LAMBDA(row_,
                     LET(vals, TOCOL(row_, 2),
-                        IF(AND(ISERROR(vals)), NA(), function(vals))))), m))),
+                        IF(AND(ISERROR(vals)), NA(), LET(out_, function(vals), IF(IFERROR(ROWS(out_) * COLUMNS(out_), 1) = 1, INDEX(out_, 1, 1), out_)))))), m))),
         result
 )
 );

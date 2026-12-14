@@ -10,6 +10,7 @@
                         2026-08-24  Claude      Initial version
                         2026-11-06  Claude      Deltas read from _mult / _dirAll instead of literal 100000-packed values (#380)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 GRIDSTRINGS = LAMBDA(
 //  Parameter Declarations
@@ -28,7 +29,7 @@ GRIDSTRINGS = LAMBDA(
     //  Canonical clockwise order from north (= _dirAll); membership test dedupes the selection
         canon, _dirAll,
         picked, FILTER(canon, ISNUMBER(XMATCH(canon, full, 0))),
-        revCat, LAMBDA(line, CONCAT(INDEX(line, SEQUENCE(ROWS(line), 1, ROWS(line), -1)))),
+        revCat, LAMBDA(line, CONCAT(INDEX(line, SEQUENCE(ROWS(line), 1, ROWS(line), -1), 1))),
         block, LAMBDA(delta,
                  IFS(delta = 1, BYROW(grid, CONCAT),
                      delta = -1, BYROW(INDEX(grid, SEQUENCE(nR), SEQUENCE(1, nC, nC, -1)), CONCAT),

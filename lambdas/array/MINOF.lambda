@@ -8,6 +8,7 @@
     REVISIONS:          Date        Developer   Description
                         2026-04-13  Claude      Initial version
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      Reads labels as a column with a named column, so a call inside MAP stays scalar under calculation compatibility version 3 (#537)
 */
 MINOF = LAMBDA(
 //  Parameter Declarations
@@ -15,7 +16,7 @@ MINOF = LAMBDA(
     [labels],
     LET(
     //  Procedure
-        result, INDEX(labels, XMATCH(MIN(values), values)),
+        result, INDEX(TOCOL(labels), XMATCH(MIN(values), values), 1),
         result
 )
 );

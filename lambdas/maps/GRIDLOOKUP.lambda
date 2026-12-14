@@ -21,6 +21,7 @@
                         2026-11-06  Claude      Multiplier read from the _mult constant (1000000), was a literal 100000 (#380)
                         2026-11-08  Claude      Hot-loop speed: no helper LAMBDA or MAP (INDEX/XMATCH lift), fewer grid passes (#412)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      A lookup lifted over an array indexes a value copy (VSTACK) of the grid: under calculation compatibility version 3 an array of references through IF gives #VALUE! or nested cells (#537)
 */
 GRIDLOOKUP = LAMBDA(
 //  Parameter Declarations
@@ -48,7 +49,7 @@ GRIDLOOKUP = LAMBDA(
                     dR, INT(pos / _mult) - oRow + 1,
                     dC, MOD(pos, _mult) - oCol + 1,
                     over, IF(AND(IFERROR(dC = INT(dC), TRUE)), 0, dC > COLUMNS(grid)),
-                    IF((dR < 1) + (dC < 1) + over, invalid, INDEX(grid, dR, dC))),
+                    IF((dR < 1) + (dC < 1) + over, invalid, INDEX(IF(AND(ROWS(dR) * COLUMNS(dR) = 1, ROWS(dC) * COLUMNS(dC) = 1), grid, VSTACK(grid)), dR, dC))),
                 LET(w, COLUMNS(grid),
                     p, XMATCH(value, TOCOL(grid), mMode),
                     IF(ISNA(p), invalid, ADDRESS(oRow + INT((p - 1) / w), oCol + MOD(p - 1, w), 4)))),

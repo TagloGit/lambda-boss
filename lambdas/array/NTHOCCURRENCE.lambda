@@ -8,6 +8,7 @@
                         2026-04-14  Claude      Initial version
                         2026-11-09  Claude      Count with XMATCH keys and SORTBY instead of a MAP of SUMPRODUCTs: 5-9x faster at 500-5000 rows. An error in the input now gives an error in its own row only; it used to turn every later row into an error (#56)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 NTHOCCURRENCE = LAMBDA(
 //  Parameter Declarations
@@ -24,7 +25,7 @@ NTHOCCURRENCE = LAMBDA(
     //  place in that sorted list less the place where its group starts, sorted back.
         key, XMATCH(col, col),
         order, SORTBY(idx, key, 1, idx, 1),
-        sortedKey, INDEX(key, order),
+        sortedKey, INDEX(key, order, 1),
         running, SORTBY(idx - XMATCH(sortedKey, sortedKey) + 1, order, 1),
         result, IF(COLUMNS(arr) > 1, TRANSPOSE(running), running),
         result

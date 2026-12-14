@@ -9,6 +9,7 @@
                         2026-06-12  Claude      Initial version (as CONSECCOUNT)
                         2026-07-28  Claude      Renamed CONSECCOUNT -> RUNPOS (run-family naming consolidation, #322)
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 RUNPOS = LAMBDA(
 //  Parameter Declarations
@@ -22,8 +23,8 @@ RUNPOS = LAMBDA(
         n, ROWS(col),
         matchVal, IF(useMatch, match, ""),
         runWith, SCAN(0, col, LAMBDA(acc, x, IF(x = matchVal, acc + 1, 0))),
-        boundaries, MAP(SEQUENCE(n), LAMBDA(i, IF(i = 1, 1, IF(INDEX(col, i) = INDEX(col, i - 1), 0, 1)))),
-        runNo, MAP(SEQUENCE(n), LAMBDA(i, i - MAX(SEQUENCE(i) * INDEX(boundaries, SEQUENCE(i))) + 1)),
+        boundaries, MAP(SEQUENCE(n), LAMBDA(i, IF(i = 1, 1, IF(INDEX(col, i, 1) = INDEX(col, i - 1, 1), 0, 1)))),
+        runNo, MAP(SEQUENCE(n), LAMBDA(i, i - MAX(SEQUENCE(i) * INDEX(boundaries, SEQUENCE(i), 1)) + 1)),
         running, IF(useMatch, runWith, runNo),
         result, IF(COLUMNS(vector) > 1, TRANSPOSE(running), running),
         result

@@ -18,6 +18,7 @@
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
                         2026-11-28  Claude      A Walklam move returned as a 1x1 array (DIRDELTA, INDEX(col, n)) walks instead of giving #NUM! (#512)
                         2026-11-28  Claude      Walklam gets WALK's move list as a 7th parameter, dirs, and may return any DIRDELTA spelling ("R", "↓", "NE"); a 6-parameter Walklam still works
+                        2026-12-14  Claude      INDEX on a column names its column, so results stay scalar under calculation compatibility version 3 (#537)
 */
 WALK = LAMBDA(
 //  Parameter Declarations
@@ -47,7 +48,7 @@ WALK = LAMBDA(
         costGrid, IF(ISOMITTED(Costs), SEQUENCE(nRows, nCols, 1, 0), Costs),
         walkMask, IF(ISOMITTED(AllowMp), SEQUENCE(nRows, nCols, 1, 0) > 0, AllowMp),
         targetPos, IF(ISOMITTED(Targets), {0}, TOCOL(ROWNUM(Targets) * M + COLNUM(Targets))),
-        startPos, INDEX(TOCOL(ROWNUM(st) * M + COLNUM(st)), 1),
+        startPos, INDEX(TOCOL(ROWNUM(st) * M + COLNUM(st)), 1, 1),
         recurse, LAMBDA(self, walkLog, pos, prevDir, dist, stepNum,
             LET(
                 candPos, pos + moveSet,

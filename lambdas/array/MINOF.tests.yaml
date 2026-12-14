@@ -14,3 +14,11 @@ tests:
   - name: negative values
     args: ["={-3,-1,-7}", '={"A","B","C"}']
     expected: C
+
+  - name: column inputs (#537)
+    args: ["={33;6;21;12}", '={"Harry";"Evie";"Hugh";"James"}']
+    expected: Evie
+
+  - name: column values with row labels (#537)
+    args: ["={9;4;7}", '={"X","Y","Z"}']
+    expected: Y
