@@ -129,9 +129,8 @@ below isn't in the name."
 - **Several areas** (Ctrl-selected): fixed reference only, no dynamic form.
 - **Protected sheet**: `Names.Add` works through COM where the dialog won't open (to prove in
   the VM). Protected workbook structure: refused with Excel's message.
-- **Undo**: a new name (`Names.Add`) clears Excel's undo stack; a Replace (`RefersTo`) keeps it on
-  the Beta build (see "Phase 1 probe results"). The box's action is also one step in the add-in's
-  own name undo (below).
+- **Undo**: the add-in's writes clear Excel's undo stack (see "Phase 1 probe results"). The
+  box's action is one step in the add-in's own name undo (below).
 
 **How it's built.** OnKey command (Ready mode only; a selection is a Ready-mode thing). Reads
 `Selection`, `Range.SpillParent` / `SpillingToRange` on the anchor (the probe spec 0010 proved),
@@ -149,7 +148,8 @@ the same way. Anything else is left as it was.
 
 **Undo.** Settled by Tim (decision 2: rewrite silently) and by the probe: on the Beta build a
 `Name.RefersTo` write is itself one undo step and keeps Excel's stack, so Ctrl+Z after a rewrite
-puts the fixed range back (see "Phase 1 probe results"; to re-prove from inside the add-in).
+puts the fixed range back from outside Excel, but from inside the add-in the write clears undo
+(see "Phase 1 probe results"). Tim accepted that; `Names: undo` reverses a rewrite.
 
 **Edge cases.**
 - **Only the Name Box's signature is acted on**: a *new* name whose RefersTo equals the current
@@ -279,8 +279,8 @@ cells and refuse unless there are none. Low value; last.
 
 ### The add-in's name undo
 
-A new name (`Names.Add`) and a LET rename (a cell write) clear Excel's undo stack; on the Beta
-build a re-point or rename does not (see "Phase 1 probe results"), but other channels may.
+The add-in's writes clear Excel's undo stack (see "Phase 1 probe results"), so Ctrl+Z after any
+of the above undoes nothing of Excel's.
 The add-in keeps its own list of name operations this session (define, re-point, rename, delete,
 guard rewrite) with the before state. **Ctrl+Z inside the box or window**, and a `Names: undo`
 popup command, reverses the last one. In phase 1 the naming box closes on Enter and the guard has
@@ -334,9 +334,10 @@ was; then each key end to end on a case workbook.
 Excel Beta Channel, build 16.0.20808.20006, in the VM, no add-in loaded. Scripts and how to
 run them: `scripts/vm-probes/0022-names/`.
 
-Every result below drives Excel from outside, by COM from PowerShell; the add-in writes from
-inside Excel, in a macro context. The undo rows are re-proved from inside the add-in before the
-guard ships.
+Every result below drives Excel from outside, by COM from PowerShell, except the last two rows,
+which come from PR A's build (lambda-boss#548) running inside Excel. **The undo results differ:
+a `RefersTo` write made from inside the add-in (a queued macro) clears Excel's undo stack**,
+though the same write from outside is an undo step.
 
 | Question | Result |
 |---|---|
@@ -356,18 +357,15 @@ guard ships.
 | Protected workbook structure | `Names.Add` works; rename fails with an error |
 | Defining over a taken name with `Names.Add` | Re-points it (but clears undo, so Replace sets `RefersTo` instead) |
 | Ctrl+Shift+N, Ctrl+Shift+R | Free: nothing happens in native Excel. Ctrl+F3 opens Name Manager |
-| Selection change after a Name Box define | Not probed by script (it needs an event sink): proved with the add-in's guard in the VM |
+| Selection change after a Name Box define | **Fires** on the next move (seen with PR A's guard: the rewrite happened on the first Down arrow) |
+| A `RefersTo` write from inside the add-in | **Clears Excel's undo**: after the guard's rewrite, three Ctrl+Z changed nothing, not even the two typed cells before it. A control without the rewrite undid normally |
 
 **What changes for the build.**
-- **The guard rewrites with `Name.RefersTo`**, which keeps Excel's undo: Ctrl+Z after a guard
-  rewrite puts the fixed range back. Tim's decision 2 (rewrite silently) costs nothing.
-- **Ctrl+Shift+N's Replace (re-point) and every rename keep Excel's undo too.** Only a *new*
-  name (`Names.Add`) clears it. A LET rename writes the cell (`Formula2`), which clears it as
-  any COM cell write does.
-- **The add-in's name undo** stays for what Excel can't undo (a new name: undo deletes it),
-  as the `Names: undo` popup command.
-- These are Beta Channel results. A competition machine on another channel may still clear
-  undo on every COM name write; nothing in the build depends on it.
+- **Every write the add-in makes clears Excel's undo**, the guard's rewrite included. Tim
+  accepted that for the guard (decision 2: rewrite silently). Writing from outside Excel keeps
+  undo, but an add-in can't do that cheaply.
+- **The add-in's name undo** is the way back for all of them: the `Names: undo` popup command
+  reverses the last define, re-point, guard rewrite or rename.
 
 ## Decisions (Tim, 14 Dec 2026)
 
