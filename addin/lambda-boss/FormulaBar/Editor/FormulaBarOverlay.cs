@@ -112,8 +112,9 @@ internal sealed class FormulaBarOverlay : Window
         };
         Editor.PreviewMouseLeftButtonDown += (_, _) =>
         {
-            // A click enters edit mode; the click itself then places the caret.
-            if (!IsEditing)
+            // A click enters edit mode; the click itself then places the caret. Ctrl+Click evaluates
+            // (FormulaBarResults) without editing.
+            if (!IsEditing && !Results.FormulaBarResults.IsCtrlClick())
                 BeginEdit(null, caretAtEnd: false);
         };
         Editor.TextArea.PreviewKeyDown += OnEditorKeyDown;
@@ -223,12 +224,25 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc: the edit was dropped; put Excel's selection back on the cell if pointing moved it.</summary>
     public event Action<SourceCell>? CancelRequested;
 
+    /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
+    public event EventHandler? EscapePressed;
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
         _status.Text = message ?? "";
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         RequestLayout();
+    }
+
+    /// <summary>
+    ///     Outside editing, gives the keyboard back to Excel (after a click on the read-only overlay
+    ///     or a card). Does nothing while editing.
+    /// </summary>
+    public void ReturnFocusToExcel()
+    {
+        if (!IsEditing)
+            FocusExcel();
     }
 
     /// <summary>Re-sizes the docked overlay at once (after the text or <see cref="ExtrasPanel"/> changes).</summary>
@@ -430,6 +444,7 @@ internal sealed class FormulaBarOverlay : Window
                 break;
             case ForwardedKey.Escape:
                 Cancel();
+                EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
         }
     }
@@ -508,6 +523,12 @@ internal sealed class FormulaBarOverlay : Window
                 e.Handled = true;
                 BeginEdit(null, caretAtEnd: true);
             }
+            else if (key == Key.Escape && mods == ModifierKeys.None)
+            {
+                e.Handled = true;
+                EscapePressed?.Invoke(this, EventArgs.Empty);
+                FocusExcel();
+            }
 
             return;
         }
@@ -525,6 +546,7 @@ internal sealed class FormulaBarOverlay : Window
             case Key.Escape when mods == ModifierKeys.None:
                 e.Handled = true;
                 Cancel();
+                EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
             case Key.Tab when mods == ModifierKeys.None:
                 e.Handled = true;

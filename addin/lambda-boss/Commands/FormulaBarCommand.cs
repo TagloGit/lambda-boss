@@ -5,6 +5,8 @@ using ExcelDna.Integration;
 
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.Results;
 
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -35,10 +37,19 @@ internal static class FormulaBarCommand
 
     private static string? _lastPointed;
 
+    /// <summary>The Excel window a pointing drag started in (main thread).</summary>
+    private static object? _anchorWindow;
+
+    /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
+    private static bool _everStarted;
+
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
     internal static FormulaBarOverlay? Overlay { get; private set; }
+
+    /// <summary>Result cards, pins and error origin in the overlay. Window thread only; null while the switch is off.</summary>
+    internal static FormulaBarResults? Results { get; private set; }
 
     /// <summary>The overlay's dispatcher (the add-in's WPF window thread).</summary>
     internal static Dispatcher? OverlayDispatcher => _dispatcher;
@@ -51,6 +62,7 @@ internal static class FormulaBarCommand
 
         // Started first, so a failure part way is unwound by Stop (which tolerates what never ran).
         _started = true;
+        _everStarted = true;
         try
         {
             _app = (Excel.Application)ExcelDnaUtil.Application;
@@ -59,6 +71,8 @@ internal static class FormulaBarCommand
             _app.SheetActivate += OnSheetActivate;
             _app.WorkbookActivate += OnWorkbookActivate;
             _app.WindowActivate += OnWindowActivate;
+            _app.WorkbookBeforeClose += OnWorkbookBeforeClose;
+            _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
 
@@ -76,6 +90,7 @@ internal static class FormulaBarCommand
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
                         Overlay = overlay;
+                        Results = new FormulaBarResults(overlay);
                         overlay.Start(xlMain);
                     }
                     catch (Exception ex)
@@ -114,10 +129,13 @@ internal static class FormulaBarCommand
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
             Unsubscribe(() => _app.WorkbookActivate -= OnWorkbookActivate);
             Unsubscribe(() => _app.WindowActivate -= OnWindowActivate);
+            Unsubscribe(() => _app.WorkbookBeforeClose -= OnWorkbookBeforeClose);
+            Unsubscribe(() => _app.WorkbookBeforeSave -= OnWorkbookBeforeSave);
         }
 
         _app = null;
         _anchor = null;
+        _anchorWindow = null;
 
         // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
         // be destroyed with its owner, and Excel is about to destroy XLMAIN.
@@ -139,6 +157,7 @@ internal static class FormulaBarCommand
         {
             Overlay?.Shutdown();
             Overlay = null;
+            Results = null;
         }));
 
         Logger.Info("FormulaBar: stopped");
@@ -158,16 +177,20 @@ internal static class FormulaBarCommand
 
     /// <summary>
     ///     Releases the RCWs the events and reads left for the finalizer (each event argument is one):
-    ///     until they go, an automation-started Excel doesn't exit after Quit.
+    ///     until they go, an automation-started Excel doesn't exit after Quit. Nothing when the feature
+    ///     never started this session (the switch off): no forced collections for everyone else.
     /// </summary>
     internal static void ReleaseExcelObjects()
     {
+        if (!_everStarted)
+            return;
         try
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
             GC.WaitForPendingFinalizers();
+            Logger.Info("FormulaBar: released Excel objects");
         }
         catch (Exception ex)
         {
@@ -233,6 +256,27 @@ internal static class FormulaBarCommand
 
     private static void OnWindowActivate(Excel.Workbook wb, Excel.Window wn) => OnExcelMoved();
 
+    /// <summary>
+    ///     The evaluator's hidden sheet doesn't travel with the file or outlive the workbook: it's
+    ///     removed before a save and at close, keeping a saved workbook saved. The next evaluation
+    ///     adds it again.
+    /// </summary>
+    private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel) => RemoveHiddenSheet(wb);
+
+    private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel) => RemoveHiddenSheet(wb);
+
+    private static void RemoveHiddenSheet(Excel.Workbook wb)
+    {
+        try
+        {
+            HiddenSheetEvaluator.RemoveFrom(wb);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/remove hidden sheet", ex);
+        }
+    }
+
     private static void OnExcelMoved()
     {
         if (_ownSelection || FormulaBarOverlay.EditingAnyThread)
@@ -254,6 +298,7 @@ internal static class FormulaBarCommand
     {
         SourceCell? source = null;
         var text = "";
+        string? error = null;
         try
         {
             dynamic? app = _app;
@@ -263,6 +308,8 @@ internal static class FormulaBarCommand
                 dynamic ws = cell.Worksheet;
                 source = new SourceCell((string)ws.Parent.Name, (string)ws.Name, (string)cell.Address(false, false));
                 text = CellText(cell);
+                if ((bool)cell.HasFormula)
+                    error = ErrorOf((object?)cell.Value2);
             }
         }
         catch (Exception ex)
@@ -271,8 +318,15 @@ internal static class FormulaBarCommand
             Logger.Info($"FormulaBar: no active cell ({ex.Message})");
         }
 
-        Post(o => o.ShowCell(source, text));
+        Post(o =>
+        {
+            o.ShowCell(source, text);
+            Results?.SetCellError(source, error);
+        });
     }
+
+    /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
+    internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
     private static string CellText(dynamic cell)
@@ -316,30 +370,41 @@ internal static class FormulaBarCommand
     private static void OnForwardedKey(ForwardedKey key, string? text) => Post(o => o.ForwardKey(key, text));
 
     /// <summary>
-    ///     Pointing with the mouse (spec 0023, P3): the hook swallowed a click or drag on the grid; the
-    ///     cell under the pointer (from the window's <c>RangeFromPoint</c>, screen pixels) becomes a
-    ///     reference typed in the overlay. A drag types the range from where it started, replacing the
-    ///     reference as it grows. Excel's selection doesn't move.
+    ///     Pointing with the mouse (spec 0023, P3): the hook hands over a click or drag on a sheet grid;
+    ///     the cell under the pointer (from <c>RangeFromPoint</c> of the window clicked, screen pixels)
+    ///     becomes a reference typed in the overlay, qualified with its sheet or workbook when it isn't
+    ///     the edited cell's. A drag types the range from where it started, replacing the reference
+    ///     as it grows. Excel's selection doesn't move. Returns whether a cell was pointed at: only
+    ///     then does the hook swallow the click.
     /// </summary>
-    private static void OnPointer(PointerPhase phase, int x, int y)
+    private static bool OnPointer(PointerPhase phase, int x, int y, IntPtr grid)
     {
         try
         {
             if (phase == PointerPhase.Up)
             {
                 _anchor = null;
+                _anchorWindow = null;
                 _lastPointed = null;
                 Post(o => o.FinishPointing());
-                return;
+                return true;
             }
 
             if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
-                return;
+                return false;
 
-            dynamic app = _app;
-            object? hit = app.ActiveWindow?.RangeFromPoint(x, y);
+            if (phase == PointerPhase.Down || _anchorWindow is null)
+                _anchorWindow = WindowOf(grid);
+            if (_anchorWindow is null)
+                return false;
+
+            dynamic window = _anchorWindow;
+            object? hit = window.RangeFromPoint(x, y);
             if (hit is null || !IsRange(hit))
-                return;
+                return false;
+            // A click on the tab strip or a scroll bar can hit-test to a cell hidden under it.
+            if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
+                return false;
 
             if (phase == PointerPhase.Down || _anchor is null)
             {
@@ -353,14 +418,68 @@ internal static class FormulaBarCommand
             string address = range.Address(false, false);
             var reference = PointingText.FormatReference(address, (string)ws.Parent.Name, (string)ws.Name,
                 source.Workbook, source.Sheet);
-            if (reference == _lastPointed)
-                return;
-            _lastPointed = reference;
-            Post(o => o.InsertPointedReference(reference));
+            if (reference != _lastPointed)
+            {
+                _lastPointed = reference;
+                Post(o => o.InsertPointedReference(reference));
+            }
+
+            return true;
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/pointer", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     The Excel window a grid window belongs to: the one whose <c>Hwnd</c> (its <c>XLMAIN</c>) is
+    ///     the grid's top-level window, so a click in another workbook's window points there. The
+    ///     active window when none matches.
+    /// </summary>
+    private static object? WindowOf(IntPtr grid)
+    {
+        dynamic app = _app!;
+        var root = FormulaBarNative.TopLevelOf(grid);
+        if (root != IntPtr.Zero)
+        {
+            foreach (var w in app.Windows)
+            {
+                try
+                {
+                    if (new IntPtr((int)((dynamic)w).Hwnd) == root)
+                        return w;
+                }
+                catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+                {
+                    // A window without an Hwnd (older Excel): fall back below.
+                }
+            }
+        }
+
+        return app.ActiveWindow;
+    }
+
+    /// <summary>The cell is in a pane's visible range; true when that can't be told.</summary>
+    private static bool InVisibleCells(dynamic window, object hit)
+    {
+        try
+        {
+            dynamic app = _app!;
+            foreach (var pane in window.Panes)
+            {
+                object? visible = ((dynamic)pane).VisibleRange;
+                if (visible is not null && app.Intersect(visible, hit) is not null)
+                    return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/visible cells", ex);
+            return true;
         }
     }
 

@@ -164,6 +164,13 @@ public sealed class Settings
     public bool FormulaBarEqualsStartsEdit { get; set; } = true;
 
     /// <summary>
+    ///     The formula bar POC (spec 0023, #4): while editing in the overlay, typing the <c>)</c> that
+    ///     closes a call shows that call's value in a result card after a short pause. On by default;
+    ///     read at each keystroke. No effect while the switch is off.
+    /// </summary>
+    public bool FormulaBarAutoEvaluate { get; set; } = true;
+
+    /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.
     /// </summary>
     public static Settings Current => _current ??= Load();

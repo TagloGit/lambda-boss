@@ -56,6 +56,14 @@ internal static class FormulaBarNative
         return ClassOf(fg) == ExcelMainClass ? fg : IntPtr.Zero;
     }
 
+    /// <summary>The top-level window <paramref name="hwnd"/> sits in (a grid's <c>XLMAIN</c>), or zero.</summary>
+    public static IntPtr TopLevelOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
+
+    private const uint GaRoot = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
     public static void MoveTo(IntPtr hwnd, PixelRect rect) =>
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
