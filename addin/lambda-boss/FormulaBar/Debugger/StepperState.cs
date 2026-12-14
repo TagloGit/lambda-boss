@@ -230,7 +230,7 @@ internal sealed class StepperState
         if (!IsCounted(fold))
             return "…";
         return Count(fold) is >= 1 and var n && fold.StepRefusal is null
-            ? K(fold).ToString(CultureInfo.InvariantCulture) + " / " + n.Value.ToString(CultureInfo.InvariantCulture)
+            ? K(fold).ToString(CultureInfo.InvariantCulture) + " / " + n.ToString(CultureInfo.InvariantCulture)
             : "–";
     }
 }
