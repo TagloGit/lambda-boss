@@ -208,9 +208,16 @@ internal static class FormulaBarKeyHook
     /// <summary>Excel is in Ready mode (not editing a cell) and the sheet grid has the focus.</summary>
     private static bool IsReadyOnGrid()
     {
-        if (FormulaBarNative.ClassOf(FormulaBarNative.GetFocus()) != FormulaBarNative.SheetGridClass)
-            return false;
+        return FormulaBarNative.ClassOf(FormulaBarNative.GetFocus()) == FormulaBarNative.SheetGridClass
+               && IsExcelReady();
+    }
 
+    /// <summary>
+    ///     Excel is in Ready mode (not editing a cell itself), so an object-model call is safe. Main
+    ///     thread; <c>xlGetFmlaInfo</c> is made to be called at any time, also from a hook.
+    /// </summary>
+    internal static bool IsExcelReady()
+    {
         var info = new XlCall.FmlaInfo();
         var rc = XlCall.PenHelper(XlCall.xlGetFmlaInfo, ref info);
         return rc == 0 && info.wPointMode == 0; // xlModeReady

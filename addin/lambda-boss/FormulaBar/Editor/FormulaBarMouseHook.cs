@@ -14,11 +14,15 @@ internal enum PointerPhase
 
 /// <summary>
 ///     Pointing (spec 0023, P3) as a mouse hook on Excel's main thread. While the overlay edits, a
-///     left click on the sheet grid (<c>EXCEL7</c>) never reaches Excel: the hook swallows the button
-///     down, the moves while it is held and the button up, and reports each with its screen point.
-///     The handler finds the cell (<c>ActiveWindow.RangeFromPoint</c>) and types its reference in
-///     the overlay. Swallowing matters: a click that activates Excel while the overlay has the focus
-///     is eaten by Excel (no selection change), and Excel would take the keyboard. Main thread only.
+///     left click on a cell of a sheet grid (<c>EXCEL7</c>) never reaches Excel: the hook hands the
+///     button down to the handler with its screen point and the grid window clicked, and swallows it
+///     only when the handler pointed at a cell (<c>Window.RangeFromPoint</c> found one). Then the
+///     moves while it is held and the button up are swallowed and reported too. Anything else (sheet
+///     tabs, row and column headers, a click while Excel isn't in Ready mode) reaches Excel, whose
+///     selection change points the old way. A right click on the grid is swallowed mid-edit: no
+///     context menu, no selection move. Swallowing matters: a click that activates Excel while the
+///     overlay has the focus is eaten by Excel (no selection change), and Excel would take the
+///     keyboard. Main thread only.
 /// </summary>
 internal static class FormulaBarMouseHook
 {
@@ -27,6 +31,9 @@ internal static class FormulaBarMouseHook
     private const int WmLButtonDown = 0x0201;
     private const int WmLButtonUp = 0x0202;
     private const int WmLButtonDblClk = 0x0203;
+    private const int WmRButtonDown = 0x0204;
+    private const int WmRButtonUp = 0x0205;
+    private const int WmRButtonDblClk = 0x0206;
     private const int HtClient = 1;
     private const int VkLButton = 0x01;
     private const int VkRButton = 0x02;
@@ -34,11 +41,16 @@ internal static class FormulaBarMouseHook
 
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _hook;
-    private static Action<PointerPhase, int, int>? _handler;
+    private static Func<PointerPhase, int, int, IntPtr, bool>? _handler;
     private static bool _dragging;
 
-    /// <summary>Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook.</summary>
-    public static void Install(Action<PointerPhase, int, int> handler)
+    /// <summary>
+    ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
+    ///     only in Excel's Ready mode, with the phase, the screen point and the grid window under it;
+    ///     for <see cref="PointerPhase.Down"/> it returns whether it pointed at a cell (the click is
+    ///     then swallowed, else it goes to Excel).
+    /// </summary>
+    public static void Install(Func<PointerPhase, int, int, IntPtr, bool> handler)
     {
         if (_hook != IntPtr.Zero)
             return;
@@ -73,28 +85,36 @@ internal static class FormulaBarMouseHook
                 {
                     var msg = (int)wParam.ToInt64();
                     var info = Marshal.PtrToStructure<MouseHookStruct>(lParam);
+                    var onGrid = info.HitTestCode == HtClient
+                                 && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass;
                     switch (msg)
                     {
-                        case WmLButtonDown or WmLButtonDblClk
-                            when info.HitTestCode == HtClient
-                                 && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass:
-                            _dragging = true;
-                            handler(PointerPhase.Down, info.X, info.Y);
-                            return new IntPtr(1);
+                        case WmLButtonDown or WmLButtonDblClk when onGrid:
+                            // The object model only in Ready mode: a hook also runs inside Excel's own
+                            // message peeks (a long recalc), where a COM call would re-enter Excel.
+                            _dragging = FormulaBarKeyHook.IsExcelReady()
+                                        && handler(PointerPhase.Down, info.X, info.Y, info.Hwnd);
+                            if (_dragging)
+                                return new IntPtr(1);
+                            break; // no cell under it (a tab, a header): Excel's
                         case WmMouseMove when _dragging:
                             if (!PrimaryButtonDown())
                             {
                                 // The button came up somewhere we didn't see (over another window).
                                 _dragging = false;
-                                handler(PointerPhase.Up, info.X, info.Y);
+                                handler(PointerPhase.Up, info.X, info.Y, info.Hwnd);
                             }
-                            else
-                                handler(PointerPhase.Move, info.X, info.Y);
+                            else if (FormulaBarKeyHook.IsExcelReady())
+                                handler(PointerPhase.Move, info.X, info.Y, info.Hwnd);
 
                             return new IntPtr(1);
                         case WmLButtonUp when _dragging:
                             _dragging = false;
-                            handler(PointerPhase.Up, info.X, info.Y);
+                            handler(PointerPhase.Up, info.X, info.Y, info.Hwnd);
+                            return new IntPtr(1);
+                        case WmRButtonDown or WmRButtonUp or WmRButtonDblClk when onGrid:
+                            // Mid-edit a right click would move the selection (pointing) and open the
+                            // cell menu, whose Delete or Paste would act on the cells.
                             return new IntPtr(1);
                     }
                 }

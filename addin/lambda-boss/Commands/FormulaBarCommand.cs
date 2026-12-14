@@ -35,6 +35,12 @@ internal static class FormulaBarCommand
 
     private static string? _lastPointed;
 
+    /// <summary>The Excel window a pointing drag started in (main thread).</summary>
+    private static object? _anchorWindow;
+
+    /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
+    private static bool _everStarted;
+
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
     /// <summary>The overlay, for later PRs. Window thread only; null while the switch is off.</summary>
@@ -51,6 +57,7 @@ internal static class FormulaBarCommand
 
         // Started first, so a failure part way is unwound by Stop (which tolerates what never ran).
         _started = true;
+        _everStarted = true;
         try
         {
             _app = (Excel.Application)ExcelDnaUtil.Application;
@@ -118,6 +125,7 @@ internal static class FormulaBarCommand
 
         _app = null;
         _anchor = null;
+        _anchorWindow = null;
 
         // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
         // be destroyed with its owner, and Excel is about to destroy XLMAIN.
@@ -158,10 +166,13 @@ internal static class FormulaBarCommand
 
     /// <summary>
     ///     Releases the RCWs the events and reads left for the finalizer (each event argument is one):
-    ///     until they go, an automation-started Excel doesn't exit after Quit.
+    ///     until they go, an automation-started Excel doesn't exit after Quit. Nothing when the feature
+    ///     never started this session (the switch off): no forced collections for everyone else.
     /// </summary>
     internal static void ReleaseExcelObjects()
     {
+        if (!_everStarted)
+            return;
         try
         {
             GC.Collect();
@@ -316,30 +327,38 @@ internal static class FormulaBarCommand
     private static void OnForwardedKey(ForwardedKey key, string? text) => Post(o => o.ForwardKey(key, text));
 
     /// <summary>
-    ///     Pointing with the mouse (spec 0023, P3): the hook swallowed a click or drag on the grid; the
-    ///     cell under the pointer (from the window's <c>RangeFromPoint</c>, screen pixels) becomes a
-    ///     reference typed in the overlay. A drag types the range from where it started, replacing the
-    ///     reference as it grows. Excel's selection doesn't move.
+    ///     Pointing with the mouse (spec 0023, P3): the hook hands over a click or drag on a sheet grid;
+    ///     the cell under the pointer (from <c>RangeFromPoint</c> of the window clicked, screen pixels)
+    ///     becomes a reference typed in the overlay, qualified with its sheet or workbook when it isn't
+    ///     the edited cell's. A drag types the range from where it started, replacing the reference
+    ///     as it grows. Excel's selection doesn't move. Returns whether a cell was pointed at: only
+    ///     then does the hook swallow the click.
     /// </summary>
-    private static void OnPointer(PointerPhase phase, int x, int y)
+    private static bool OnPointer(PointerPhase phase, int x, int y, IntPtr grid)
     {
         try
         {
             if (phase == PointerPhase.Up)
             {
                 _anchor = null;
+                _anchorWindow = null;
                 _lastPointed = null;
                 Post(o => o.FinishPointing());
-                return;
+                return true;
             }
 
             if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
-                return;
+                return false;
 
-            dynamic app = _app;
-            object? hit = app.ActiveWindow?.RangeFromPoint(x, y);
+            if (phase == PointerPhase.Down || _anchorWindow is null)
+                _anchorWindow = WindowOf(grid);
+            if (_anchorWindow is null)
+                return false;
+
+            dynamic window = _anchorWindow;
+            object? hit = window.RangeFromPoint(x, y);
             if (hit is null || !IsRange(hit))
-                return;
+                return false;
 
             if (phase == PointerPhase.Down || _anchor is null)
             {
@@ -353,15 +372,47 @@ internal static class FormulaBarCommand
             string address = range.Address(false, false);
             var reference = PointingText.FormatReference(address, (string)ws.Parent.Name, (string)ws.Name,
                 source.Workbook, source.Sheet);
-            if (reference == _lastPointed)
-                return;
-            _lastPointed = reference;
-            Post(o => o.InsertPointedReference(reference));
+            if (reference != _lastPointed)
+            {
+                _lastPointed = reference;
+                Post(o => o.InsertPointedReference(reference));
+            }
+
+            return true;
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/pointer", ex);
+            return false;
         }
+    }
+
+    /// <summary>
+    ///     The Excel window a grid window belongs to: the one whose <c>Hwnd</c> (its <c>XLMAIN</c>) is
+    ///     the grid's top-level window, so a click in another workbook's window points there. The
+    ///     active window when none matches.
+    /// </summary>
+    private static object? WindowOf(IntPtr grid)
+    {
+        dynamic app = _app!;
+        var root = FormulaBarNative.TopLevelOf(grid);
+        if (root != IntPtr.Zero)
+        {
+            foreach (var w in app.Windows)
+            {
+                try
+                {
+                    if (new IntPtr((int)((dynamic)w).Hwnd) == root)
+                        return w;
+                }
+                catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+                {
+                    // A window without an Hwnd (older Excel): fall back below.
+                }
+            }
+        }
+
+        return app.ActiveWindow;
     }
 
     /// <summary>RangeFromPoint gives a Shape over a picture or chart: only a Range points.</summary>
