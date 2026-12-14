@@ -25,12 +25,21 @@ internal enum StepMove
 ///         unknown again after an outer step changes until the caller counts it again; its k is
 ///         clamped to the new n.
 ///     </para>
+///     <para>
+///         On a change of text only the folds whose call text (or an outer fold's) changed lose their
+///         count; the others keep it, marked stale (<see cref="NeedsCount" />), and stay steppable
+///         with it until the caller counts them again (a LET name they read may have changed). The
+///         occurrence index in the key means inserting an identical fold before an existing one hands
+///         the old fold's k to the new one; harmless, as k is clamped before anything evaluates.
+///     </para>
 /// </summary>
 internal sealed class StepperState
 {
     private readonly Dictionary<string, int> _ks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int?> _counts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _why = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _callText = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _stale = new(StringComparer.Ordinal);
     private Dictionary<Fold, string> _keys = new(FoldIdentity.Instance);
 
     /// <summary>The formula the folds were found in.</summary>
@@ -40,8 +49,9 @@ internal sealed class StepperState
     public IReadOnlyList<Fold> Folds { get; private set; } = Array.Empty<Fold>();
 
     /// <summary>
-    ///     Finds the folds in <paramref name="formula" />. Steps chosen for folds still there are kept;
-    ///     every count is unknown again (the text changed). False when the text is the same.
+    ///     Finds the folds in <paramref name="formula" />. Steps chosen for folds still there are kept.
+    ///     A fold whose call text, or an outer fold's, changed loses its count; the others keep theirs,
+    ///     marked stale. False when the text is the same.
     /// </summary>
     public bool Update(string formula)
     {
@@ -51,14 +61,46 @@ internal sealed class StepperState
         Formula = formula;
         Folds = FoldFinder.Find(formula);
         _keys = Keys(Folds);
-        _counts.Clear();
-        _why.Clear();
 
-        // Forget the steps of folds that are gone, so a fold typed again starts at 1.
+        var texts = Folds.ToDictionary(f => _keys[f], f => formula.Substring(f.Call.Start, f.Call.Length),
+            StringComparer.Ordinal);
+        foreach (var fold in Folds)
+        {
+            var key = _keys[fold];
+            var same = fold.Chain().All(f =>
+                _callText.TryGetValue(_keys[f], out var old) && old == texts[_keys[f]]);
+            if (same && _counts.ContainsKey(key))
+                _stale.Add(key);
+            else
+                Forget(key);
+        }
+
+        // Forget the folds that are gone, so a fold typed again starts at 1.
         var live = new HashSet<string>(_keys.Values, StringComparer.Ordinal);
-        foreach (var gone in _ks.Keys.Where(k => !live.Contains(k)).ToList())
+        foreach (var gone in _ks.Keys.Concat(_counts.Keys).Where(k => !live.Contains(k)).Distinct().ToList())
+        {
             _ks.Remove(gone);
+            Forget(gone);
+        }
+
+        _callText.Clear();
+        foreach (var (key, text) in texts)
+            _callText[key] = text;
         return true;
+    }
+
+    private void Forget(string key)
+    {
+        _counts.Remove(key);
+        _why.Remove(key);
+        _stale.Remove(key);
+    }
+
+    /// <summary>Marks every count stale (the sheet's data may have changed): they are counted again, and used until then.</summary>
+    public void MarkStale()
+    {
+        foreach (var key in _counts.Keys)
+            _stale.Add(key);
     }
 
     /// <summary>Forgets everything (another cell).</summary>
@@ -70,6 +112,8 @@ internal sealed class StepperState
         _ks.Clear();
         _counts.Clear();
         _why.Clear();
+        _callText.Clear();
+        _stale.Clear();
     }
 
     /// <summary>
@@ -108,20 +152,32 @@ internal sealed class StepperState
     /// <summary>True once <see cref="SetCount" /> was called for the fold since the text or an outer step changed.</summary>
     public bool IsCounted(Fold fold) => _counts.ContainsKey(KeyOf(fold));
 
+    /// <summary>The fold has no count, or a stale one: the caller should count it.</summary>
+    public bool NeedsCount(Fold fold) => !IsCounted(fold) || _stale.Contains(KeyOf(fold));
+
+    /// <summary>The steps of <paramref name="fold" />'s outer folds, outermost first: what its count depends on.</summary>
+    public IReadOnlyList<int> OuterSteps(Fold fold) =>
+        fold.Chain().Where(f => !ReferenceEquals(f, fold)).Select(K).ToList();
+
     /// <summary>Why the fold has no stepper (shown on hover), or null.</summary>
     public string? Refusal(Fold fold) => _why.TryGetValue(KeyOf(fold), out var why) ? why : null;
 
     /// <summary>
     ///     Records the fold's count (null when it couldn't be had, with <paramref name="why" />) and
-    ///     clamps its k to it.
+    ///     clamps its k to it. With <paramref name="countedAt" /> (the <see cref="OuterSteps" /> the
+    ///     count was made at), a count made at other outer steps than now is dropped: false.
     /// </summary>
-    public void SetCount(Fold fold, int? count, string? why = null)
+    public bool SetCount(Fold fold, int? count, string? why = null, IReadOnlyList<int>? countedAt = null)
     {
+        if (countedAt is not null && !countedAt.SequenceEqual(OuterSteps(fold)))
+            return false;
         var key = KeyOf(fold);
+        _stale.Remove(key);
         _counts[key] = count;
         _why[key] = count is null ? why ?? "The steps couldn't be counted." : count < 1 ? "No steps: the fold's array is empty." : null;
         if (count is >= 1 && _ks.TryGetValue(key, out var k))
             _ks[key] = Clamp(k, count.Value);
+        return true;
     }
 
     /// <summary>Forgets the counts of <paramref name="fold" />'s inner folds (an outer step changed).</summary>
@@ -129,10 +185,7 @@ internal sealed class StepperState
     {
         var list = folds.ToList();
         foreach (var f in list)
-        {
-            _counts.Remove(KeyOf(f));
-            _why.Remove(KeyOf(f));
-        }
+            Forget(KeyOf(f));
 
         return list;
     }

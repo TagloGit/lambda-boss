@@ -252,6 +252,67 @@ public class FormulaBarDebuggerTests
     }
 
     [Fact]
+    public void Update_TextElsewhere_KeepsTheCountStale_AndSteppable()
+    {
+        var state = Counted("=LET(t,A1:A3,REDUCE(0,t,LAMBDA(acc,x,acc+x)))", 3);
+        state.Step(state.Folds.Single(), StepMove.Next);
+
+        state.Update("=LET(t,A1:A4,REDUCE(0,t,LAMBDA(acc,x,acc+x)))");
+
+        var fold = state.Folds.Single();
+        Assert.True(state.IsCounted(fold));
+        Assert.True(state.NeedsCount(fold));
+        Assert.True(state.IsSteppable(fold));
+        Assert.Equal("2 / 3", state.Label(fold));
+        state.SetCount(fold, 4);
+        Assert.False(state.NeedsCount(fold));
+    }
+
+    [Fact]
+    public void Update_OuterCallChanged_UncountsTheInner()
+    {
+        var state = Counted(Nested, 3, 3);
+        state.Update(Nested.Replace("A1:C3", "A1:C4"));
+        Assert.False(state.IsCounted(Outer(state)));
+        Assert.False(state.IsCounted(Inner(state)));
+    }
+
+    [Fact]
+    public void Update_InnerBodyChanged_UncountsItAndItsOuter()
+    {
+        var state = Counted(Nested, 3, 3);
+        state.Update(Nested.Replace("a+b", "a*b"));
+        // The inner's text is inside the outer's call, so both changed.
+        Assert.False(state.IsCounted(Inner(state)));
+        Assert.False(state.IsCounted(Outer(state)));
+    }
+
+    [Fact]
+    public void MarkStale_KeepsCountsButAsksForThemAgain()
+    {
+        var state = Counted(Nested, 3, 3);
+        state.MarkStale();
+        Assert.True(state.NeedsCount(Outer(state)));
+        Assert.True(state.IsSteppable(Inner(state)));
+    }
+
+    [Fact]
+    public void SetCount_MadeAtAnOldOuterStep_IsDropped()
+    {
+        var state = Counted(Nested, 3, 3);
+        var inner = Inner(state);
+        var at = state.OuterSteps(inner);
+        Assert.Equal(new[] { 1 }, at);
+
+        state.Step(Outer(state), StepMove.Next); // the count in flight was made at step 1
+        Assert.False(state.SetCount(inner, 6, null, at));
+        Assert.False(state.IsCounted(inner));
+
+        Assert.True(state.SetCount(inner, 2, null, state.OuterSteps(inner)));
+        Assert.Equal("1 / 2", state.Label(inner));
+    }
+
+    [Fact]
     public void Update_AFoldRemovedAndTypedAgain_StartsAtOne()
     {
         const string formula = "=REDUCE(0,A1:A3,LAMBDA(acc,x,acc+x))";
