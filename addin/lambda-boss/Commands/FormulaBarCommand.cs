@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Results;
@@ -51,6 +52,9 @@ internal static class FormulaBarCommand
     /// <summary>Result cards, pins and error origin in the overlay. Window thread only; null while the switch is off.</summary>
     internal static FormulaBarResults? Results { get; private set; }
 
+    /// <summary>Fold steppers and the debugger panel. Window thread only; null while the switch is off.</summary>
+    internal static FormulaBarDebugger? Debugger { get; private set; }
+
     /// <summary>The overlay's dispatcher (the add-in's WPF window thread).</summary>
     internal static Dispatcher? OverlayDispatcher => _dispatcher;
 
@@ -91,6 +95,7 @@ internal static class FormulaBarCommand
                         overlay.CancelRequested += OnCancelRequested;
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
+                        Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
                     }
                     catch (Exception ex)
@@ -158,6 +163,7 @@ internal static class FormulaBarCommand
             Overlay?.Shutdown();
             Overlay = null;
             Results = null;
+            Debugger = null;
         }));
 
         Logger.Info("FormulaBar: stopped");
