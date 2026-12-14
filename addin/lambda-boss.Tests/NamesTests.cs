@@ -299,7 +299,7 @@ public class NameDefinitionRulesTests
     [Fact]
     public void Suggest_SingleCell_TakesTheLabelAbove()
     {
-        Assert.Equal("map", NameDefinitionRules.Suggest(Sel(new CellRect(3, 2, 1, 1), new object?[] { "Map" }, "Left")));
+        Assert.Equal("board", NameDefinitionRules.Suggest(Sel(new CellRect(3, 2, 1, 1), new object?[] { "Board" }, "Left")));
     }
 
     [Fact]
@@ -316,6 +316,7 @@ public class NameDefinitionRulesTests
     [InlineData("Q1", "q1_")]
     [InlineData("Sum", "sum_")]
     [InlineData("T", "t_")]
+    [InlineData("Map", "map_")]
     public void Suggest_AnUnusableLabel_GetsAnUnderscore(string label, string expected)
     {
         Assert.Equal(expected, NameDefinitionRules.Suggest(Sel(new CellRect(2, 2, 5, 1), new object?[] { label })));
