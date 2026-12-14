@@ -14,9 +14,10 @@ namespace LambdaBoss.UI;
 /// <summary>
 ///     The small naming box (spec 0022): a borderless window at the active cell, on the popup's WPF
 ///     thread. A name box with its text selected, the line the model gives for it (the reference
-///     and its kind), a warning, the live check, a note (the name is taken), a list area that's
-///     hidden until a model fills it (the rename box of a later PR), and a footer of keys. Enter and
-///     Ctrl+Enter ask the model to commit; Tab and Shift+Tab cycle; Esc, or clicking away, cancels.
+///     and its kind, or a rename's preview), a warning, the live check, a note, a list (rename and
+///     Ctrl+F3: type to filter, Up/Down, Enter picks) and a footer of keys. Enter and Ctrl+Enter ask
+///     the model to commit; Tab and Shift+Tab cycle; Alt+key goes to the model (Alt+N: Name
+///     Manager); Esc, or clicking away, cancels.
 ///     Built in code like <see cref="CheckFormulaWindow" />; one at a time.
 /// </summary>
 internal sealed class NameBoxWindow : Window
@@ -38,6 +39,7 @@ internal sealed class NameBoxWindow : Window
     private readonly INameBoxModel _model;
     private readonly IntPtr _excelHwnd;
     private readonly TextBox _name;
+    private readonly TextBlock _header;
     private readonly TextBlock _reference;
     private readonly TextBlock _warning;
     private readonly TextBlock _error;
@@ -45,6 +47,7 @@ internal sealed class NameBoxWindow : Window
     private readonly ListBox _list;
     private readonly TextBlock _footer;
     private bool _closing;
+    private bool _shown;
 
     private NameBoxWindow(IntPtr excelHwnd, INameBoxModel model)
     {
@@ -62,7 +65,8 @@ internal sealed class NameBoxWindow : Window
         BorderThickness = new Thickness(1.5);
 
         var root = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
-        root.Children.Add(new TextBlock { Text = model.Header, Foreground = Brushes.DimGray, FontSize = 11 });
+        _header = new TextBlock { Text = model.Header, Foreground = Brushes.DimGray, FontSize = 11 };
+        root.Children.Add(_header);
         _name = new TextBox
         {
             Text = model.Seed,
@@ -86,7 +90,20 @@ internal sealed class NameBoxWindow : Window
             Visibility = Visibility.Collapsed,
             MaxHeight = 220,
             FontFamily = Mono,
-            Margin = new Thickness(0, 4, 0, 0)
+            Margin = new Thickness(0, 4, 0, 0),
+            Focusable = false
+        };
+        _list.ItemContainerStyle = DimStyle();
+        _list.PreviewMouseLeftButtonUp += (_, _) =>
+        {
+            // A click picks the row, as Enter does.
+            if (_list.SelectedIndex >= 0)
+            {
+                var steps = _list.SelectedIndex - _lastIndex;
+                if (steps != 0)
+                    _model.MoveList(steps);
+                Enter(false);
+            }
         };
         root.Children.Add(_list);
         _footer = Line(Brushes.Gray, 11);
@@ -95,8 +112,8 @@ internal sealed class NameBoxWindow : Window
         Content = root;
 
         _name.TextChanged += (_, _) => Refresh();
+        model.Changed += OnModelChanged;
         PreviewKeyDown += OnKey;
-        Loaded += (_, _) => TakeFocus();
         ContentRendered += (_, _) => TakeFocus();
         // Clicking back into Excel cancels: a box left open would go stale.
         Deactivated += (_, _) =>
@@ -107,6 +124,7 @@ internal sealed class NameBoxWindow : Window
         Closing += (_, _) => _closing = true;
         Closed += (_, _) =>
         {
+            model.Changed -= OnModelChanged;
             if (ReferenceEquals(_current, this))
                 _current = null;
             if (_excelHwnd != IntPtr.Zero)
@@ -123,7 +141,9 @@ internal sealed class NameBoxWindow : Window
     /// </summary>
     private void TakeFocus()
     {
-        if (_closing)
+        // Activate before Show has returned throws ("Cannot call DragMove or Activate before a
+        // Window is shown"), as Loaded did on every open.
+        if (_closing || !_shown || !IsVisible)
             return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (!IsActive && hwnd != IntPtr.Zero)
@@ -176,12 +196,22 @@ internal sealed class NameBoxWindow : Window
                     break;
                 case Key.Enter:
                     e.Handled = true;
-                    var alternate = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-                    var text = _name.Text;
-                    if (_model.View(text).CanCommit)
+                    Enter((Keyboard.Modifiers & ModifierKeys.Control) != 0);
+                    break;
+                case Key.Up or Key.Down:
+                    if (_model.MoveList(e.Key == Key.Up ? -1 : 1))
                     {
+                        e.Handled = true;
+                        Refresh();
+                    }
+
+                    break;
+                case Key.System when (Keyboard.Modifiers & ModifierKeys.Alt) != 0
+                                     && e.SystemKey is >= Key.A and <= Key.Z:
+                    if (_model.Alt(e.SystemKey.ToString()))
+                    {
+                        e.Handled = true;
                         Close();
-                        _model.TryCommit(text, alternate);
                     }
 
                     break;
@@ -198,9 +228,52 @@ internal sealed class NameBoxWindow : Window
         }
     }
 
+    private int _lastIndex = -1;
+
+    private void Enter(bool alternate)
+    {
+        var text = _name.Text;
+        switch (_model.Commit(text, alternate))
+        {
+            case NameBoxOutcome.Close:
+                Close();
+                break;
+            case NameBoxOutcome.Reseed:
+                _name.Text = _model.Seed;
+                Refresh();
+                _name.Focus();
+                _name.SelectAll();
+                break;
+            default:
+                Refresh();
+                break;
+        }
+    }
+
+    private void OnModelChanged()
+    {
+        if (Dispatcher.CheckAccess())
+            Refresh();
+        else
+            Dispatcher.BeginInvoke(new Action(Refresh));
+    }
+
+    private static Style DimStyle()
+    {
+        var style = new Style(typeof(ListBoxItem));
+        var dim = new DataTrigger { Binding = new System.Windows.Data.Binding(nameof(NameBoxListItem.Dim)), Value = true };
+        dim.Setters.Add(new Setter(ForegroundProperty, Brushes.Gray));
+        style.Triggers.Add(dim);
+        return style;
+    }
+
     private void Refresh()
     {
+        if (_closing)
+            return;
         var view = _model.View(_name.Text);
+        _header.Text = _model.Header;
+        Title = "Lambda Boss — " + _model.Header;
         Set(_reference, view.Reference);
         Set(_warning, view.Warning);
         Set(_error, view.Error);
@@ -211,6 +284,10 @@ internal sealed class NameBoxWindow : Window
         {
             _list.ItemsSource = items;
             _list.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _list.SelectedIndex = view.ListIndex;
+            _lastIndex = view.ListIndex;
+            if (view.ListIndex >= 0)
+                _list.ScrollIntoView(_list.SelectedItem);
         }
         else
             _list.Visibility = Visibility.Collapsed;
@@ -239,7 +316,10 @@ internal sealed class NameBoxWindow : Window
                     Place(hwnd, excelHwnd, cell);
                     // Placed again once it has its height (WPF sizes to content on first render).
                     w.ContentRendered += (_, _) => Place(hwnd, excelHwnd, cell);
+                    // The list comes and goes: keep the box on screen as its height changes.
+                    w.SizeChanged += (_, _) => Place(hwnd, excelHwnd, cell);
                     w.Show();
+                    w._shown = true;
                     w.TakeFocus();
                     w.EnsureFocus();
                 }

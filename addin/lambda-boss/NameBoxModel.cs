@@ -1,9 +1,15 @@
 namespace LambdaBoss;
 
+/// <summary>One row of the box's list: its text, dimmed for a hidden name.</summary>
+internal sealed record NameBoxListItem(string Text, bool Dim = false)
+{
+    public override string ToString() => Text;
+}
+
 /// <summary>
 ///     What the naming box shows for the text typed so far. Null lines are hidden.
-///     <see cref="ListItems" /> is the filterable list below the box: null hides it (Ctrl+Shift+N
-///     has none; the rename box of a later PR fills it).
+///     <see cref="ListItems" /> is the filterable list below the box (null hides it) and
+///     <see cref="ListIndex" /> its selected row.
 /// </summary>
 internal sealed record NameBoxView(
     string? Reference,
@@ -12,12 +18,21 @@ internal sealed record NameBoxView(
     string? Note,
     bool CanCommit,
     string Footer,
-    IReadOnlyList<string>? ListItems = null);
+    IReadOnlyList<NameBoxListItem>? ListItems = null,
+    int ListIndex = -1);
+
+/// <summary>What the box does after Enter: stay open, close, or take a new seed (a name was picked from the list).</summary>
+internal enum NameBoxOutcome
+{
+    Stay,
+    Close,
+    Reseed
+}
 
 /// <summary>
 ///     The brain of the small naming box (spec 0022), kept free of WPF and Excel so it can be
-///     tested. Ctrl+Shift+N uses <see cref="DefineNameModel" />; the rename box (a later PR) gives
-///     its own: a seed text, a preview line and a list.
+///     tested. Ctrl+Shift+N uses <see cref="DefineNameModel" />; Ctrl+Shift+R and Ctrl+F3 use
+///     <see cref="RenameModel" />, with a list to pick from and a preview line.
 /// </summary>
 internal interface INameBoxModel
 {
@@ -28,8 +43,17 @@ internal interface INameBoxModel
     /// <summary>Tab (+1) or Shift+Tab (−1). False when there's nothing to cycle.</summary>
     bool Cycle(int step);
 
-    /// <summary>Enter (<paramref name="alternate" /> false) or Ctrl+Enter. False keeps the box open.</summary>
-    bool TryCommit(string text, bool alternate);
+    /// <summary>Enter (<paramref name="alternate" /> false) or Ctrl+Enter.</summary>
+    NameBoxOutcome Commit(string text, bool alternate);
+
+    /// <summary>Up (−1) or Down (+1) in the list. False when there's no list.</summary>
+    bool MoveList(int step);
+
+    /// <summary>Alt+<paramref name="key" />. True closes the box.</summary>
+    bool Alt(string key);
+
+    /// <summary>Raised (on the window thread) when the view changed without a key: a count arrived.</summary>
+    event Action? Changed;
 }
 
 /// <summary>What Ctrl+Shift+N writes: a new name, or (when <see cref="ReplacingRefersTo" /> is set) a re-point.</summary>
@@ -73,6 +97,17 @@ internal sealed class DefineNameModel : INameBoxModel
 
     public string Header => "Name";
     public string Seed { get; }
+
+#pragma warning disable CS0067 // Ctrl+Shift+N's view changes only with a key.
+    public event Action? Changed;
+#pragma warning restore CS0067
+
+    public NameBoxOutcome Commit(string text, bool alternate) =>
+        TryCommit(text, alternate) ? NameBoxOutcome.Close : NameBoxOutcome.Stay;
+
+    public bool MoveList(int step) => false;
+
+    public bool Alt(string key) => false;
     public NameReferenceOption Current => _options[_index];
     public IReadOnlyList<NameReferenceOption> Options => _options;
 

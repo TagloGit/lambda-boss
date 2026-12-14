@@ -11,8 +11,14 @@ internal enum NameOpKind
     /// <summary>The Name Box guard's rewrite to a spill reference.</summary>
     GuardRewrite,
 
-    /// <summary>A rename (Ctrl+Shift+R, a later PR).</summary>
-    Rename
+    /// <summary>A defined name renamed (Ctrl+Shift+R, Ctrl+F3).</summary>
+    Rename,
+
+    /// <summary>
+    ///     A LET name or LAMBDA parameter renamed in one cell's formula: <see cref="NameOp.FullName" />
+    ///     is the cell (<c>Case!H3</c>), the RefersTo fields hold the formula before and after.
+    /// </summary>
+    LetRename
 }
 
 /// <summary>
@@ -35,7 +41,10 @@ internal enum NameUndoKind
 {
     Delete,
     SetRefersTo,
-    Rename
+    Rename,
+
+    /// <summary>Put the cell's old formula back (<see cref="NameUndoStep.RefersTo" />).</summary>
+    SetFormula
 }
 
 /// <summary>
@@ -105,6 +114,8 @@ internal sealed class NameUndoLog
         NameOpKind.Rename => new NameUndoStep(NameUndoKind.Rename, op.Workbook, op.FullName, op.NewRefersTo, null,
             A1.SplitNameKey(op.OldFullName ?? op.FullName).Local,
             $"{op.FullName} renamed back to {op.OldFullName}", op.Book),
+        NameOpKind.LetRename => new NameUndoStep(NameUndoKind.SetFormula, op.Workbook, op.FullName, op.NewRefersTo,
+            op.OldRefersTo, null, $"{op.FullName}'s formula put back", op.Book),
         _ => new NameUndoStep(NameUndoKind.SetRefersTo, op.Workbook, op.FullName, op.NewRefersTo, op.OldRefersTo, null,
             $"{op.FullName} → {op.OldRefersTo} again", op.Book)
     };

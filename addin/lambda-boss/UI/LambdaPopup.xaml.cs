@@ -712,8 +712,26 @@ public partial class LambdaPopup
             },
             () => Labs.IsOn(Labs.Names)),
         new SlashCommand(
+            PopupCommands.Rename,
+            "Rename the name at hand: a name covering the cell, its LET names, the names it reads (Ctrl+Shift+R)",
+            () =>
+            {
+                Hide();
+                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.RenameAtHand());
+            },
+            () => Labs.IsOn(Labs.Names)),
+        new SlashCommand(
+            PopupCommands.Names,
+            "Every name in a list: type to filter, Enter renames, Alt+N opens Excel's Name Manager (Ctrl+F3)",
+            () =>
+            {
+                Hide();
+                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.ShowNames());
+            },
+            () => Labs.IsOn(Labs.Names)),
+        new SlashCommand(
             PopupCommands.NamesUndo,
-            "Undo the add-in's last name change (a name defined, re-pointed or rewritten by the Name Box guard)",
+            "Undo the add-in's last name change (a name defined, re-pointed, renamed or rewritten by the Name Box guard)",
             () =>
             {
                 Hide();

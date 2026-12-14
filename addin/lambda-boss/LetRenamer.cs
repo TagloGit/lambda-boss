@@ -102,7 +102,8 @@ internal static class LetRenamer
     ///     the name is invalid or cell-like or holds a <c>.</c>; it is a native function or a library LAMBDA; another
     ///     LET name or LAMBDA parameter of that name is in scope at the binding or at any of its uses
     ///     (or bound by the same LET or LAMBDA); or the formula reads a defined name of that spelling
-    ///     inside the binding's scope, which the rename would capture. A change of case only is
+    ///     inside the binding's scope, which the rename would capture; or the new name is column- or
+    ///     cell-like and a use ends a qualified range (<c>Sheet1!A1:foo</c>). A change of case only is
     ///     checked for validity alone.
     /// </summary>
     public static string? Collision(FormulaScopes scopes, ScopeBinding binding, string newName,
@@ -124,6 +125,12 @@ internal static class LetRenamer
             ?? scopes.UsesOf(binding).SelectMany(u => u.Visible).FirstOrDefault(Named);
         if (clash != null)
             return $"'{newName}' is already a {clash.Where} in scope.";
+
+        // The end of a qualified range (Sheet1!A1:foo) is read as the sheet's when it's a column or
+        // a cell, so a use there can't take such a spelling.
+        if ((FormulaScopes.IsColumn(newName) || LetToLambdaBuilder.IsGridCell(newName))
+            && scopes.UsesOf(binding).Any(u => scopes.IsQualifiedRangeEnd(u.NameStart)))
+            return $"'{newName}' would read as a cell or column where '{binding.Name}' ends a sheet range.";
 
         var captured = scopes.FreeUses.FirstOrDefault(u =>
             u.Qualifier == null && FormulaScopes.NameEquals(u.Name, newName) && binding.InScope(u.NameStart));

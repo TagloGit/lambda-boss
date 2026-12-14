@@ -48,7 +48,7 @@ public static class Labs
     public static readonly LabsSwitch Names = new(
         "names",
         "Names: Ctrl+Shift+N, Ctrl+Shift+R, Ctrl+F3",
-        "Ctrl+Shift+N names the selection the right way (a spill as =A1#, a Table column as =Table[Column], else the range with a warning when it stops short of its data), a name made in the Name Box on a spill's range becomes =A1#, and the popup's Names: undo reverses the add-in's last name change.");
+        "Ctrl+Shift+N names the selection the right way (a spill as =A1#, a Table column as =Table[Column], else the range with a warning when it stops short of its data), a name made in the Name Box on a spill's range becomes =A1#, Ctrl+Shift+R renames the name at hand (every formula following), Ctrl+F3 lists every name in place of Name Manager (Alt+N there opens it), and the popup's Names: undo reverses the add-in's last name change.");
 
     public static readonly IReadOnlyList<LabsSwitch> All =
         new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, Names };

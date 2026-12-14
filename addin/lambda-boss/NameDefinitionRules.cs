@@ -3,19 +3,12 @@ using System.Text.RegularExpressions;
 namespace LambdaBoss;
 
 /// <summary>
-///     The rules for a defined name the add-in makes (spec 0022): what Excel accepts
-///     (<see cref="ExcelNameValidator" />) plus what it accepts but shouldn't be used. Excel
-///     silently ignores a rename to a cell-like name and allows a function name (the phase 1
-///     probe), so the add-in checks first.
+///     Ctrl+Shift+N's name rules (spec 0022): <see cref="Validate" /> is <see cref="NameRules.Refusal" />,
+///     the one rule set renames use too, plus the label suggestion and the cell-like test the
+///     sheet quoting uses.
 /// </summary>
 internal static class NameDefinitionRules
 {
-    /// <summary>Names Excel's own features use (print settings, the AutoFilter).</summary>
-    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Print_Area", "Print_Titles", "_FilterDatabase"
-    };
-
     private static readonly Regex A1Shape = new(@"^([A-Za-z]{1,3})([0-9]{1,7})$", RegexOptions.CultureInvariant);
 
     // R, C, RC, R5, C5, R5C, RC5, R5C5: R1C1 forms, which Excel refuses as names in either mode.
@@ -51,34 +44,8 @@ internal static class NameDefinitionRules
     public static ValidationResult Validate(string? name, ICollection<string>? libraryNames = null,
         ICollection<string>? tableNames = null)
     {
-        var basic = ExcelNameValidator.Validate(name);
-        if (!basic.IsValid)
-            return basic;
-        var n = name!;
-
-        if (string.Equals(n, "t", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(n, "n", StringComparison.OrdinalIgnoreCase))
-            return ValidationResult.Invalid($"'{n}' is read as {n.ToUpperInvariant()}() when called (lambda-boss#509).");
-
-        if (n.StartsWith("_xl", StringComparison.OrdinalIgnoreCase))
-            return ValidationResult.Invalid($"'{n}' starts with _xl, which Excel keeps for itself.");
-
-        if (Reserved.Contains(n))
-            return ValidationResult.Invalid($"'{n}' is reserved by Excel.");
-
-        if (IsCellLike(n))
-            return ValidationResult.Invalid($"'{n}' is a cell reference.");
-
-        if (ExcelFunctions.IsNative(n))
-            return ValidationResult.Invalid($"'{n}' is an Excel function.");
-
-        if (libraryNames is not null && libraryNames.Any(l => string.Equals(l, n, StringComparison.OrdinalIgnoreCase)))
-            return ValidationResult.Invalid($"'{n}' is a library LAMBDA.");
-
-        if (tableNames is not null && tableNames.Any(t => string.Equals(t, n, StringComparison.OrdinalIgnoreCase)))
-            return ValidationResult.Invalid($"'{n}' is a Table's name.");
-
-        return ValidationResult.Valid();
+        var reason = NameRules.Refusal(name, libraryNames, tableNames);
+        return reason is null ? ValidationResult.Valid() : ValidationResult.Invalid(reason);
     }
 
     /// <summary>

@@ -21,12 +21,15 @@ public static class NamesCommand
     private sealed record KeyBinding(Func<Settings, string?> Setting, string Default, string Macro);
 
     /// <summary>
-    ///     The keys this switch owns. Ctrl+Shift+R (rename) and Ctrl+F3 (the Names window) join with
-    ///     one line each when their commands exist.
+    ///     The keys this switch owns. Ctrl+F3 is Excel's Name Manager key: while the switch is on it
+    ///     opens the add-in's list (Alt+N there opens Excel's dialog), and turning the switch off
+    ///     gives it back at once.
     /// </summary>
     private static readonly KeyBinding[] Bindings =
     {
-        new(s => s.NameSelectionShortcut, Settings.DefaultNameSelectionShortcut, nameof(NameTheSelection))
+        new(s => s.NameSelectionShortcut, Settings.DefaultNameSelectionShortcut, nameof(NameTheSelection)),
+        new(s => s.RenameShortcut, Settings.DefaultRenameShortcut, nameof(RenameCommand.RenameAtHand)),
+        new(s => s.NamesWindowShortcut, Settings.DefaultNamesWindowShortcut, nameof(RenameCommand.ShowNames))
     };
 
     private static readonly List<ShortcutKey> Registered = new();
@@ -240,6 +243,13 @@ public static class NamesCommand
 
             var app = (Excel.Application)ExcelDnaUtil.Application;
             var wb = WorkbookOf(app, step);
+            if (step.Kind == NameUndoKind.SetFormula)
+            {
+                UndoLog.Pop();
+                RenameCommand.UndoFormula(wb, step);
+                return;
+            }
+
             var (sheet, local) = A1.SplitNameKey(step.FullName);
             var name = wb is null ? null : FindName(wb, sheet, local);
             UndoLog.Pop();
@@ -265,6 +275,12 @@ public static class NamesCommand
                     break;
                 case NameUndoKind.Rename:
                     name.Name = step.NewName;
+                    if (!string.Equals(A1.SplitNameKey(name.Name).Local, step.NewName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        StatusNote.Show($"Names: Excel kept {name.Name}; not renamed back.");
+                        return;
+                    }
+
                     break;
             }
 
@@ -312,7 +328,7 @@ public static class NamesCommand
     ///     The workbook an undo step belongs to: its Workbook object while that's still open (so
     ///     Save As doesn't lose it), else an open workbook with the FullName it had then.
     /// </summary>
-    private static Excel.Workbook? WorkbookOf(Excel.Application app, NameUndoStep step)
+    internal static Excel.Workbook? WorkbookOf(Excel.Application app, NameUndoStep step)
     {
         if (step.Book is Excel.Workbook book)
         {
