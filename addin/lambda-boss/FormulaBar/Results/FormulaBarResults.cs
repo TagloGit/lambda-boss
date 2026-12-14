@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.Folds;
 
 namespace LambdaBoss.FormulaBar.Results;
 
@@ -83,6 +84,23 @@ internal sealed class FormulaBarResults
             RemoveCurrent();
         };
     }
+
+    /// <summary>
+    ///     Fold steppers (#7–#10): the stepped context a span of the text is evaluated in (it lies in
+    ///     a stepped LAMBDA body), or null to evaluate it as usual. Set by the debugger.
+    /// </summary>
+    public Func<string, int, int, FoldContext?>? StepContext { get; set; }
+
+    private static readonly FoldStepper Stepper = new();
+
+    /// <summary>Evaluates a span, through the fold stepper when <see cref="StepContext" /> gives a context.</summary>
+    private Task<EvalResult> EvaluateSpan(string text, int start, int end, SourceCell source) =>
+        StepContext?.Invoke(text, start, end) is { } ctx
+            ? Stepper.EvaluateAtStepAsync(text, start, end, ctx)
+            : FormulaEvaluator.EvaluateAsync(text, start, end, source.Sheet, null, source.Address, source.Workbook);
+
+    /// <summary>Re-evaluates the shown cell's pins now (a stepper's step changed).</summary>
+    public void RefreshPinsNow() => RefreshPins();
 
     /// <summary>
     ///     The shown cell's own value is <paramref name="errorText" /> (or not an error, null): offers
@@ -170,8 +188,7 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var generation = ++_generation;
-        var task = FormulaEvaluator.EvaluateAsync(target.Formula, target.Start, target.End, source.Sheet, null,
-            source.Address, source.Workbook);
+        var task = EvaluateSpan(target.Formula, target.Start, target.End, source);
         OnUi(task, result =>
         {
             if (generation != _generation || _overlay.Source != source)
@@ -317,8 +334,7 @@ internal sealed class FormulaBarResults
 
             pin.Start = at;
             pin.TextLength = text.Length;
-            var task = FormulaEvaluator.EvaluateAsync(text, at, at + pin.Expression.Length, source.Sheet, null,
-                source.Address, source.Workbook);
+            var task = EvaluateSpan(text, at, at + pin.Expression.Length, source);
             var p = pin;
             OnUi(task, result =>
             {
