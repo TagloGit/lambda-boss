@@ -31,7 +31,7 @@ internal static class ArgumentHints
             if (!atCaret && call.IsClosed)
             {
                 // Not being typed: only the required arguments it lacks.
-                var sig = catalog.Resolve(call.Name, ScopeNames.At(scan, call.NameStart));
+                var sig = scan.SignatureOf(call, catalog);
                 var count = call.ArgumentCount(text);
                 if (sig is null || count >= sig.MinArguments)
                     continue;
@@ -62,7 +62,7 @@ internal static class ArgumentHints
     /// <summary>The parameters after the last argument of a call being typed, without the closing bracket.</summary>
     private static string CaretGhost(FormulaScan scan, ScannedCall call, AssistCatalog catalog)
     {
-        var sig = catalog.Resolve(call.Name, ScopeNames.At(scan, call.NameStart));
+        var sig = scan.SignatureOf(call, catalog);
         if (sig is null || sig.Parameters.Count == 0)
             return "";
 
@@ -105,7 +105,7 @@ internal static class ArgumentHints
         var result = new List<(int Offset, int Depth, string Text)>();
         foreach (var call in scan.Calls)
         {
-            var sig = catalog.Resolve(call.Name, ScopeNames.At(scan, call.NameStart));
+            var sig = scan.SignatureOf(call, catalog);
             if (sig is null)
                 continue;
             var count = call.ArgumentCount(text);

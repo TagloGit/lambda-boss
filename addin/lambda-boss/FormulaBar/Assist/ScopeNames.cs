@@ -21,12 +21,20 @@ internal static class ScopeNames
     ///     Innermost first. A LET name is visible in the arguments after its value (not in its own
     ///     value); a LAMBDA's parameters in its last argument, the body.
     /// </summary>
-    public static IReadOnlyList<ScopeName> At(FormulaScan scan, int offset)
+    public static IReadOnlyList<ScopeName> At(FormulaScan scan, int offset) =>
+        Chain(scan, scan.InnermostAt(offset), offset);
+
+    /// <summary>The names in scope at a call's name (its enclosing calls'), for resolving what it calls.</summary>
+    public static IReadOnlyList<ScopeName> ForCall(FormulaScan scan, ScannedCall call) =>
+        Chain(scan, call.Parent, call.NameStart);
+
+    /// <summary>Walks out from <paramref name="innermost"/> through the enclosing calls.</summary>
+    private static List<ScopeName> Chain(FormulaScan scan, ScannedCall? innermost, int offset)
     {
         var text = scan.Text;
         var result = new List<ScopeName>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var call in scan.Calls.Where(c => c.Contains(offset)).OrderByDescending(c => c.Depth))
+        for (var call = innermost; call is not null; call = call.Parent)
         {
             var k = call.ArgumentIndexAt(offset);
             switch (call.BareName.ToUpperInvariant())
@@ -98,7 +106,6 @@ internal static class ScopeNames
         var start = a.Start;
         while (start < a.End && char.IsWhiteSpace(scan.Text[start]))
             start++;
-        var lambda = scan.Calls.FirstOrDefault(c => c.NameStart == start && IsLambda(c));
-        return lambda is null ? null : LambdaParameters(scan, lambda);
+        return scan.CallAt(start) is { } lambda && IsLambda(lambda) ? LambdaParameters(scan, lambda) : null;
     }
 }

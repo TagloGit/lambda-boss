@@ -224,6 +224,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc: the edit was dropped; put Excel's selection back on the cell if pointing moved it.</summary>
     public event Action<SourceCell>? CancelRequested;
 
+    /// <summary>Enter, before the text is read: a handler may finish the text (close open brackets).</summary>
+    public event EventHandler? CommitStarting;
+
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
 
@@ -453,6 +456,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_committing || Source is null)
             return;
+        CommitStarting?.Invoke(this, EventArgs.Empty);
         var text = Editor.Text.Replace("\r\n", "\n").Replace('\r', '\n');
 
         // Unchanged (F2 then Enter): write nothing, so Excel's undo stack, a text cell's

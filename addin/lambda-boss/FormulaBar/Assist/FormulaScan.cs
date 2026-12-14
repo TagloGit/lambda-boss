@@ -91,6 +91,7 @@ internal sealed class ScannedCall
 internal sealed class FormulaScan
 {
     private readonly List<(int Start, int End, bool Open)> _literals = new();
+    private int _openDepth = 1;
 
     private FormulaScan(string text) => Text = text;
 
@@ -109,6 +110,72 @@ internal sealed class FormulaScan
             if (offset > start && (offset < end || (open && offset == end)))
                 return true;
         return false;
+    }
+
+    /// <summary>The character that opened a literal still open at the end (<c>"</c>, <c>'</c>, <c>[</c>, <c>{</c>), or null.</summary>
+    public char? OpenLiteral { get; private set; }
+
+    /// <summary>
+    ///     What closes an unfinished formula, as Excel offers on Enter: the open string, array constant
+    ///     or structured reference, then a <c>)</c> per open bracket. Empty for a finished formula or a
+    ///     constant (text not starting with <c>=</c>). An open quoted sheet name can't be closed sensibly:
+    ///     nothing then.
+    /// </summary>
+    public static string Closers(string text)
+    {
+        if (text is null || !text.TrimStart().StartsWith("=", StringComparison.Ordinal))
+            return "";
+        var scan = Scan(text);
+        string literal;
+        switch (scan.OpenLiteral)
+        {
+            case null:
+                literal = "";
+                break;
+            case '"':
+                literal = "\"";
+                break;
+            case '{':
+                literal = "}";
+                break;
+            case '[':
+                literal = new string(']', scan._openDepth);
+                break;
+            default:
+                return "";
+        }
+
+        var open = scan.Calls.Count(c => !c.IsClosed) + scan.OpenGroups.Count;
+        return literal + new string(')', open);
+    }
+
+    private Dictionary<int, ScannedCall>? _byNameStart;
+    private AssistCatalog? _signatureCatalog;
+    private Dictionary<ScannedCall, CallSignature?>? _signatures;
+
+    /// <summary>The call whose name starts at <paramref name="nameStart"/>, or null.</summary>
+    public ScannedCall? CallAt(int nameStart)
+    {
+        _byNameStart ??= Calls.ToDictionary(c => c.NameStart);
+        return _byNameStart.TryGetValue(nameStart, out var call) ? call : null;
+    }
+
+    /// <summary>The call's signature with the names in scope at it, resolved once per scan and catalogue.</summary>
+    public CallSignature? SignatureOf(ScannedCall call, AssistCatalog catalog)
+    {
+        if (!ReferenceEquals(catalog, _signatureCatalog) || _signatures is null)
+        {
+            _signatureCatalog = catalog;
+            _signatures = new Dictionary<ScannedCall, CallSignature?>();
+        }
+
+        if (!_signatures.TryGetValue(call, out var sig))
+        {
+            sig = catalog.Resolve(call.Name, ScopeNames.ForCall(this, call));
+            _signatures[call] = sig;
+        }
+
+        return sig;
     }
 
     /// <summary>The innermost call whose brackets contain <paramref name="offset"/>, or null.</summary>
@@ -258,6 +325,7 @@ internal sealed class FormulaScan
         }
 
         _literals.Add((start, n, true));
+        OpenLiteral = quote;
         return n;
     }
 
@@ -291,6 +359,8 @@ internal sealed class FormulaScan
         }
 
         _literals.Add((start, n, true));
+        OpenLiteral = open;
+        _openDepth = Math.Max(1, depth);
         return n;
     }
 }
