@@ -81,9 +81,27 @@ public class NameRenamingTests
     }
 
     [Fact]
+    public void Measure_CountsUnreadableFormulasThatHoldTheSpelling_AndSkippedSheets()
+    {
+        var mp = RenameTarget.Defined("mp", "=Case!$B$3#");
+        var sites = new[]
+        {
+            new NameSite("Case!H3", "Case", "=SUM(mp", false), // unbalanced: can't be parsed
+            new NameSite("Case!H4", "Case", "=SUM(A1", false) // no mp in it: not looked at
+        };
+
+        var impact = NameRenaming.Measure(mp, sites, (_, _) => false, new[] { "Big" });
+
+        Assert.Equal(1, impact.Unreadable);
+        Assert.Equal(new[] { "Big" }, impact.Unchecked);
+        Assert.True(impact.Incomplete);
+        Assert.False(RenameImpact.None.Incomplete);
+    }
+
+    [Fact]
     public void Describe_Singular_AndNone()
     {
-        Assert.Equal("1 formula on 1 sheet", new RenameImpact(1, 1, 0, 0, Array.Empty<NameSite>()).Describe());
+        Assert.Equal("1 formula on 1 sheet", new RenameImpact(1, 1, 0, 0, Array.Empty<ReadingSite>()).Describe());
         Assert.Equal("0 formulas", RenameImpact.None.Describe());
     }
 
@@ -160,7 +178,7 @@ public class RenameModelTests
         var changed = 0;
         m.Changed += () => changed++;
 
-        m.SetImpact(Mp, new RenameImpact(14, 3, 2, 2, Array.Empty<NameSite>()));
+        m.SetImpact(Mp, new RenameImpact(14, 3, 2, 2, Array.Empty<ReadingSite>()));
         var view = m.View("board");
 
         Assert.Equal(1, changed);
@@ -224,8 +242,8 @@ public class RenameModelTests
     {
         var h = new Harness();
         var m = h.Model(new[] { Mp });
-        var reading = new[] { new NameSite("Case!H3", "Case", "=LET(y,1,mp+y)", false) };
-        m.SetImpact(Mp, new RenameImpact(1, 1, 0, 0, reading));
+        var impact = NameRenaming.Measure(Mp, new[] { new NameSite("Case!H3", "Case", "=LET(y,1,mp+y)", false) }, (_, _) => false);
+        m.SetImpact(Mp, impact);
 
         var view = m.View("y");
 
@@ -257,7 +275,9 @@ public class RenameModelTests
         Assert.Contains("2 uses in this formula", m.View("x").Reference);
         Assert.Contains("already", m.View("y").Error);
         Assert.Equal(NameBoxOutcome.Close, m.Commit("step", false));
-        Assert.Equal("=LET(step,1,y,step+1,step*y)", Assert.Single(h.Commits).NewFormula);
+        var commit = Assert.Single(h.Commits);
+        Assert.Equal("=LET(step,1,y,step+1,step*y)", commit.NewFormula);
+        Assert.Equal(formula, commit.OldFormula); // the write checks the cell still holds it
     }
 
     [Fact]
@@ -286,6 +306,65 @@ public class RenameModelTests
         Assert.Equal("yd", m.Seed);
         Assert.Equal(new[] { Yd }, h.Requested);
         Assert.False(m.MoveList(1)); // no list once picked
+    }
+
+    [Fact]
+    public void ANewFilter_StartsAtItsTopMatch()
+    {
+        var m = new Harness().Model(new[] { Mp, Yd, Grid });
+        m.View("");
+        m.MoveList(2);
+        Assert.Equal(2, m.View("").ListIndex);
+
+        Assert.Equal(0, m.View("d").ListIndex);
+        m.MoveList(1);
+        Assert.Equal(0, m.View("").ListIndex); // cleared: back to the top
+    }
+
+    [Fact]
+    public void AnIncompleteCaptureCheck_SaysSo_AndNeedsASecondEnter()
+    {
+        var h = new Harness();
+        var m = h.Model(new[] { Mp });
+        m.SetImpact(Mp, new RenameImpact(1, 1, 0, 0, Array.Empty<ReadingSite>(), new[] { "Big" }, 2));
+
+        var view = m.View("board");
+        Assert.Contains("Capture not checked on Big; 2 formulas couldn't be read.", view.Warning);
+        Assert.Contains("Enter twice", view.Warning);
+        Assert.True(view.CanCommit);
+
+        Assert.Equal(NameBoxOutcome.Stay, m.Commit("board", false));
+        Assert.Empty(h.Commits);
+        Assert.Contains("Enter again", m.View("board").Warning);
+        Assert.Equal(NameBoxOutcome.Stay, m.Commit("other", false)); // a different name arms again
+        Assert.Equal(NameBoxOutcome.Close, m.Commit("other", false));
+        Assert.Equal("other", Assert.Single(h.Commits).NewName);
+    }
+
+    [Fact]
+    public void AFailedCount_SaysSo_AndStillLetsATwiceEnterThrough()
+    {
+        var h = new Harness();
+        var m = h.Model(new[] { Mp });
+        m.SetImpact(Mp, RenameImpact.CountFailed);
+
+        var view = m.View("board");
+
+        Assert.Equal("mp → board: couldn't count uses", view.Reference);
+        Assert.Contains("capture wasn't checked", view.Warning);
+        Assert.Equal(NameBoxOutcome.Stay, m.Commit("board", false));
+        Assert.Equal(NameBoxOutcome.Close, m.Commit("board", false));
+    }
+
+    [Fact]
+    public void ACompleteCheck_OneEnterIsEnough()
+    {
+        var h = new Harness();
+        var m = h.Model(new[] { Mp });
+        m.SetImpact(Mp, RenameImpact.None);
+
+        Assert.Null(m.View("board").Warning);
+        Assert.Equal(NameBoxOutcome.Close, m.Commit("board", false));
     }
 
     [Fact]

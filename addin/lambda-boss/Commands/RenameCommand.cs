@@ -99,6 +99,7 @@ public static class RenameCommand
 
             // Every formula and name RefersTo, read once, when the first defined name is picked.
             List<NameSite>? sites = null;
+            var skipped = new List<string>();
             RenameModel? model = null;
             void RequestImpact(RenameTarget target) =>
                 ExcelAsyncUtil.QueueAsMacro(() =>
@@ -106,16 +107,17 @@ public static class RenameCommand
                     try
                     {
                         var clock = System.Diagnostics.Stopwatch.StartNew();
-                        sites ??= Sites(wb);
-                        var impact = NameRenaming.Measure(target, sites, SheetLevel);
+                        sites ??= Sites(wb, skipped);
+                        var impact = NameRenaming.Measure(target, sites, SheetLevel, skipped);
                         Logger.Info($"Names: {target.FullName} read by {impact.Formulas} formulas, {impact.Names} names "
-                                    + $"({sites.Count} formulas and names looked at in {clock.ElapsedMilliseconds} ms)");
-                        ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
-                            d.BeginInvoke(new Action(() => model?.SetImpact(target, impact))));
+                                    + $"({sites.Count} formulas and names looked at in {clock.ElapsedMilliseconds} ms)"
+                                    + (impact.Caveat is { } caveat ? $"; {caveat}" : ""));
+                        Post(model, target, impact);
                     }
                     catch (Exception ex)
                     {
                         Logger.Error("Names.RenameImpact", ex);
+                        Post(model, target, RenameImpact.CountFailed);
                     }
                 });
 
@@ -133,6 +135,11 @@ public static class RenameCommand
             Logger.Error("Names.Rename", ex);
         }
     }
+
+    /// <summary>Hands a count to the box on its window thread.</summary>
+    private static void Post(RenameModel? model, RenameTarget target, RenameImpact impact) =>
+        ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
+            d.BeginInvoke(new Action(() => model?.SetImpact(target, impact))));
 
     /// <summary>The cell whose formula holds the LET names: the cell, or its spill's anchor.</summary>
     private static Excel.Range? FormulaCell(Excel.Range cell)
@@ -239,7 +246,7 @@ public static class RenameCommand
     }
 
     /// <summary>Every formula in the workbook (one Formula2 read per sheet's used range) and every name's RefersTo.</summary>
-    private static List<NameSite> Sites(Excel.Workbook wb)
+    private static List<NameSite> Sites(Excel.Workbook wb, List<string> skipped)
     {
         var sites = new List<NameSite>();
         foreach (Excel.Worksheet ws in wb.Worksheets)
@@ -252,6 +259,7 @@ public static class RenameCommand
                 if ((long)rows * cols > MaxCellsPerSheet)
                 {
                     Logger.Info($"Names: {ws.Name}'s used range is too big to count uses in");
+                    skipped.Add(ws.Name);
                     continue;
                 }
 
@@ -272,6 +280,7 @@ public static class RenameCommand
             catch (Exception ex)
             {
                 Logger.Info($"Names: couldn't read {ws.Name}'s formulas ({ex.GetBaseException().Message})");
+                skipped.Add(ws.Name);
             }
         }
 
@@ -331,6 +340,12 @@ public static class RenameCommand
                 return;
             var before = Com.Formula2(formulaCell);
             var where = $"{A1.SheetPrefix(formulaCell.Worksheet.Name)}{formulaCell.Address[false, false]}";
+            if (commit.OldFormula is not null && !string.Equals(before, commit.OldFormula, StringComparison.Ordinal))
+            {
+                Logger.Info($"Names: {where} changed since the rename box opened; LET rename not written");
+                StatusNote.Show($"{where} has changed since; {target.Name} not renamed.");
+                return;
+            }
             SetFormula2(formulaCell, commit.NewFormula);
             var after = Com.Formula2(formulaCell);
             if (!string.Equals(after, commit.NewFormula, StringComparison.Ordinal))

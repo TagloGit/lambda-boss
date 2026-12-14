@@ -61,19 +61,57 @@ internal sealed record RenameTarget(
 /// <param name="Sheet">The sheet an unqualified name in it resolves on: the cell's sheet, a sheet name's sheet, null for a workbook name.</param>
 internal sealed record NameSite(string Where, string? Sheet, string Formula, bool IsName);
 
-/// <summary>What renaming a defined name touches: counts for the preview and the formulas that read it.</summary>
+/// <summary>A formula that reads the name being renamed, analysed once when the name was picked.</summary>
+internal sealed record ReadingSite(NameSite Site, FormulaScopes Scopes);
+
+/// <summary>
+///     What renaming a defined name touches: counts for the preview, the formulas that read it
+///     (with their scopes, for the capture check on each keystroke), and what wasn't looked at:
+///     sheets skipped (<see cref="Unchecked" />), formulas holding the spelling that couldn't be
+///     parsed (<see cref="Unreadable" />), or the whole count failing (<see cref="Failed" />).
+/// </summary>
 internal sealed record RenameImpact(
     int Formulas,
     int Sheets,
     int Names,
     int StringMentions,
-    IReadOnlyList<NameSite> Reading)
+    IReadOnlyList<ReadingSite> Reading,
+    IReadOnlyList<string>? Unchecked = null,
+    int Unreadable = 0,
+    bool Failed = false)
 {
-    public static readonly RenameImpact None = new(0, 0, 0, 0, Array.Empty<NameSite>());
+    public static readonly RenameImpact None = new(0, 0, 0, 0, Array.Empty<ReadingSite>());
+
+    /// <summary>The count threw: nothing is known.</summary>
+    public static readonly RenameImpact CountFailed = new(0, 0, 0, 0, Array.Empty<ReadingSite>(), Failed: true);
+
+    /// <summary>True when the capture check can't be complete.</summary>
+    public bool Incomplete => Failed || Unreadable > 0 || Unchecked is { Count: > 0 };
+
+    /// <summary>What the capture check didn't cover, for the box and the log; null when it covered everything.</summary>
+    public string? Caveat
+    {
+        get
+        {
+            if (Failed)
+                return "Couldn't count uses, so capture wasn't checked.";
+            var parts = new List<string>();
+            if (Unchecked is { Count: > 0 } skipped)
+                parts.Add($"capture not checked on {string.Join(", ", skipped)}");
+            if (Unreadable > 0)
+                parts.Add($"{Unreadable} formula{(Unreadable == 1 ? "" : "s")} couldn't be read");
+            if (parts.Count == 0)
+                return null;
+            var text = string.Join("; ", parts);
+            return char.ToUpperInvariant(text[0]) + text[1..] + ".";
+        }
+    }
 
     /// <summary>"14 formulas on 3 sheets, 2 names".</summary>
     public string Describe()
     {
+        if (Failed)
+            return "couldn't count uses";
         var parts = new List<string>
         {
             $"{Formulas} formula{(Formulas == 1 ? "" : "s")}" + (Formulas > 0 ? $" on {Sheets} sheet{(Sheets == 1 ? "" : "s")}" : "")
@@ -139,10 +177,11 @@ internal static class NameRenaming
     ///     string literals that mention it, which a rename doesn't follow. Formulas that don't
     ///     contain the spelling aren't parsed, so this is cheap on a case workbook.
     /// </summary>
-    public static RenameImpact Measure(RenameTarget target, IEnumerable<NameSite> sites, Func<string, string, bool> sheetLevel)
+    public static RenameImpact Measure(RenameTarget target, IEnumerable<NameSite> sites, Func<string, string, bool> sheetLevel,
+        IReadOnlyList<string>? uncheckedSheets = null)
     {
-        var reading = new List<NameSite>();
-        int formulas = 0, names = 0, mentions = 0;
+        var reading = new List<ReadingSite>();
+        int formulas = 0, names = 0, mentions = 0, unreadable = 0;
         var sheets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var site in sites)
         {
@@ -151,19 +190,16 @@ internal static class NameRenaming
             if (site.IsName && string.Equals(site.Where, target.FullName, StringComparison.OrdinalIgnoreCase))
                 continue;
             mentions += DefinedNameRename.StringMentions(site.Formula, target.Name);
-            IReadOnlyList<NameUse> uses;
-            try
+            var scopes = FormulaScopes.TryAnalyze(site.Formula);
+            if (scopes is null)
             {
-                uses = DefinedNameRename.FreeUses(site.Formula, target.Name);
-            }
-            catch (FormatException)
-            {
+                unreadable++; // it holds the spelling but can't be parsed: it may read the name
                 continue;
             }
 
-            if (!uses.Any(u => Reads(u, site.Sheet, target, sheetLevel)))
+            if (!scopes.FreeUses.Any(u => Reads(u, site.Sheet, target, sheetLevel)))
                 continue;
-            reading.Add(site);
+            reading.Add(new ReadingSite(site, scopes));
             if (site.IsName)
                 names++;
             else
@@ -174,28 +210,22 @@ internal static class NameRenaming
             }
         }
 
-        return new RenameImpact(formulas, sheets.Count, names, mentions, reading);
+        return new RenameImpact(formulas, sheets.Count, names, mentions, reading,
+            uncheckedSheets is { Count: > 0 } ? uncheckedSheets : null, unreadable);
     }
 
     /// <summary>
     ///     The places where renaming to <paramref name="newName" /> would hand a use of the name to a
-    ///     LET name or LAMBDA parameter: up to <paramref name="max" /> of the reading sites.
+    ///     LET name or LAMBDA parameter: up to <paramref name="max" /> of the reading sites. Uses the
+    ///     scopes analysed when the name was picked, so it's cheap on every keystroke.
     /// </summary>
     public static IReadOnlyList<string> Captures(RenameTarget target, RenameImpact impact, string newName, int max = 5)
     {
         var found = new List<string>();
-        foreach (var site in impact.Reading)
+        foreach (var r in impact.Reading)
         {
-            try
-            {
-                if (DefinedNameRename.Captures(site.Formula, target.Name, newName).Count > 0)
-                    found.Add(site.Where);
-            }
-            catch (FormatException)
-            {
-                // Unreadable: nothing to say about it.
-            }
-
+            if (DefinedNameRename.Captures(r.Scopes, target.Name, newName).Count > 0)
+                found.Add(r.Site.Where);
             if (found.Count >= max)
                 break;
         }
@@ -205,7 +235,8 @@ internal static class NameRenaming
 }
 
 /// <summary>What Enter on a rename writes: the target and its new name (and, for a LET name, the new formula).</summary>
-internal sealed record RenameCommit(RenameTarget Target, string NewName, string? NewFormula);
+/// <remarks><see cref="OldFormula" /> is the cell's formula the LET rename was made from: the write checks the cell still holds it.</remarks>
+internal sealed record RenameCommit(RenameTarget Target, string NewName, string? NewFormula, string? OldFormula = null);
 
 /// <summary>
 ///     Ctrl+Shift+R's and Ctrl+F3's box (spec 0022, job 3). With several candidates (or Ctrl+F3) it
@@ -213,7 +244,9 @@ internal sealed record RenameCommit(RenameTarget Target, string NewName, string?
 ///     picks. A picked name seeds the box, and the box shows what the rename touches
 ///     ("mp → map: 14 formulas on 3 sheets, 2 names"), what it won't follow, and why it's refused
 ///     (taken, invalid, a function, a capture). The counts for a defined name arrive from Excel's
-///     thread through <see cref="SetImpact" />; until then Enter waits.
+///     thread through <see cref="SetImpact" />; until then Enter waits. When the capture check
+///     couldn't cover everything (a sheet skipped, a formula unreadable, the count failed), the box
+///     says so and Enter must be pressed a second time to go ahead.
 /// </summary>
 internal sealed class RenameModel : INameBoxModel
 {
@@ -228,7 +261,9 @@ internal sealed class RenameModel : INameBoxModel
     private readonly Action? _openNameManager;
     private List<RenameTarget> _filtered = new();
     private int _index;
+    private string? _lastQuery;
     private RenameImpact? _impact;
+    private string? _armedFor;
 
     /// <param name="candidates">What can be renamed, in the order to list them.</param>
     /// <param name="namesWindow">Ctrl+F3: always the list, headed "Names".</param>
@@ -277,6 +312,7 @@ internal sealed class RenameModel : INameBoxModel
     {
         Picked = target;
         _impact = null;
+        _armedFor = null;
         if (target.IsDefined)
             _requestImpact(target);
     }
@@ -304,6 +340,13 @@ internal sealed class RenameModel : INameBoxModel
     private NameBoxView ListView(string text)
     {
         var query = text.Trim();
+        // A new filter starts at its best match.
+        if (!string.Equals(query, _lastQuery, StringComparison.Ordinal))
+        {
+            _index = 0;
+            _lastQuery = query;
+        }
+
         _filtered = query.Length == 0
             ? _candidates.ToList()
             : _candidates
@@ -339,6 +382,10 @@ internal sealed class RenameModel : INameBoxModel
             var arrow = same || newName.Length == 0 ? p.Name : $"{p.Name} → {newName}";
             preview = _impact is null ? $"{arrow}: counting uses…" : $"{arrow}: {_impact.Describe()}";
             var warnings = new List<string>();
+            if (_impact?.Caveat is { } caveat)
+                warnings.Add(caveat + (string.Equals(_armedFor, newName, StringComparison.Ordinal)
+                    ? " Enter again to rename anyway."
+                    : " Enter twice to rename anyway."));
             if (_impact is { StringMentions: > 0 } im)
                 warnings.Add($"+ {im.StringMentions} string{(im.StringMentions == 1 ? "" : "s")} mention {p.Name} (not followed)");
             if (p.IsLibrary)
@@ -393,6 +440,14 @@ internal sealed class RenameModel : INameBoxModel
             return string.Equals(text.Trim(), Picked.Name, StringComparison.Ordinal) ? NameBoxOutcome.Close : NameBoxOutcome.Stay;
 
         var newName = text.Trim();
+        // The capture check didn't cover everything: the first Enter arms, the second goes ahead.
+        if (Picked.IsDefined && _impact is { Incomplete: true }
+            && !string.Equals(_armedFor, newName, StringComparison.Ordinal))
+        {
+            _armedFor = newName;
+            return NameBoxOutcome.Stay;
+        }
+
         string? formula = null;
         if (!Picked.IsDefined)
         {
@@ -402,7 +457,7 @@ internal sealed class RenameModel : INameBoxModel
             formula = result.Formula;
         }
 
-        _commit(new RenameCommit(Picked, newName, formula));
+        _commit(new RenameCommit(Picked, newName, formula, Picked.IsDefined ? null : _cellFormula));
         return NameBoxOutcome.Close;
     }
 }

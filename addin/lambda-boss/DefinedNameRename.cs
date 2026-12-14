@@ -62,9 +62,12 @@ internal static class DefinedNameRename
     ///     <paramref name="newName" /> is in scope. Empty when there are none.
     /// </summary>
     /// <exception cref="FormatException">The formula can't be parsed.</exception>
-    public static IReadOnlyList<NameCapture> Captures(string formula, string oldName, string newName)
+    public static IReadOnlyList<NameCapture> Captures(string formula, string oldName, string newName) =>
+        Captures(FormulaScopes.Analyze(formula), oldName, newName);
+
+    /// <summary>As <see cref="Captures(string, string, string)" />, on a formula already analysed (the rename box caches them).</summary>
+    public static IReadOnlyList<NameCapture> Captures(FormulaScopes scopes, string oldName, string newName)
     {
-        var scopes = FormulaScopes.Analyze(formula);
         var captures = new List<NameCapture>();
         foreach (var use in scopes.FreeUses)
         {
