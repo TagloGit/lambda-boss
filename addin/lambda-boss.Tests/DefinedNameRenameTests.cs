@@ -137,10 +137,58 @@ public class DefinedNameRenameTests
     }
 
     [Fact]
-    public void TakenAtOtherScope_Allowed()
+    public void SheetNameToWorkbookSpelling_Refused()
     {
-        Assert.Null(DefinedNameRename.Refusal("mp", "loc", null, Names));
-        Assert.Null(DefinedNameRename.Refusal("x", "mp", "Other", Names));
+        // Other's formulas reading the workbook mp would switch to Other!mp.
+        var reason = DefinedNameRename.Refusal("loc", "MP", "Other", Names);
+        Assert.Contains("workbook name", reason);
+        Assert.Contains("shadow", reason);
+    }
+
+    [Fact]
+    public void WorkbookNameToSheetLocalSpelling_Refused()
+    {
+        // Other's formulas reading the workbook mp would follow to loc and then read Other!loc.
+        var reason = DefinedNameRename.Refusal("mp", "loc", null, Names);
+        Assert.Contains("name on Other", reason);
+        Assert.Contains("shadow", reason);
+    }
+
+    [Fact]
+    public void SheetNameToAnotherSheetsSpelling_Refused()
+    {
+        Assert.Contains("name on Other", DefinedNameRename.Refusal("x", "LOC", "Case", Names));
+    }
+
+    [Fact]
+    public void TableName_Refused()
+    {
+        var withTable = Names.Append(new ExistingName("j", null, IsTable: true)).ToList();
+        Assert.Contains("Table", DefinedNameRename.Refusal("mp", "J", null, withTable));
+        Assert.Contains("Table", DefinedNameRename.Refusal("loc", "j", "Other", withTable));
+    }
+
+    [Fact]
+    public void XlPrefixedNewName_Refused()
+    {
+        Assert.Contains("_xl", DefinedNameRename.Refusal("mp", "_xlMap", null, Names));
+        Assert.Contains("_xl", DefinedNameRename.Refusal("mp", "_XLPM.y", null, Names));
+    }
+
+    [Fact]
+    public void DottedNewName_AllowedForDefinedNames()
+    {
+        Assert.Null(DefinedNameRename.Refusal("mp", "mp.old", null, Names));
+    }
+
+    [Theory]
+    [InlineData("=BYROW(r, SUM)", "SUM", false)]
+    [InlineData("=BYROW(r, LAMBDA(x, SUM(x)))", "SUM", false)]
+    [InlineData("=Sheet1!SUM + 1", "SUM", true)]
+    [InlineData("=INDEX(t, 1, 1)", "t", true)]
+    public void BareBuiltIns_AreNotNameUses(string formula, string name, bool expected)
+    {
+        Assert.Equal(expected, DefinedNameRename.Reads(formula, name));
     }
 
     [Theory]

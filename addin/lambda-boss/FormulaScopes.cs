@@ -285,9 +285,11 @@ internal sealed class FormulaScopes
 
             case BinaryNode { Operator: ":" } range:
                 Visit(range.Left, env, context, depth, inRange: true);
-                // The end of a qualified range (B in Data!A:B) is on the sheet too.
+                // The end of a qualified range (B in Data!A:B, B5 in Data!A1:B5) is on the sheet too,
+                // even when a binding has that spelling (spec 0011). Any other name there is still read.
                 if (!(range.Left is LeafNode { TokenType: FormulaTokenType.Name } left && left.Text.Contains('!')
-                      && range.Right is LeafNode { TokenType: FormulaTokenType.Name }))
+                      && range.Right is LeafNode { TokenType: FormulaTokenType.Name } right
+                      && (IsColumn(right.Text) || LetToLambdaBuilder.IsGridCell(right.Text))))
                     Visit(range.Right, env, context, depth, inRange: true);
                 break;
 
@@ -425,6 +427,9 @@ internal sealed class FormulaScopes
         if (binding == null)
         {
             if (IsBoolean(name) || LetToLambdaBuilder.IsGridCell(name)) return;
+            // A bare built-in passed as a value (=BYROW(r, SUM)) is the function, not a defined name.
+            // T and N stay names: a range called t or n is ordinary, and they're rarely passed bare.
+            if (!isCall && name.Length > 1 && ExcelFunctions.IsNative(name)) return;
             // A bare column in A:A is a reference, not a name.
             if (inRange && IsColumn(name)) return;
         }

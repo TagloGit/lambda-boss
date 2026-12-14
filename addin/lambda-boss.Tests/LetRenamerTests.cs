@@ -233,9 +233,34 @@ public class LetRenamerTests
     [InlineData("1x")]
     [InlineData("has space")]
     [InlineData("")]
+    [InlineData("a.b")]
+    [InlineData("_xlf")]
+    [InlineData("_XLPM.y")]
     public void InvalidNewName_Refused(string newName)
     {
         Refusal("=LET(x, 1, x)", "x", newName);
+    }
+
+    [Fact]
+    public void XlPrefixedName_Refused_SoTheCallKeepsResolving()
+    {
+        // Accepted, _xlf(1) would read as a built-in and the binding would lose its use.
+        Assert.Contains("_xl", Refusal("=LET(f,LAMBDA(a,a),f(1))", "f", "_xlf"));
+    }
+
+    [Fact]
+    public void DottedNewName_RefusedForLet()
+    {
+        Assert.Contains("'.'", Refusal("=LET(x, 1, x)", "x", "x.total"));
+    }
+
+    [Fact]
+    public void QualifiedRangeEndingInLetName_IsAUse()
+    {
+        // Only a column or cell at the end of Sheet1!A1:… is on the sheet; another name is read.
+        Assert.Equal(
+            "=LET(e, B5, SUM(Sheet1!A1:e) + SUM(Sheet1!A:b))",
+            Renamed("=LET(foo, B5, SUM(Sheet1!A1:foo) + SUM(Sheet1!A:b))", "foo", "e"));
     }
 
     [Theory]

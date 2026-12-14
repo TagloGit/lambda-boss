@@ -99,7 +99,7 @@ internal static class LetRenamer
 
     /// <summary>
     ///     Why renaming <paramref name="binding" /> to <paramref name="newName" /> is refused, or null:
-    ///     the name is invalid or cell-like; it is a native function or a library LAMBDA; another
+    ///     the name is invalid or cell-like or holds a <c>.</c>; it is a native function or a library LAMBDA; another
     ///     LET name or LAMBDA parameter of that name is in scope at the binding or at any of its uses
     ///     (or bound by the same LET or LAMBDA); or the formula reads a defined name of that spelling
     ///     inside the binding's scope, which the rename would capture. A change of case only is
@@ -111,6 +111,8 @@ internal static class LetRenamer
         var invalid = NameRules.InvalidReason(newName);
         if (invalid != null) return invalid;
         if (FormulaScopes.NameEquals(binding.Name, newName)) return null;
+        // Defined names may hold a dot; whether a LET name may is unproven, so it's refused.
+        if (newName.Contains('.')) return $"'{newName}' has a '.', which a LET name can't safely use.";
 
         var function = NameRules.FunctionReason(newName, libraryNames);
         if (function != null) return function;

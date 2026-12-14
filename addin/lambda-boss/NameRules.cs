@@ -14,7 +14,7 @@ internal static class NameRules
 
     /// <summary>
     ///     Why <paramref name="name" /> can't be a name, or null when it can: invalid characters,
-    ///     reserved, cell-like (<c>sp1</c>, <c>loc2</c>, <c>rc</c>), or <c>t</c>/<c>n</c>, which Excel
+    ///     reserved, starting <c>_xl</c>, cell-like (<c>sp1</c>, <c>loc2</c>, <c>rc</c>), or <c>t</c>/<c>n</c>, which Excel
     ///     calls as <c>T()</c> and <c>N()</c> (lambda-boss#509).
     /// </summary>
     public static string? InvalidReason(string? name)
@@ -23,6 +23,9 @@ internal static class NameRules
         if (!result.IsValid) return result.Error;
 
         var n = name!;
+        // _xlfn., _xlpm., _xlnm. … are Excel's own prefixes; a name starting _xl reads as one.
+        if (n.StartsWith("_xl", StringComparison.OrdinalIgnoreCase))
+            return $"'{n}' starts with _xl, which Excel keeps for its own names.";
         if (R1C1Like.IsMatch(n)) return $"'{n}' looks like a cell reference.";
         if (FormulaScopes.NameEquals(n, "t") || FormulaScopes.NameEquals(n, "n"))
             return $"'{n}' is read as the {n.ToUpperInvariant()}() function when called.";

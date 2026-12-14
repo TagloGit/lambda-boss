@@ -115,6 +115,9 @@ public class FormulaScopesTests
     [InlineData("R1C")]
     [InlineData("t")]
     [InlineData("N")]
+    [InlineData("_xl")]
+    [InlineData("_xlfn.FOO")]
+    [InlineData("_XLnm.Print_Area")]
     public void NameRules_RefuseCellLikeAndTN(string name)
     {
         Assert.NotNull(NameRules.InvalidReason(name));
@@ -125,6 +128,8 @@ public class FormulaScopesTests
     [InlineData("rcx")]
     [InlineData("tt")]
     [InlineData("drivLU")]
+    [InlineData("_x")]
+    [InlineData("_map")]
     public void NameRules_AllowOrdinaryNames(string name)
     {
         Assert.Null(NameRules.InvalidReason(name));

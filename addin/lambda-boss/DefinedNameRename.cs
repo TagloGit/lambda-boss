@@ -1,7 +1,12 @@
 namespace LambdaBoss;
 
-/// <summary>A defined name that exists: its name and its scope (<paramref name="Sheet" /> null for the workbook).</summary>
-internal sealed record ExistingName(string Name, string? Sheet);
+/// <summary>
+///     A name the workbook already has: a defined name with its scope (<paramref name="Sheet" /> null
+///     for the workbook), or a Table (<paramref name="IsTable" />, workbook scope). Tables share the
+///     defined-name namespace, and Excel silently ignores a rename onto one, so the caller passes
+///     every ListObject name here too.
+/// </summary>
+internal sealed record ExistingName(string Name, string? Sheet, bool IsTable = false);
 
 /// <summary>A free use of a defined name in a formula that a rename would hand to a LET name or LAMBDA parameter.</summary>
 /// <param name="Position">Index of the use's name in the formula.</param>
@@ -19,9 +24,13 @@ internal static class DefinedNameRename
     /// <summary>
     ///     Why renaming <paramref name="oldName" /> to <paramref name="newName" /> at
     ///     <paramref name="sheet" /> (null for workbook scope) is refused, or null: the new name is
-    ///     invalid, cell-like or <c>t</c>/<c>n</c>; a name of that spelling already exists at that
-    ///     scope; or it is a native function or a library LAMBDA. A change of case only is checked
-    ///     for validity alone.
+    ///     invalid, cell-like, <c>t</c>/<c>n</c> or starts <c>_xl</c>; a name or Table of that spelling
+    ///     already exists at <em>any</em> scope; or it is a native function or a library LAMBDA. A
+    ///     change of case only is checked for validity alone.
+    ///     Any scope, because sheet and workbook names of one spelling shadow each other: renaming
+    ///     <c>Other!loc</c> to a workbook name's spelling would switch Other's formulas that read the
+    ///     workbook name, and renaming a workbook name to a spelling a sheet has locally would hand
+    ///     that sheet's uses to its own name.
     /// </summary>
     public static string? Refusal(string oldName, string newName, string? sheet,
         IEnumerable<ExistingName> existing, IEnumerable<string>? libraryNames = null)
@@ -30,12 +39,18 @@ internal static class DefinedNameRename
         if (invalid != null) return invalid;
         if (FormulaScopes.NameEquals(oldName, newName)) return null;
 
-        var taken = existing.FirstOrDefault(e =>
-            FormulaScopes.NameEquals(e.Name, newName) && SameScope(e.Sheet, sheet));
+        var taken = existing.FirstOrDefault(e => FormulaScopes.NameEquals(e.Name, newName));
         if (taken != null)
-            return sheet == null
-                ? $"'{newName}' is already a workbook name."
-                : $"'{newName}' is already a name on {sheet}.";
+        {
+            if (taken.IsTable) return $"'{newName}' is already a Table name.";
+            var where = taken.Sheet == null ? "a workbook name" : $"a name on {taken.Sheet}";
+            var sameScope = taken.Sheet == null
+                ? sheet == null
+                : sheet != null && string.Equals(taken.Sheet, sheet, StringComparison.OrdinalIgnoreCase);
+            return sameScope
+                ? $"'{newName}' is already {where}."
+                : $"'{newName}' is already {where}; the two would shadow each other and formulas would change what they read.";
+        }
 
         return NameRules.FunctionReason(newName, libraryNames);
     }
@@ -114,7 +129,4 @@ internal static class DefinedNameRename
     }
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '?' or '\\';
-
-    private static bool SameScope(string? a, string? b) =>
-        a == null ? b == null : b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }
