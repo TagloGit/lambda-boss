@@ -39,6 +39,7 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         }
 
         CheckFormulaCommand.Stop(excelShuttingDown: _isExcelShutdown);
+        NamesCommand.Stop(excelShuttingDown: _isExcelShutdown);
         LambdaSkeletonCommand.Stop();
         ShowLambdaPopupCommand.Cleanup();
 
@@ -89,6 +90,10 @@ public sealed class AddIn : IExcelAddIn, IDisposable
             ExampleCheckCommand.StartIfEnabled();
             ShowLambdaPopupCommand.SettingsSaved += ExampleCheckCommand.ApplySwitch;
 
+            // Names (Labs, spec 0022): Ctrl+Shift+N and the Name Box guard.
+            NamesCommand.StartIfEnabled();
+            ShowLambdaPopupCommand.SettingsSaved += NamesCommand.ApplySwitch;
+
             var assemblyVersion = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version
                                   ?? new Version(0, 0, 0);
             UpdateChecker.Initialize(
@@ -119,6 +124,8 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         CheckFormulaCommand.Stop();
         ShowLambdaPopupCommand.SettingsSaved -= ExampleCheckCommand.ApplySwitch;
         ExampleCheckCommand.Stop();
+        ShowLambdaPopupCommand.SettingsSaved -= NamesCommand.ApplySwitch;
+        NamesCommand.Stop();
         Dispose();
     }
 
