@@ -146,8 +146,9 @@ internal static class SubExpressionBuilder
         }
 
         // Keep only the scope the node reads, following names back through earlier bindings. A
-        // call (n(…)) reads a LET binding that holds a LAMBDA, never a parameter of the same name:
-        // N(…) is the built-in even inside LAMBDA(n, …).
+        // call reads a LET binding (it can hold a LAMBDA) and a parameter (it can be passed one),
+        // except that a call spelled like a built-in in another case is the built-in: N(…) inside
+        // LAMBDA(n, …) is N, while n(…) or fn(…) call the parameter.
         var needed = selfName is not null
             ? new Reads(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { selfName })
             : FreeReads(target);
@@ -156,8 +157,7 @@ internal static class SubExpressionBuilder
         {
             var entry = entries[i];
             var read = needed.Names.Remove(entry.Name);
-            if (entry.Kind == ScopeKind.Let)
-                read |= needed.Calls.Remove(entry.Name);
+            read |= needed.TakeCalls(entry.Name, entry.Kind == ScopeKind.Let);
             if (!read)
                 continue;
             if (entry.Kind == ScopeKind.Unbound)
@@ -331,11 +331,27 @@ internal static class SubExpressionBuilder
         public Reads(HashSet<string>? names = null, HashSet<string>? calls = null)
         {
             Names = names ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Calls = calls ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Exact case: a call's spelling tells a built-in from a parameter (TakeCalls).
+            Calls = calls ?? new HashSet<string>(StringComparer.Ordinal);
         }
 
         public HashSet<string> Names { get; }
         public HashSet<string> Calls { get; }
+
+        /// <summary>
+        ///     Takes the calls of <paramref name="name" /> out, and says whether there were any. With
+        ///     <paramref name="anyCase" /> off (a parameter), a call matching only in another case
+        ///     that is a built-in's name stays: it's the built-in.
+        /// </summary>
+        public bool TakeCalls(string name, bool anyCase)
+        {
+            var taken = Calls.Where(c => string.Equals(c, name, StringComparison.OrdinalIgnoreCase)
+                                         && (anyCase || c == name || !ExcelFunctions.IsNative(c)))
+                .ToList();
+            foreach (var c in taken)
+                Calls.Remove(c);
+            return taken.Count > 0;
+        }
 
         public void Add(Reads other)
         {

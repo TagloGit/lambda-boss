@@ -16,7 +16,8 @@ namespace LambdaBoss.FormulaBar.Evaluation;
 internal static class FormulaEvaluator
 {
     /// <summary>The refusal when Excel hasn't run the evaluation within <see cref="Timeout" />.</summary>
-    public const string BusyRefusal = "Excel is busy (editing a cell or a dialog is open).";
+    public const string BusyRefusal =
+        "Excel didn't answer within 10 s (a cell or dialog is being edited, or a calculation is still running).";
 
     /// <summary>How long a queued evaluation may wait for Excel before it's given up.</summary>
     internal static TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);

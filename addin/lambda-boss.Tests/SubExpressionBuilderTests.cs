@@ -303,6 +303,33 @@ public class SubExpressionBuilderTests
     }
 
     [Fact]
+    public void CallingAParameterThatHoldsAFunction_ReadsIt()
+    {
+        // Review on #545: g(1) calls the parameter g, so g must be bound or the fold stepped.
+        const string formula = "=LET(f,LAMBDA(g,g(1)),f(LAMBDA(z,z+1)))";
+        Assert.Equal("=LET(g,LAMBDA(z,z+1),g(1))", Ok(Select(formula, "g(1)", Bind(("g", "LAMBDA(z,z+1)")))));
+        Assert.Equal("`g` is a LAMBDA parameter: step the fold to give it a value.",
+            Select(formula, "g(1)").Refusal);
+    }
+
+    [Fact]
+    public void CallingAFunctionParameter_WithoutABinding_IsRefused()
+    {
+        Assert.Equal("`fn` is a LAMBDA parameter: step the fold to give it a value.",
+            Select("=LET(h,LAMBDA(fn,fn(A1)),h(ABS))", "fn(A1)").Refusal);
+    }
+
+    [Fact]
+    public void ParameterSpelledLikeABuiltIn_IsCalledInItsOwnCase()
+    {
+        // n(5) with the parameter's own spelling calls the parameter, not N.
+        Assert.Equal("`n` is a LAMBDA parameter: step the fold to give it a value.",
+            Select("=MAP(A1:A2,LAMBDA(n,n(5)))", "n(5)").Refusal);
+        Assert.Equal("=LET(n,LAMBDA(v,v),n(5))",
+            Ok(Select("=MAP(A1:A2,LAMBDA(n,n(5)))", "n(5)", Bind(("n", "LAMBDA(v,v)")))));
+    }
+
+    [Fact]
     public void CallOfALetBoundLambda_StillCarriesIt()
     {
         Assert.Equal("=LET(n,LAMBDA(v,v*2),n(5))", Ok(Select("=LET(n,LAMBDA(v,v*2),n(5))", "n(5)")));
