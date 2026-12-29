@@ -182,3 +182,15 @@ tests:
   - name: units turned into pence
     args: ["=110", "={1.1,0.55}*100"]
     expected: [[1, 0]]
+
+  - name: minutes from a long running timeline of dates and times
+    args: ["=TAKE((SEQUENCE(400,,46010,1/96)-46010)*1440,-2)", "={60,1}"]
+    expected: [[99, 30], [99, 45]]
+
+  - name: billions with only large units
+    args: ["=9999999999.99", "={1000000,1000}"]
+    expected: [[9999, 999]]
+
+  - name: a typed near miss with 7 decimals is not rounded up
+    args: ["=59.9999999", "={60,1}"]
+    expected: [[0, 59]]
