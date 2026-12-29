@@ -205,3 +205,28 @@ tests:
   - name: an error in the shift shows
     args: ["abc", "=NA()"]
     expected: -2146826246
+
+  - name: texts, shifts and a two-text alphabet from cells
+    setup:
+      cells:
+        - address: "D5:D7"
+          values:
+            - ["ab"]
+            - [""]
+            - ["c-a"]
+        - address: "F5:G5"
+          values:
+            - ["abc", "XYZ"]
+        - address: "F6:G6"
+          values:
+            - [1, 0]
+      names:
+        - { name: "someTexts", refers_to: "D5:D7" }
+        - { name: "twoRings", refers_to: "F5:G5" }
+        - { name: "someShifts", refers_to: "F6:G6" }
+    args: ["=someTexts", "=someShifts", "=", "=", "=twoRings", "=FALSE"]
+    expected: [["YY"], [""], ["X-X"]]
+
+  - name: a number is treated as text
+    args: ["=365", "=1"]
+    expected: "365"

@@ -108,3 +108,13 @@ tests:
   - name: 1x1 array input behaves as scalar
     args: ["=CHOOSEROWS({\"abc\";\"zz\"},1)"]
     expected: 6
+
+  - name: letters in one cell, capitals double
+    setup:
+      cells:
+        - address: "D5"
+          values: "CBA"
+      names:
+        - { name: "oneCell", refers_to: "D5" }
+    args: ["cAb", "=oneCell", "=", "=3"]
+    expected: 9

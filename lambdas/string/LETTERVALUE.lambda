@@ -28,7 +28,7 @@ LETTERVALUE = LAMBDA(
         given, IF(ISOMITTED(letters),
                     SWITCH(caseMode, 1, capitals & LOWER(capitals), 2, LOWER(capitals) & capitals, capitals),
                     TOROW(letters) & ""),
-        keys, IF(COLUMNS(given) = 1, REGEXEXTRACT(given, "\X", 1), given),
+        keys, IF(COLUMNS(given) = 1, REGEXEXTRACT(@given, "\X", 1), given),
         scores, IF(ISOMITTED(values), SEQUENCE(1, COLUMNS(keys)), TOROW(values)),
         keyCodes, UNICODE(IF(exactCase, keys, UPPER(keys))),
     //  Procedure
