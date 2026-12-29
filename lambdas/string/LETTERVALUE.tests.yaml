@@ -166,3 +166,15 @@ tests:
   - name: a letter with a separate accent scores as the letter
     args: ["=\"e\"&UNICHAR(769)"]
     expected: 5
+
+  - name: flags and skin tones are told apart
+    args: ["\U0001F1EC\U0001F1E7\U0001F1EC\U0001F1F7\U0001F44D\U0001F44D\U0001F3FD", "={\"\U0001F1EC\U0001F1E7\";\"\U0001F1EC\U0001F1F7\";\"\U0001F44D\U0001F3FD\"}", "={5;7;9}", "=", "=TRUE"]
+    expected: [[5], [7], [0], [9]]
+
+  - name: a joined emoji not in the table scores 0
+    args: ["\U0001F468\u200D\U0001F469\u200D\U0001F467", "={\"\U0001F468\";\"\U0001F469\"}", "={5;7}"]
+    expected: 0
+
+  - name: an emoji matches with or without its style mark
+    args: ["\u2764\uFE0F\u2764", "={\"\u2764\uFE0F\"}", "={4}"]
+    expected: 8

@@ -3,7 +3,7 @@
 /*  RETURNS:            array: how many of each unit, in the order and direction the units were given. Several totals give one row (or column) each
     PARAMETERS:
         total           (Required) The amount to split. Also accepts a column of totals (one row of counts each) or a row of totals (one column each). Zero or negative takes nothing.
-        units           (Required) The unit sizes, a row or a column, in any order: they are sorted inside, and the counts come back in your order. Decimals, fractions and times are fine (no float drift); a total too large to tell the smallest unit apart gives #N/A. Blank, zero or negative units count 0.
+        units           (Required) The unit sizes, a row or a column, in any order: they are sorted inside, and the counts come back in your order. Decimals, fractions, times and end minus start are fine; ROUND a total that is a small difference of numbers in the many millions. A total too large to tell the smallest unit apart gives #N/A. Blank, zero or negative units count 0.
         left_over       (Optional) (0) counts only, what is left over is NOT shown [default], (1) counts with what is left over added at the end, (2) only what is left over.
     EXAMPLE:            =GREEDYSPLIT(1589, {63,17,1}) -> {25,0,14}
     NOTE:               As text: =TEXTJOIN(",", , GREEDYSPLIT(86, {10,5,1}) & {"A","B","C"}) -> "8A,1B,1C"
@@ -31,7 +31,9 @@ GREEDYSPLIT = LAMBDA(
                 IF((SUM(ABS(sizes - INT(sizes))) = 0) * (amounts = INT(amounts)), IF(amounts > 1E+15, NA(), 0),
                 IF(noise * 4 > smallest, NA(),
                     LET(byTotal, amounts * 1E-12, byUnit, smallest * 1E-4,
-                        tight, IF(byTotal < byUnit, byTotal, byUnit),
+                        bySubtraction, MIN(5E-10, smallest * 1E-5),
+                        closer, IF(byTotal < byUnit, byTotal, byUnit),
+                        tight, IF(closer > bySubtraction, closer, bySubtraction),
                         IF(noise > tight, noise, tight))))),
     //  Procedure: state = what is left, a spare column, then the count of each unit, largest first
         order, SORTBY(SEQUENCE(n), sizes, -1),
@@ -45,7 +47,7 @@ GREEDYSPLIT = LAMBDA(
                       leftNow, remaining - taken * size,
                       HSTACK(IF(ABS(leftNow) <= slack, 0, leftNow), DROP(acc, , 1), taken)))),
         rest, LET(raw, TAKE(state, , 1),
-                IF(slack = 0, raw, ROUND(raw, -INT(LOG10(IF(slack = 0, 1, slack)))))),
+                IF(slack = 0, raw, ROUND(raw, -INT(LOG10(IF(slack = 0, 1, noise)))))),
         counts, INDEX(state, SEQUENCE(m), 2 + XMATCH(SEQUENCE(1, n), order)),
         full, SWITCH(mode, 1, HSTACK(counts, rest), 2, rest, counts),
         isDown, IF(m = 1, COLUMNS(units) = 1, COLUMNS(total) > 1),

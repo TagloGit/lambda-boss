@@ -142,3 +142,19 @@ tests:
   - name: a whole total beyond 15 digits is an error
     args: ["=12345678901234567", "={10,1}"]
     expected: -2146826246
+
+  - name: end minus start, dates with times
+    args: ["=(DATE(2026,12,29)+TIME(17,20,0))-(DATE(2026,12,29)+TIME(9,0,0))", "=HSTACK(1/24,1/1440)"]
+    expected: [[8, 20]]
+
+  - name: a small difference of large numbers
+    args: ["=1000000.1-1000000", "={0.05,0.01}"]
+    expected: [[2, 0]]
+
+  - name: left over keeps its decimals
+    args: ["=1234567.1234567", "={100,1}", "=2"]
+    expected: 0.1234567
+
+  - name: just under a unit is not rounded up
+    args: ["=5.9999999", "={1}"]
+    expected: 5

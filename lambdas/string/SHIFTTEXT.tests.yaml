@@ -306,3 +306,15 @@ tests:
         - { name: "ringCells", refers_to: "C3:E5" }
     args: ["BZ0", "=1", "=", "=", "=ringCells"]
     expected: "CA0"
+
+  - name: emoji of several code points in the alphabet move
+    args: ["\u2764\uFE0F-\U0001F34C", "=1", "=", "=", "={\"\u2764\uFE0F\",\"\U0001F34E\",\"\U0001F34C\"}"]
+    expected: "\U0001F34E-\u2764\uFE0F"
+
+  - name: flags in the alphabet move
+    args: ["\U0001F1EC\U0001F1E7\U0001F1EC\U0001F1F7", "=1", "=", "=", "={\"\U0001F1EC\U0001F1E7\",\"\U0001F1EC\U0001F1F7\",\"\U0001F34C\"}"]
+    expected: "\U0001F1EC\U0001F1F7\U0001F34C"
+
+  - name: a letter with a separate accent is left alone
+    args: ["=\"ae\"&UNICHAR(769)", "=1"]
+    expected: "be\u0301"
