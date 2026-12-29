@@ -90,3 +90,15 @@ tests:
   - name: text in the units shows as an error
     args: ["=7", "={5,\"x\"}"]
     expected: -2146826273
+
+  - name: units and total as text, as TEXTSPLIT gives them
+    args: ["86", "=TEXTSPLIT(\"10,5,1\",\",\")"]
+    expected: [[8, 1, 1]]
+
+  - name: a total one short of a huge unit
+    args: ["=4999999999", "={5000000000,1}", "=1"]
+    expected: [[0, 4999999999, 0]]
+
+  - name: a large total in pennies
+    args: ["=123456789.35", "={0.05,0.01}"]
+    expected: [[2469135787, 0]]

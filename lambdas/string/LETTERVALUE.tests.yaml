@@ -36,8 +36,32 @@ tests:
     expected: 7
 
   - name: score table with both cases, ignoring case takes the first
-    args: ["aA", "={\"A\";\"a\"}", "={5;100}"]
+    args: ["aA", "={\"A\";\"a\"}", "={5;100}", "=0"]
     expected: 10
+
+  - name: score table with both cases matches case unless told not to
+    args: ["aA", "={\"A\";\"a\"}", "={5;100}"]
+    expected: 105
+
+  - name: mixed-case list without a letter in both cases still ignores case
+    args: ["abAB", "={\"A\";\"b\"}", "={1;10}"]
+    expected: 22
+
+  - name: groups of letters share a score
+    args: ["Dog, z", "={\"AEIOULNSTR\";\"DG\";\"Z\"}", "={1;2;10}"]
+    expected: 15
+
+  - name: groups written with commas and spaces
+    args: ["D, o g", "={\"A, E, O\";\"D, G\"}", "={1;2}"]
+    expected: 5
+
+  - name: emoji can score
+    args: ["\U0001F34E\U0001F34C\U0001F34E", "={\"\U0001F34E\";\"\U0001F34C\"}", "={5;3}"]
+    expected: 13
+
+  - name: a list of digits and a space
+    args: ["1 2", "={\"1\";\" \";\"2\"}", "={10;5;20}"]
+    expected: 35
 
   - name: score table, case matters
     args: ["aAb", "={\"A\";\"a\"}", "={5;100}", "=1"]

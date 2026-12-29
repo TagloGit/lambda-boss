@@ -2,9 +2,9 @@
     DESCRIPTION:*//**Lists every prime number up to n.*/
 /*  RETURNS:            array: column of the primes from 2 up to and including n, ascending
     PARAMETERS:
-        n               (Required) The largest number to consider. One number; a fraction rounds down. Below 2 there are none: #N/A (COUNT still gives 0).
+        n               (Required) The largest number to consider. One number, up to about 2 million (100,000 takes a fraction of a second); a fraction rounds down. Below 2 there are none: #N/A (COUNT still gives 0).
     EXAMPLE:            =PRIMESTO(10) -> {2;3;5;7}
-    NOTE:               How many: =COUNT(PRIMESTO(2000)) -> 303. Is x prime: =ISNUMBER(XMATCH(x, PRIMESTO(2000)))
+    NOTE:               How many: =COUNT(PRIMESTO(2000)) -> 303. Is x prime: =ISNUMBER(XMATCH(x, PRIMESTO(x)))
     REVISIONS:          Date        Developer   Description
                         2026-12-29  Claude      Initial version (lambda-boss#571)
 */

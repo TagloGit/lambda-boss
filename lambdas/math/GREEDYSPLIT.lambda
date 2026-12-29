@@ -19,16 +19,17 @@ GREEDYSPLIT = LAMBDA(
     LET(
     //  Check inputs
         mode, IF(ISOMITTED(left_over), 0, N(left_over)),
-        sizes, TOCOL(units),
+        sizes, --TOCOL(units),
         n, ROWS(sizes),
-        amounts, TOCOL(total),
+        amounts, --TOCOL(total),
         m, ROWS(amounts),
     //  Procedure: state = what is left, a spare column, then the count of each unit, largest first
         order, SORTBY(SEQUENCE(n), sizes, -1),
         state, REDUCE(IF({1,0}, amounts, 0), order, LAMBDA(acc, i,
                   LET(size, INDEX(sizes, i, 1),
                       remaining, INDEX(acc, SEQUENCE(m), 1),
-                      taken, IF(size > 0, IF(remaining > 0, INT(ROUND(remaining / IF(size > 0, size, 1), 9)), 0), 0 * remaining),
+                      fits, IF(size > 0, IF(remaining > 0, INT(ROUND(remaining / IF(size > 0, size, 1), 9)), 0), 0 * remaining),
+                      taken, fits - (fits * size > remaining * (1 + 1E-13) + 1E-9) * (fits > 0),
                       HSTACK(ROUND(remaining - taken * size, 9), DROP(acc, , 1), taken)))),
         rest, TAKE(state, , 1),
         counts, INDEX(state, SEQUENCE(m), 2 + XMATCH(SEQUENCE(1, n), order)),
