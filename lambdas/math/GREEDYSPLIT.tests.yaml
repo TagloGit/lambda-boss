@@ -158,3 +158,27 @@ tests:
   - name: just under a unit is not rounded up
     args: ["=5.9999999", "={1}"]
     expected: 5
+
+  - name: a time difference turned into minutes
+    args: ["=(TIME(17,30,0)-TIME(9,0,0))*1440", "={60,1}"]
+    expected: [[8, 30]]
+
+  - name: pounds turned into pence
+    args: ["=625.05*100", "={2000,500,50,20,1}", "=1"]
+    expected: [[31, 1, 0, 0, 5, 0]]
+
+  - name: dates with times subtracted, then turned into minutes
+    args: ["=(DATE(2026,1,6)+TIME(17,20,0)-DATE(2026,1,5)-TIME(9,5,0))*1440", "={1440,60,1}"]
+    expected: [[1, 8, 15]]
+
+  - name: a small difference of large balances
+    args: ["=10000000.1-9999999.8", "={0.1,0.01}"]
+    expected: [[3, 0]]
+
+  - name: a typed near miss is not rounded up
+    args: ["=4.999999", "={5,1}"]
+    expected: [[0, 4]]
+
+  - name: units turned into pence
+    args: ["=110", "={1.1,0.55}*100"]
+    expected: [[1, 0]]
