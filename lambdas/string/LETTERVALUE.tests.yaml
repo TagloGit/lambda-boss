@@ -142,3 +142,27 @@ tests:
         - { name: "oneCell", refers_to: "D5" }
     args: ["cAb", "=oneCell", "=", "=3"]
     expected: 9
+
+  - name: one text is used exactly as typed, a space scores
+    args: ["A B", "ABCDEFGHIJKLMNOPQRSTUVWXYZ "]
+    expected: 30
+
+  - name: one text is used exactly as typed, commas hold a position
+    args: ["B,", "A,B;C"]
+    expected: 5
+
+  - name: groups in several cells still ignore separators
+    args: ["I, d", "={\"A, E, I\";\"D; G\"}", "={1;2}"]
+    expected: 3
+
+  - name: per letter, several texts with an emoji
+    args: ["={\"\U0001F34Ea\";\"b\"}", "={\"\U0001F34E\";\"a\"}", "={5;1}", "=", "=TRUE"]
+    expected: [[5, 1], [0, ""]]
+
+  - name: per letter, an error among several texts shows
+    args: ["=VSTACK(\"ab\",NA())", "=", "=", "=", "=TRUE"]
+    expected: -2146826246
+
+  - name: a letter with a separate accent scores as the letter
+    args: ["=\"e\"&UNICHAR(769)"]
+    expected: 5

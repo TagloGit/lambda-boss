@@ -3,10 +3,10 @@
 /*  RETURNS:            text: the shifted text; lifts over arrays of text. With shift left out, an array of every possible shift (26 for A-Z)
     PARAMETERS:
         text            (Required) The text to shift. Also accepts an array of texts - result lifts element-wise.
-        shift           (Optional) Places to move each letter: negative goes back, any size wraps. A list is one shift per LETTER, repeating when short (blank cells skipped). For one shift per TEXT use MAP(texts, shifts, SHIFTTEXT); texts and shifts of the same shape give #N/A. Left out = every shift: row k is the text shifted by k; a column of texts gives one row each, shifts 1 to 26 across.
+        shift           (Optional) Places to move each letter: negative goes back, any size wraps, fractions round down. A list is one shift per LETTER, repeating when short (blank cells skipped). For one shift per TEXT use MAP(texts, shifts, SHIFTTEXT); texts and shifts of the same shape, or several texts with a two-way grid of shifts, give #N/A. Left out = every shift: row k is the text shifted by k; a column of texts gives one row each, shifts 1 to 26 across.
         step            (Optional) Extra shift added for each letter after the first. Default 0. Shifts of 1x, 2x, 3x...: give n as both shift and step. Non-letters don't use up a step.
         no_wrap         (Optional) (0) wrap round the alphabet [default], (1) add to CODE and use CHAR, (2) add to UNICODE and use UNICHAR. With 1 or 2 every character moves, spaces too, and the last three arguments do nothing.
-        alphabet        (Optional) The letters in order, as one text or a list. Default A-Z. Only its characters move. Case matters when it holds both cases, e.g. VSTACK(ALPHABET(1), ALPHABET()) for a-z then A-Z. Two texts {"from";"to"}, or a table two columns wide or two rows high, read in the first and write in the second.
+        alphabet        (Optional) The letters in order, as one text or a list. Default A-Z. Only its characters move. Case matters when it holds both cases, e.g. VSTACK(ALPHABET(1), ALPHABET()) for a-z then A-Z. Exactly two cells holding a text each, {"from";"to"}, read in the first and write in the second; any other block is one alphabet, read across then down.
         keep_case       (Optional) TRUE = each letter keeps its case [default], FALSE = letters come out in the alphabet's own case (capitals for A-Z) [default when two alphabets are given].
         count_all       (Optional) FALSE = only letters use up a shift from the list or a step [default], TRUE = every character does.
     EXAMPLE:            =SHIFTTEXT("Hello Dr. Falken!", 14) -> "Vszzc Rf. Tozysb!"
@@ -14,6 +14,7 @@
     NOTE:               Unknown shift: =SHIFTTEXT("KIAM") spills all 26; row 18 is "CASE"
     REVISIONS:          Date        Developer   Description
                         2026-12-29  Claude      Initial version (lambda-boss#571)
+                        2026-12-29  Claude      An alphabet is a pair only as two texts; several texts with a grid of shifts give #N/A; float noise in a shift is ignored (lambda-boss#573)
 */
 SHIFTTEXT = LAMBDA(
 //  Parameter Declarations
@@ -32,12 +33,9 @@ SHIFTTEXT = LAMBDA(
         noWrap, IF(ISOMITTED(no_wrap), 0, N(no_wrap)),
         countAll, IF(ISOMITTED(count_all), FALSE, count_all),
     //  The alphabet to read in and the one to write in (the same unless a pair is given)
-        rings, IF(ISOMITTED(alphabet), "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-                IF(OR(ROWS(alphabet) = 1, COLUMNS(alphabet) = 1), TOCOL(alphabet, 1),
-                IF(COLUMNS(alphabet) = 2, VSTACK(CONCAT(TAKE(alphabet, , 1)), CONCAT(DROP(alphabet, , 1))),
-                IF(ROWS(alphabet) = 2, VSTACK(CONCAT(TAKE(alphabet, 1)), CONCAT(DROP(alphabet, 1))),
-                    TOCOL(alphabet, 1))))),
-        isPair, IF(ROWS(rings) = 2, LEN(INDEX(rings, 1, 1)) > 1, FALSE),
+        rings, IF(ISOMITTED(alphabet), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", TOCOL(alphabet, 1)),
+        isPair, IF(ISOMITTED(alphabet), FALSE,
+                IF(AND(ROWS(alphabet) * COLUMNS(alphabet) = 2, ROWS(rings) = 2), AND(LEN(REGEXREPLACE(rings, "\X", "x")) > 1), FALSE)),
         keepCase, IF(ISOMITTED(keep_case), NOT(isPair), keep_case),
         fromText, IF(isPair, INDEX(rings, 1, 1), CONCAT(rings)),
         toText, IF(isPair, INDEX(rings, 2, 1), fromText),
@@ -48,8 +46,9 @@ SHIFTTEXT = LAMBDA(
         ringCodes, UNICODE(IF(caseMatters, fromRing, UPPER(fromRing))),
     //  Procedure
         moveAt, LAMBDA(shiftRow, nth,
-                  IF(COLUMNS(shiftRow) = 1, shiftRow, INDEX(shiftRow, 1, MOD(nth - 1, COLUMNS(shiftRow)) + 1))
-                      + stepBy * (nth - 1)),
+                  INT(ROUND(
+                      IF(COLUMNS(shiftRow) = 1, shiftRow, INDEX(shiftRow, 1, MOD(nth - 1, COLUMNS(shiftRow)) + 1))
+                      + stepBy * (nth - 1), 6))),
         wrapped, LAMBDA(txt, shiftRow,
                   LET(glyphs, REGEXEXTRACT(txt, "\X", 1),
                       isSingle, EXACT(UNICHAR(UNICODE(glyphs)), glyphs),
@@ -74,9 +73,12 @@ SHIFTTEXT = LAMBDA(
                                 SEQUENCE(1, size) + 0 * SEQUENCE(ROWS(words)),
                                 one),
                       IF(ROWS(text) > 1, IF(COLUMNS(text) = 1, grid, TRANSPOSE(grid)), TRANSPOSE(grid)))),
-        sameShape, IF(findAll, FALSE,
-                    AND(ROWS(text) * COLUMNS(text) > 1, ROWS(text) = ROWS(shift), COLUMNS(text) = COLUMNS(shift))),
-        result, IF(OR(sameShape, size <> COLUMNS(toRing)), NA(),
+    //  Several texts with shifts that could be one per text or one per letter
+        unclear, IF(findAll, FALSE,
+                    AND(ROWS(text) * COLUMNS(text) > 1,
+                        OR(AND(ROWS(text) = ROWS(shift), COLUMNS(text) = COLUMNS(shift)),
+                           AND(ROWS(shift) > 1, COLUMNS(shift) > 1)))),
+        result, IF(OR(unclear, size <> COLUMNS(toRing)), NA(),
                 IF(findAll, IF(noWrap = 0, everyShift(), NA()),
                 IF(OR(ROWS(text) > 1, COLUMNS(text) > 1),
                     MAP(text, LAMBDA(txt, one(txt, shifts))),
