@@ -3,14 +3,16 @@
 /*  RETURNS:            number: total of the letter values; lifts over arrays of text. With per_letter, an array of the value of each character
     PARAMETERS:
         text            (Required) The word or sentence. Also accepts an array of texts - one total each. For a single capital letter just type CODE(x)-64.
-        letters         (Optional) The letters that score, as a list or one text. Default A-Z. Without values, each scores its position in the list. List entries can be groups that share a score, "AEIOU" or "A, E, I".
+        letters         (Optional) The letters that score, as a list or one text. Default A-Z. Without values, each scores its position in the list. One text is used exactly as typed: every character counts, spaces and commas too. In a list of several cells an entry can be a group that shares a score, "AEIOU" or "A, E, I".
         values          (Optional) The score of each letter, in the same order. One number scores every letter the same: LETTERVALUE(text, "AEIOU", 1) counts vowels.
         case_mode       (Optional) (0) ignore case [default], (1) case matters, capitals first: A=1..Z=26, a=27..z=52, (2) case matters, small first: a=1..z=26, A=27..Z=52, (3) ignore case but capitals count double. With letters given, 1 and 2 both just match case, and that is the default if the list has a letter in both cases (0 then takes the first of the two).
         per_letter      (Optional) FALSE = the sum [default], TRUE = the value of each character, as a column. Several texts give one row each, padded with "".
+    NOTE:               A letter followed by a separate accent character scores as the letter; a single accented character scores 0 unless it is in the list.
     EXAMPLE:            =LETTERVALUE("Kid In a Candy Store") -> 172
     NOTE:               With a score table: =LETTERVALUE("Cab", {"A";"B";"C"}, {1;3;3}) -> 7
     REVISIONS:          Date        Developer   Description
                         2026-12-29  Claude      Initial version (lambda-boss#571)
+                        2026-12-29  Claude      One text is used exactly as typed; per_letter over several texts keeps emoji whole (lambda-boss#573)
 */
 LETTERVALUE = LAMBDA(
 //  Parameter Declarations
@@ -27,28 +29,37 @@ LETTERVALUE = LAMBDA(
         given, IF(ISOMITTED(letters),
                     SWITCH(caseMode, 1, capitals & LOWER(capitals), 2, LOWER(capitals) & capitals, capitals),
                     TOROW(letters) & ""),
+    //  A character as its code point; one built from several (flags, skin tones) as all of them joined
+        keyOf, LAMBDA(glyphs,
+                  LET(plain, REGEXREPLACE(glyphs, "(?<=\p{L})\p{M}+$|\x{FE0F}", ""),
+                      isSingle, IF(plain = "", TRUE, EXACT(UNICHAR(UNICODE(plain)), plain)),
+                      IF(AND(isSingle), IF(plain = "", 0, UNICODE(plain)),
+                          MAP(plain, isSingle, LAMBDA(g, single, IF(g = "", 0, IF(single, UNICODE(g), TEXTJOIN("-", , UNICODE(REGEXEXTRACT(g, "[\s\S]", 1)))))))))),
     //  One key per letter; owner says which list entry it came from
-        entries, IF(LEN(given) > 1, REGEXREPLACE(given, "[\s,;]", ""), given),
-        keys, REGEXEXTRACT(CONCAT(entries), "\X", 1),
         isOneText, COLUMNS(given) = 1,
+        entries, IF(isOneText, given, IF(LEN(given) > 1, REGEXREPLACE(given, "[\s,;]", ""), given)),
+        keys, REGEXEXTRACT(CONCAT(entries), "\X", 1),
+        entrySizes, LEN(REGEXREPLACE(entries, "\X", "x")),
         owner, IF(isOneText, SEQUENCE(1, COLUMNS(keys)),
-                    XMATCH(SEQUENCE(1, COLUMNS(keys)), SCAN(0, LEN(REGEXREPLACE(entries, "\X", "x")), SUM), 1)),
+                    XMATCH(SEQUENCE(1, COLUMNS(keys)), SCAN(0, entrySizes, SUM), 1)),
         nEntries, IF(isOneText, COLUMNS(keys), COLUMNS(given)),
         scores, IF(ISOMITTED(values), SEQUENCE(1, nEntries), TOROW(values)),
         bothCases, COLUMNS(UNIQUE(UNICODE(UPPER(keys)), TRUE)) < COLUMNS(UNIQUE(UNICODE(keys), TRUE)),
         exactCase, OR(caseMode = 1, caseMode = 2, AND(ISOMITTED(case_mode), bothCases)),
-        keyCodes, UNICODE(IF(exactCase, keys, UPPER(keys))),
+        keyCodes, keyOf(IF(exactCase, keys, UPPER(keys))),
     //  Procedure
         valueOf, LAMBDA(glyphs,
-                  LET(pos, IFERROR(XMATCH(UNICODE(IF(exactCase, glyphs, UPPER(glyphs))), keyCodes), 0),
+                  LET(pos, IFERROR(XMATCH(keyOf(IF(exactCase, glyphs, UPPER(glyphs))), keyCodes), 0),
                       base, IF(COLUMNS(scores) = 1, scores, INDEX(scores, 1, INDEX(owner, 1, IF(pos = 0, 1, pos)))),
                       double, IF(caseMode = 3, 2 - EXACT(glyphs, LOWER(glyphs)), 1),
                       IF(pos = 0, 0, base * double))),
         lettersOf, LAMBDA(txt, REGEXEXTRACT(txt, "\X", 1)),
         total, LAMBDA(txt, IF(txt = "", 0, SUM(valueOf(lettersOf(txt))))),
         isMany, OR(ROWS(text) > 1, COLUMNS(text) > 1),
-        charGrid, LAMBDA(LET(words, TOCOL(text) & "", MID(words, SEQUENCE(1, MAX(LEN(words), 1)), 1))),
-        result, IF(AND(COLUMNS(scores) > 1, COLUMNS(scores) <> nEntries), NA(),
+        charGrid, LAMBDA(LET(words, TOCOL(text) & "",
+                      stacked, REDUCE("", words, LAMBDA(acc, w, VSTACK(acc, IF(w = "", "", lettersOf(w))))),
+                      IF(ISERROR(SUM(LEN(words))), NA(), IFNA(DROP(stacked, 1), "")))),
+        result, IF(OR(SUM(entrySizes) <> COLUMNS(keys), AND(COLUMNS(scores) > 1, COLUMNS(scores) <> nEntries)), NA(),
                 IF(perLetter,
                     IF(isMany,
                         LET(grid, charGrid(), IF(grid = "", "", valueOf(grid))),

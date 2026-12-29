@@ -182,13 +182,13 @@ tests:
     args: ["Cab", "=0", "=", "=", "={\"abc\";\"XYZ\"}", "=TRUE"]
     expected: "Zxy"
 
-  - name: two alphabets as a two-column table
+  - name: a two-column block is one alphabet, read across then down
     args: ["cab!", "=0", "=", "=", "={\"a\",\"X\";\"b\",\"Y\";\"c\",\"Z\"}"]
-    expected: "ZXY!"
+    expected: "cab!"
 
-  - name: two alphabets as a two-row table
+  - name: a two-row block is one alphabet, read across then down
     args: ["cab!", "=1", "=", "=", "={\"a\",\"b\",\"c\";\"X\",\"Y\",\"Z\"}"]
-    expected: "XYZ!"
+    expected: "Xbc!"
 
   - name: texts and shifts of the same shape could mean either, so an error
     args: ["={\"abc\";\"xyz\"}", "={1;2}"]
@@ -250,3 +250,71 @@ tests:
   - name: a number is treated as text
     args: ["=365", "=1"]
     expected: "365"
+
+  - name: A-Z laid out as 2 rows of 13 is one alphabet
+    args: ["ABZ", "=1", "=", "=", "=WRAPROWS(ALPHABET(),13)"]
+    expected: "BCA"
+
+  - name: A-Z laid out as 13 rows of 2 is one alphabet
+    args: ["ABZ", "=1", "=", "=", "=WRAPROWS(ALPHABET(),2)"]
+    expected: "BCA"
+
+  - name: two single letters are one alphabet
+    args: ["AB", "=1", "=", "=", "={\"A\",\"B\"}"]
+    expected: "BA"
+
+  - name: two single emoji are one alphabet
+    args: ["\U0001F34E\U0001F34C", "=1", "=", "=", "={\"\U0001F34E\",\"\U0001F34C\"}"]
+    expected: "\U0001F34C\U0001F34E"
+
+  - name: several texts with a grid of shifts could mean either, so an error
+    args: ["={\"ab\";\"cd\"}", "={1,2;3,4}"]
+    expected: -2146826246
+
+  - name: a row of texts with a grid of shifts is an error too
+    args: ["={\"ab\",\"cd\",\"ef\"}", "={1,2;3,4}"]
+    expected: -2146826246
+
+  - name: float noise in a shift does not lose a place
+    args: ["A", "=4.35*100"]
+    expected: "T"
+
+  - name: float noise in a step does not lose a place
+    args: ["AAAA", "=0", "=4.35*100"]
+    expected: "ATMF"
+
+  - name: float noise without wrapping
+    args: ["A", "=0.29*100", "=", "=1"]
+    expected: "^"
+
+  - name: a fractional shift rounds down
+    args: ["B", "=1.9"]
+    expected: "C"
+
+  - name: a negative fractional shift rounds down
+    args: ["B", "=-0.5"]
+    expected: "A"
+
+  - name: blank cells in an alphabet range are skipped
+    setup:
+      cells:
+        - address: "C3:D4"
+          values:
+            - ["AB", "CD"]
+            - ["EF", "GZ"]
+      names:
+        - { name: "ringCells", refers_to: "C3:E5" }
+    args: ["BZ0", "=1", "=", "=", "=ringCells"]
+    expected: "CA0"
+
+  - name: emoji of several code points in the alphabet move
+    args: ["\u2764\uFE0F-\U0001F34C", "=1", "=", "=", "={\"\u2764\uFE0F\",\"\U0001F34E\",\"\U0001F34C\"}"]
+    expected: "\U0001F34E-\u2764\uFE0F"
+
+  - name: flags in the alphabet move
+    args: ["\U0001F1EC\U0001F1E7\U0001F1EC\U0001F1F7", "=1", "=", "=", "={\"\U0001F1EC\U0001F1E7\",\"\U0001F1EC\U0001F1F7\",\"\U0001F34C\"}"]
+    expected: "\U0001F1EC\U0001F1F7\U0001F34C"
+
+  - name: a letter with a separate accent is left alone
+    args: ["=\"ae\"&UNICHAR(769)", "=1"]
+    expected: "be\u0301"
