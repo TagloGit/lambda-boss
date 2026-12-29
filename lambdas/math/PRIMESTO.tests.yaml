@@ -1,0 +1,44 @@
+tests:
+  - name: none up to 1
+    args: ["=1"]
+    expected: -2146826246
+
+  - name: negative
+    args: ["=-5"]
+    expected: -2146826246
+
+  - name: just 2
+    args: ["=2"]
+    expected: 2
+
+  - name: up to 3
+    args: ["=3"]
+    expected: [[2], [3]]
+
+  - name: up to 8, no sieve needed
+    args: ["=8"]
+    expected: [[2], [3], [5], [7]]
+
+  - name: up to 9, the first odd square
+    args: ["=9"]
+    expected: [[2], [3], [5], [7]]
+
+  - name: up to 10
+    args: ["=10"]
+    expected: [[2], [3], [5], [7]]
+
+  - name: n is prime and included, fraction rounds down
+    args: ["=31.9"]
+    expected: [[2], [3], [5], [7], [11], [13], [17], [19], [23], [29], [31]]
+
+  - name: up to 121, a square of a prime
+    args: ["=121"]
+    expected: [[2], [3], [5], [7], [11], [13], [17], [19], [23], [29], [31], [37], [41], [43], [47], [53], [59], [61], [67], [71], [73], [79], [83], [89], [97], [101], [103], [107], [109], [113]]
+
+  - name: up to 2000
+    args: ["=2000"]
+    expected_type: array
+
+  - name: 1x1 array input behaves as scalar
+    args: ["=CHOOSEROWS({10;3},1)"]
+    expected: [[2], [3], [5], [7]]
