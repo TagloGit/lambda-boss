@@ -120,8 +120,12 @@ tests:
     expected: [[33560133, 0, 0, 3]]
 
   - name: pennies in billions
-    args: ["=4999999999.99", "={5000000000,0.5,0.2,0.05,0.02,0.01}", "=1"]
-    expected: [[0, 9999999999, 2, 1, 2, 0, 0]]
+    args: ["=1999999999.99", "={2000000000,0.5,0.2,0.05,0.02,0.01}", "=1"]
+    expected: [[0, 3999999999, 2, 1, 2, 0, 0]]
+
+  - name: pennies in too many billions is an error
+    args: ["=4999999999.99", "={0.5,0.2,0.05,0.02,0.01}"]
+    expected: -2146826246
 
   - name: a total one short of a very large unit
     args: ["=99999999999999", "={100000000000000,1}"]
@@ -155,8 +159,8 @@ tests:
     args: ["=1234567.1234567", "={100,1}", "=2"]
     expected: 0.1234567
 
-  - name: just under a unit is not rounded up
-    args: ["=5.9999999", "={1}"]
+  - name: short by more than a ten-thousandth of the smallest unit is not rounded up
+    args: ["=5.9998", "={1}"]
     expected: 5
 
   - name: a time difference turned into minutes
@@ -175,9 +179,9 @@ tests:
     args: ["=10000000.1-9999999.8", "={0.1,0.01}"]
     expected: [[3, 0]]
 
-  - name: a typed near miss is not rounded up
-    args: ["=4.999999", "={5,1}"]
-    expected: [[0, 4]]
+  - name: short by less than a ten-thousandth of the smallest unit reaches it
+    args: ["=4.99995", "={5,1}", "=1"]
+    expected: [[1, 0, 0]]
 
   - name: units turned into pence
     args: ["=110", "={1.1,0.55}*100"]
@@ -191,6 +195,14 @@ tests:
     args: ["=9999999999.99", "={1000000,1000}"]
     expected: [[9999, 999]]
 
-  - name: a typed near miss with 7 decimals is not rounded up
-    args: ["=59.9999999", "={60,1}"]
-    expected: [[0, 59]]
+  - name: the smallest unit sets the tolerance, not the largest
+    args: ["=59.99", "={60,0.01}"]
+    expected: [[0, 5999]]
+
+  - name: a date and time as days, hours, minutes and seconds
+    args: ["=DATE(2026,12,29)+TIME(17,20,45)", "=HSTACK(1,1/24,1/1440,1/86400)"]
+    expected: [[46385, 17, 20, 45]]
+
+  - name: a penny short with only large units is not rounded up
+    args: ["=1999.99", "={1000,500}", "=1"]
+    expected: [[1, 1, 499.99]]
