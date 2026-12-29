@@ -1,0 +1,252 @@
+tests:
+  - name: one letter back, wrapping past A
+    args: ["C", "=-3"]
+    expected: "Z"
+
+  - name: a shift that lands on Z gives Z, not @
+    args: ["Y", "=1"]
+    expected: "Z"
+
+  - name: a small letter that lands on z
+    args: ["a", "=-1"]
+    expected: "z"
+
+  - name: sentence keeps case, spaces and punctuation
+    args: ["Hello Dr. Falken! Would you", "=14"]
+    expected: "Vszzc Rf. Tozysb! Kcizr mci"
+
+  - name: shift over 26 wraps
+    args: ["Puzwljavy Ihfulz", "=-59"]
+    expected: "Inspector Baynes"
+
+  - name: shift of 26 changes nothing
+    args: ["Hi, Bob", "=26"]
+    expected: "Hi, Bob"
+
+  - name: shift of 0 changes nothing
+    args: ["Hi, Bob", "=0"]
+    expected: "Hi, Bob"
+
+  - name: text with no letters is unchanged
+    args: ["365 - 24!", "=5"]
+    expected: "365 - 24!"
+
+  - name: empty text
+    args: ["", "=5"]
+    expected: ""
+
+  - name: shift as text still counts as a number
+    args: ["ABC", "=\"2\""]
+    expected: "CDE"
+
+  - name: shift grows along the word (1x, 2x, 3x)
+    args: ["xskdtdgy", "=-3", "=-3"]
+    expected: "umbrella"
+
+  - name: growing shift, non-letters use no step
+    args: ["Czf qtop cv masbp.", "=-9", "=-9"]
+    expected: "The game is afoot."
+
+  - name: growing shift, every character uses a step
+    args: ["A-A A", "=1", "=1", "=", "=", "=", "=TRUE"]
+    expected: "B-D F"
+
+  - name: start at word length, one more per letter
+    args: ["PSI", "=-LEN(\"PSI\")", "=-1"]
+    expected: "MOD"
+
+  - name: a list, one shift per letter
+    args: ["Hello", "={5,10,15,20,25}"]
+    expected: "Moafn"
+
+  - name: a list as a column
+    args: ["Hello", "={5;10;15;20;25}"]
+    expected: "Moafn"
+
+  - name: a short list repeats
+    args: ["AAAAA", "={3,1}"]
+    expected: "DBDBD"
+
+  - name: a long list, the extra shifts are ignored
+    args: ["AB", "={1,2,3,4}"]
+    expected: "BD"
+
+  - name: list with a non-letter, letters only use up shifts
+    args: ["A A-A", "={1,2,3}"]
+    expected: "B C-D"
+
+  - name: list with a non-letter, every character uses one up
+    args: ["A A-A", "={1,2,3,4,5}", "=", "=", "=", "=", "=TRUE"]
+    expected: "B D-F"
+
+  - name: blank cells in a list of shifts are skipped
+    setup:
+      cells:
+        - address: "C3:D3"
+          values:
+            - [3, 1]
+      names:
+        - { name: "someShifts", refers_to: "C3:G3" }
+    args: ["AAAAA", "=someShifts"]
+    expected: "DBDBD"
+
+  - name: a blank shift cell is a shift of 0
+    setup:
+      cells:
+        - address: "C3"
+          values: 3
+      names:
+        - { name: "blankShift", refers_to: "D3" }
+    args: ["Abc", "=blankShift"]
+    expected: "Abc"
+
+  - name: shift read from a cell
+    setup:
+      cells:
+        - address: "C3"
+          values: -3
+      names:
+        - { name: "cellShift", refers_to: "C3" }
+    args: ["CWHVW", "=cellShift"]
+    expected: "ZTEST"
+
+  - name: all 26 shifts when shift is left out
+    args: ["AZ"]
+    expected: [["BA"], ["CB"], ["DC"], ["ED"], ["FE"], ["GF"], ["HG"], ["IH"], ["JI"], ["KJ"], ["LK"], ["ML"], ["NM"], ["ON"], ["PO"], ["QP"], ["RQ"], ["SR"], ["TS"], ["UT"], ["VU"], ["WV"], ["XW"], ["YX"], ["ZY"], ["AZ"]]
+
+  - name: all shifts of a column of texts, one row each
+    args: ["={\"ab\";\"C a\"}", "=", "=", "=", "ABC"]
+    expected: [["bc", "ca", "ab"], ["A b", "B c", "C a"]]
+
+  - name: all shifts of a row of texts, one column each
+    args: ["={\"ab\",\"C a\"}", "=", "=", "=", "ABC"]
+    expected: [["bc", "A b"], ["ca", "B c"], ["ab", "C a"]]
+
+  - name: no wrap with CODE and CHAR, every character moves
+    args: ["Hello Dr. Falken! Would you", "=5", "=", "=1"]
+    expected: "Mjqqt%Iw3%Kfqpjs&%\\tzqi%~tz"
+
+  - name: no wrap, a list, past code 127
+    args: ["Hello", "={5,10,15,20,25}", "=", "=1"]
+    expected: "Mo{\u20AC\u02C6"
+
+  - name: no wrap decodes a character past code 127
+    args: ["Mo{\u20AC\u02C6", "=-{5,10,15,20,25}", "=", "=1"]
+    expected: "Hello"
+
+  - name: no wrap, TRUE counts as 1
+    args: ["Az", "=1", "=", "=TRUE"]
+    expected: "B{"
+
+  - name: no wrap, CODE can't hold the character
+    args: ["\u14C7", "=-1", "=", "=1"]
+    expected: -2146826246
+
+  - name: no wrap with UNICODE and UNICHAR, plus a step
+    args: ["For", "=5249", "=2", "=2"]
+    expected: "\u14C7\u14F2\u14F7"
+
+  - name: all shifts need wrapping
+    args: ["ABC", "=", "=", "=1"]
+    expected: -2146826246
+
+  - name: 52-letter alphabet, a-z then A-Z
+    args: ["azZ b", "=1", "=", "=", "=VSTACK(ALPHABET(1),ALPHABET())"]
+    expected: "bAa c"
+
+  - name: 52-letter alphabet as one text, going back
+    args: ["bAa", "=-1", "=", "=", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+    expected: "azZ"
+
+  - name: another alphabet order, case kept, others unchanged
+    args: ["Bad cab!", "=1", "=", "=", "CAB"]
+    expected: "Cbd abc!"
+
+  - name: digits in the alphabet move too
+    args: ["A9 0", "=1", "=", "=", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"]
+    expected: "BA 1"
+
+  - name: two alphabets, read in the first and write in the second
+    args: ["cab", "=0", "=", "=", "={\"abc\";\"XYZ\"}", "=FALSE"]
+    expected: "ZXY"
+
+  - name: two alphabets with a shift and a running list over every character
+    args: ["a1a1a", "={0,1,1,2,2}", "=", "=", "={\"abc\";\"XYZ\"}", "=FALSE", "=TRUE"]
+    expected: "X1Y1Z"
+
+  - name: two alphabets write in the second one's case unless told to keep
+    args: ["cab", "=0", "=", "=", "={\"abc\";\"XYZ\"}"]
+    expected: "ZXY"
+
+  - name: two alphabets, case kept on request
+    args: ["Cab", "=0", "=", "=", "={\"abc\";\"XYZ\"}", "=TRUE"]
+    expected: "Zxy"
+
+  - name: two alphabets as a two-column table
+    args: ["cab!", "=0", "=", "=", "={\"a\",\"X\";\"b\",\"Y\";\"c\",\"Z\"}"]
+    expected: "ZXY!"
+
+  - name: two alphabets as a two-row table
+    args: ["cab!", "=1", "=", "=", "={\"a\",\"b\",\"c\";\"X\",\"Y\",\"Z\"}"]
+    expected: "XYZ!"
+
+  - name: texts and shifts of the same shape could mean either, so an error
+    args: ["={\"abc\";\"xyz\"}", "={1;2}"]
+    expected: -2146826246
+
+  - name: two alphabets of different lengths
+    args: ["cab", "=0", "=", "=", "={\"abc\";\"WXYZ\"}"]
+    expected: -2146826246
+
+  - name: case not kept gives capitals
+    args: ["Hello you", "=1", "=", "=", "=", "=FALSE"]
+    expected: "IFMMP ZPV"
+
+  - name: accents and emoji are left alone
+    args: ["a\u00E9b \U0001F44D\U0001F3FD z", "=1"]
+    expected: "b\u00E9c \U0001F44D\U0001F3FD a"
+
+  - name: column of texts lifts
+    args: ["={\"abc\";\"\";\"xyz\"}", "=1"]
+    expected: [["bcd"], [""], ["yza"]]
+
+  - name: row of texts lifts, with a list
+    args: ["={\"ab\",\"z z\"}", "={1,2,3}"]
+    expected: [["bd", "a b"]]
+
+  - name: 1x1 array input behaves as scalar
+    args: ["=CHOOSEROWS({\"abc\";\"zz\"},1)", "=1"]
+    expected: "bcd"
+
+  - name: 1x1 array shift behaves as scalar
+    args: ["abc", "=CHOOSEROWS({1;2},1)"]
+    expected: "bcd"
+
+  - name: an error in the shift shows
+    args: ["abc", "=NA()"]
+    expected: -2146826246
+
+  - name: texts, shifts and a two-text alphabet from cells
+    setup:
+      cells:
+        - address: "D5:D7"
+          values:
+            - ["ab"]
+            - [""]
+            - ["c-a"]
+        - address: "F5:G5"
+          values:
+            - ["abc", "XYZ"]
+        - address: "F6:G6"
+          values:
+            - [1, 0]
+      names:
+        - { name: "someTexts", refers_to: "D5:D7" }
+        - { name: "twoRings", refers_to: "F5:G5" }
+        - { name: "someShifts", refers_to: "F6:G6" }
+    args: ["=someTexts", "=someShifts", "=", "=", "=twoRings", "=FALSE"]
+    expected: [["YY"], [""], ["X-X"]]
+
+  - name: a number is treated as text
+    args: ["=365", "=1"]
+    expected: "365"

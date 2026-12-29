@@ -1,0 +1,104 @@
+tests:
+  - name: three coins, one not used
+    args: ["=1589", "={63,17,1}"]
+    expected: [[25, 0, 14]]
+
+  - name: something left over is dropped by default
+    args: ["=530", "={57,56,12}"]
+    expected: [[9, 0, 1]]
+
+  - name: units given smallest first, counts in that order
+    args: ["=1589", "={1,17,63}"]
+    expected: [[14, 0, 25]]
+
+  - name: units in a column
+    args: ["=86", "={10;5;1}"]
+    expected: [[8], [1], [1]]
+
+  - name: total smaller than every unit
+    args: ["=3", "={10,5}"]
+    expected: [[0, 0]]
+
+  - name: decimals without float drift
+    args: ["=0.3", "={0.1,0.2}"]
+    expected: [[1, 1]]
+
+  - name: tenths
+    args: ["=0.7", "={0.1}"]
+    expected: 7
+
+  - name: coins in pounds
+    args: ["=4.35", "={2,1,0.5,0.2,0.1,0.05,0.02,0.01}"]
+    expected: [[2, 0, 0, 1, 1, 1, 0, 0]]
+
+  - name: plates on one side of the bar
+    args: ["=(182.5-25)/2", "={25;20;15;10;5;2.5;1.25}"]
+    expected: [[3], [0], [0], [0], [0], [1], [1]]
+
+  - name: greedy is not the fewest
+    args: ["=6", "={4,3,1}"]
+    expected: [[1, 0, 2]]
+
+  - name: a repeated unit is only used once
+    args: ["=11", "={5,5,1}"]
+    expected: [[2, 0, 1]]
+
+  - name: zero units count 0
+    args: ["=7", "={5,0,1}"]
+    expected: [[1, 0, 2]]
+
+  - name: zero total
+    args: ["=0", "={5,1}"]
+    expected: [[0, 0]]
+
+  - name: negative total takes nothing
+    args: ["=-7", "={5,1}"]
+    expected: [[0, 0]]
+
+  - name: left over added at the end of a row
+    args: ["=530", "={57,56,12}", "=1"]
+    expected: [[9, 0, 1, 5]]
+
+  - name: left over added at the end of a column, decimals
+    args: ["=1.37", "={0.5;0.1}", "=1"]
+    expected: [[2], [3], [0.07]]
+
+  - name: only the left over
+    args: ["=530", "={57,56,12}", "=2"]
+    expected: 5
+
+  - name: column of totals, one row each
+    args: ["={86;7;-3}", "={10,5,1}"]
+    expected: [[8, 1, 1], [0, 1, 2], [0, 0, 0]]
+
+  - name: column of totals, units in a column
+    args: ["={86;7}", "={1;5;10}"]
+    expected: [[1, 1, 8], [2, 1, 0]]
+
+  - name: row of totals, one column each
+    args: ["={86,7}", "={10,5,1}"]
+    expected: [[8, 0], [1, 1], [1, 2]]
+
+  - name: column of totals, left over only
+    args: ["={86;7}", "={10,5}", "=2"]
+    expected: [[1], [2]]
+
+  - name: 1x1 array total behaves as scalar
+    args: ["=CHOOSEROWS({86;7},1)", "={10,5,1}"]
+    expected: [[8, 1, 1]]
+
+  - name: text in the units shows as an error
+    args: ["=7", "={5,\"x\"}"]
+    expected: -2146826273
+
+  - name: units and total as text, as TEXTSPLIT gives them
+    args: ["86", "=TEXTSPLIT(\"10,5,1\",\",\")"]
+    expected: [[8, 1, 1]]
+
+  - name: a total one short of a huge unit
+    args: ["=4999999999", "={5000000000,1}", "=1"]
+    expected: [[0, 4999999999, 0]]
+
+  - name: a large total in pennies
+    args: ["=123456789.35", "={0.05,0.01}"]
+    expected: [[2469135787, 0]]

@@ -1,0 +1,42 @@
+/*  FUNCTION NAME:      GREEDYSPLIT
+    DESCRIPTION:*//**Splits a total into units, taking as many of the largest as fit, then the next: change from coins, plates on a bar. Returns how many of each.*/
+/*  RETURNS:            array: how many of each unit, in the order and direction the units were given. Several totals give one row (or column) each
+    PARAMETERS:
+        total           (Required) The amount to split. Also accepts a column of totals (one row of counts each) or a row of totals (one column each). Zero or negative takes nothing.
+        units           (Required) The unit sizes, a row or a column, in any order: they are sorted inside, and the counts come back in your order. Decimals are fine (rounded at 9 places, so no float drift). Blank or zero units count 0.
+        left_over       (Optional) (0) counts only [default], (1) counts with what is left over added at the end, (2) only what is left over.
+    EXAMPLE:            =GREEDYSPLIT(1589, {63,17,1}) -> {25,0,14}
+    NOTE:               As text: =TEXTJOIN(",", , GREEDYSPLIT(86, {10,5,1}) & {"A","B","C"}) -> "8A,1B,1C"
+    NOTE:               Greedy is not always the fewest pieces: 6 from {4,3,1} gives 1,0,2 (three pieces) where 3+3 is two. It is the fewest for ordinary coins and plates.
+    REVISIONS:          Date        Developer   Description
+                        2026-12-29  Claude      Initial version (lambda-boss#571)
+*/
+GREEDYSPLIT = LAMBDA(
+//  Parameter Declarations
+    [total],
+    [units],
+    [left_over],
+    LET(
+    //  Check inputs
+        mode, IF(ISOMITTED(left_over), 0, N(left_over)),
+        sizes, --TOCOL(units),
+        n, ROWS(sizes),
+        amounts, --TOCOL(total),
+        m, ROWS(amounts),
+    //  Procedure: state = what is left, a spare column, then the count of each unit, largest first
+        order, SORTBY(SEQUENCE(n), sizes, -1),
+        state, REDUCE(IF({1,0}, amounts, 0), order, LAMBDA(acc, i,
+                  LET(size, INDEX(sizes, i, 1),
+                      remaining, INDEX(acc, SEQUENCE(m), 1),
+                      fits, IF(size > 0, IF(remaining > 0, INT(ROUND(remaining / IF(size > 0, size, 1), 9)), 0), 0 * remaining),
+                      taken, fits - (fits * size > remaining * (1 + 1E-13) + 1E-9) * (fits > 0),
+                      HSTACK(ROUND(remaining - taken * size, 9), DROP(acc, , 1), taken)))),
+        rest, TAKE(state, , 1),
+        counts, INDEX(state, SEQUENCE(m), 2 + XMATCH(SEQUENCE(1, n), order)),
+        full, SWITCH(mode, 1, HSTACK(counts, rest), 2, rest, counts),
+        isDown, IF(m = 1, COLUMNS(units) = 1, COLUMNS(total) > 1),
+        turned, IF(isDown, TRANSPOSE(full), full),
+        result, IF(ROWS(turned) * COLUMNS(turned) = 1, INDEX(turned, 1, 1), turned),
+        result
+)
+);
