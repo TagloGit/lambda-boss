@@ -206,3 +206,11 @@ tests:
   - name: a penny short with only large units is not rounded up
     args: ["=1999.99", "={1000,500}", "=1"]
     expected: [[1, 1, 499.99]]
+
+  - name: a penny short of a thousand
+    args: ["=999.99", "={1000,500,200}", "=1"]
+    expected: [[0, 1, 2, 99.99]]
+
+  - name: a penny short of three hundred
+    args: ["=299.99", "={200,100}", "=1"]
+    expected: [[1, 0, 99.99]]
