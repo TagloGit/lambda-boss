@@ -44,9 +44,9 @@ EXPANDFRONTIER = LAMBDA(
                    IF(depth <= 0, NA(),
                       self(self, VSTACK(visited, HSTACK(fresh, EXPAND(hop + 1, ROWS(fresh), 1, hop + 1))),
                            fresh, depth - 1, hop + 1, hopsLeft - 1)))))),
-        // Cost mode. links: one node's neighbours as {node, hop, total}, or 0 when it has none.
+        // Cost mode. stepsOut: one node's neighbours as {node, hop, total}, or 0 when it has none.
         // Only #N/A and #CALC! mean "none"; any other error, or a bad cost, is returned.
-        links, LAMBDA(raw, hop, sofar, LET(
+        stepsOut, LAMBDA(raw, hop, sofar, LET(
                 nCols, IFERROR(COLUMNS(raw), 1),
                 IF(nCols = 2, LET(
                     to, TAKE(raw, , 1),
@@ -58,30 +58,31 @@ EXPANDFRONTIER = LAMBDA(
                 IF(IFERROR(ROWS(raw), 1) * nCols > 1, #VALUE!, LET(
                     one, INDEX(raw, 1, 1),
                     IF(ISERROR(one), IF(OR(ERROR.TYPE(one) = {7,14}), 0, one), IF(one = "", 0, #VALUE!))))))),
-        // pool is sorted by total then hop, so a node's first row is its best, and a row carrying
-        // this round's hop number is there only because it is new or strictly cheaper.
+        // Each round keeps the cheapest find per node, if it is new or strictly cheaper than before,
+        // and only those are expanded next. Only this round's finds are searched for repeats.
         costRec, LAMBDA(self, best, frontier, depth, hop, hopsLeft,
                 IF(hopsLeft = 0, best, LET(
                 found, REDUCE(TAKE(best, 1), SEQUENCE(ROWS(frontier)), LAMBDA(acc, i, LET(
-                    new, links(getNext(INDEX(frontier, i, 1)), hop + 1, INDEX(frontier, i, 3)),
+                    new, stepsOut(getNext(INDEX(frontier, i, 1)), hop + 1, INDEX(frontier, i, 3)),
                     IF(ISERROR(SUM(TAKE(new, , -1))), VSTACK(acc, HSTACK("", 0, SUM(TAKE(new, , -1)))),
                        IF(COLUMNS(new) = 1, acc, VSTACK(acc, new)))))),
                 bad, SUM(TAKE(found, , -1)),
                 IF(ISERROR(bad), bad, LET(
-                pool, SORT(VSTACK(best, found), {3, 2}),
-                keys, TAKE(pool, , 1),
-                kept, FILTER(pool, XMATCH(keys, keys) = SEQUENCE(ROWS(keys))),
-                changed, FILTER(kept, CHOOSECOLS(kept, 2) = hop + 1, 0),
-                IF(COLUMNS(changed) = 1, kept,
+                finds, SORT(found, 3),
+                keys, TAKE(finds, , 1),
+                known, XLOOKUP(keys, TAKE(best, , 1), TAKE(best, , -1), 9.9E+307),
+                changed, FILTER(finds, (XMATCH(keys, keys) = SEQUENCE(ROWS(keys))) * (TAKE(finds, , -1) < known), 0),
+                IF(COLUMNS(changed) = 1, best,
                    IF(depth <= 0, NA(),
-                      self(self, kept, changed, depth - 1, hop + 1, hopsLeft - 1)))))))),
+                      self(self, VSTACK(FILTER(best, ISNA(XMATCH(TAKE(best, , 1), TAKE(changed, , 1)))), changed),
+                           changed, depth - 1, hop + 1, hopsLeft - 1)))))))),
         costMode, IF(ISOMITTED(with_cost), FALSE, with_cost),
         seedCol, UNIQUE(TOCOL(seeds)),
         hopLimit, IF(ISOMITTED(max_hops), -1, MAX(0, INT(max_hops))),
         depthLimit, IF(ISOMITTED(max_depth), 1000, max_depth),
         start, HSTACK(seedCol, EXPAND(0, ROWS(seedCol), 1, 0)),
         startCost, HSTACK(start, EXPAND(0, ROWS(seedCol), 1, 0)),
-        reached, IF(costMode, costRec(costRec, startCost, startCost, depthLimit, 0, hopLimit),
+        reached, IF(costMode, SORT(costRec(costRec, startCost, startCost, depthLimit, 0, hopLimit), {3, 2}),
                     rec(rec, start, seedCol, depthLimit, 0, hopLimit)),
         keepSeeds, IF(ISOMITTED(include_seeds), TRUE, include_seeds),
         kept, IF(keepSeeds, reached,
