@@ -92,3 +92,118 @@ tests:
   - name: "R4 v3 L8 game 50 (Sedge, Green, 3): 15 - max_hops"
     args: ["Sedge", '=LAMBDA(node, FILTER({"Spruce";"Sedge";"Reed";"Tansy";"Oak";"Hazel";"Larch";"Rowan";"Oak";"Holly";"Alder";"Rush";"Tansy";"Beech";"Rush";"Spruce";"Thorn";"Spruce";"Larch";"Laurel";"Ivy";"Beech";"Rush";"Beech";"Beech";"Vetch";"Juniper";"Tansy";"Fern";"Spruce";"Linden";"Linden";"Linden";"Vetch";"Willow";"Maple";"Ivy";"Willow";"Sedge";"Larch";"Fern";"Alder";"Clover";"Rush";"Aspen";"Alder";"Maple";"Linden";"Linden";"Maple";"Laurel";"Broom";"Clover";"Fern";"Linden";"Reed";"Broom";"Maple";"Furze";"Briar";"Larch";"Alder";"Aspen";"Oak";"Birch";"Holly";"Linden";"Moss";"Briar";"Alder";"Thorn";"Moss"}, ({"Cedar";"Rowan";"Spruce";"Poplar";"Hazel";"Moss";"Alder";"Fern";"Poplar";"Rush";"Hazel";"Beech";"Laurel";"Thistle";"Hazel";"Juniper";"Hazel";"Gorse";"Tansy";"Rowan";"Sedge";"Sedge";"Thorn";"Tansy";"Maple";"Larch";"Briar";"Alder";"Linden";"Heath";"Holly";"Vetch";"Ivy";"Holly";"Rowan";"Poplar";"Heath";"Poplar";"Maple";"Moss";"Rush";"Sedge";"Heath";"Aspen";"Moss";"Juniper";"Beech";"Poplar";"Cedar";"Aspen";"Hazel";"Willow";"Birch";"Oak";"Oak";"Willow";"Rush";"Furze";"Elder";"Bracken";"Vetch";"Reed";"Spruce";"Moss";"Willow";"Alder";"Laurel";"Linden";"Fern";"Broom";"Ivy";"Larch"}=node)*({"Blue";"Red";"Green";"Blue";"Blue";"Blue";"Green";"Red";"Red";"Black";"Black";"Blue";"Red";"Blue";"Red";"Green";"Green";"Red";"Blue";"Black";"Blue";"Blue";"Red";"Blue";"Red";"Green";"Green";"Blue";"Blue";"Green";"Blue";"Blue";"Blue";"Blue";"Black";"Green";"Black";"Blue";"Green";"Blue";"Green";"Red";"Black";"Red";"Blue";"Green";"Red";"Black";"Green";"Blue";"Blue";"Blue";"Black";"Blue";"Red";"Blue";"Blue";"Green";"Blue";"Green";"Red";"Red";"Blue";"Green";"Red";"Black";"Black";"Blue";"Black";"Black";"Red";"Blue"}<>"Green"), ""))', "=", "=", "=3"]
     expected: [["Sedge"], ["Ivy"], ["Beech"], ["Alder"], ["Linden"], ["Thorn"], ["Rush"], ["Maple"], ["Tansy"], ["Holly"], ["Fern"], ["Moss"], ["Broom"], ["Larch"], ["Vetch"]]
+
+  # with_cost (#575 trial). Links in NET: A->B 5, A->C 9, B->C 1, C->D 2, D->A 1, E->A 1
+  - name: "with_cost takes the cheaper longer way"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: [["A", 0], ["B", 5], ["C", 6], ["D", 8]]
+
+  - name: "with_cost and with_hops gives node, hops, total"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=', '=', '=TRUE', '=TRUE']
+    expected: [["A", 0, 0], ["B", 1, 5], ["C", 2, 6], ["D", 3, 8]]
+
+  - name: "with_cost with max_hops is the cheapest within that many steps"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=', '=1', '=', '=TRUE']
+    expected: [["A", 0], ["B", 5], ["C", 9]]
+
+  - name: "with_cost max_hops 0 is the seeds"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=', '=0', '=', '=TRUE']
+    expected: [["A", 0]]
+
+  - name: "with_cost include_seeds FALSE"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=FALSE', '=', '=', '=', '=TRUE']
+    expected: [["B", 5], ["C", 6], ["D", 8]]
+
+  - name: "with_cost include_seeds FALSE with nothing reached"
+    args: ['Z', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=FALSE', '=', '=', '=', '=TRUE']
+    expected: ""
+
+  - name: "with_cost unreachable nodes are absent"
+    args: ['B', '=LAMBDA(n, FILTER(HSTACK({"C";"B"}, {1;1}), {"B";"E"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: [["B", 0], ["C", 1]]
+
+  - name: "with_cost several seeds, nearest seed counts"
+    args: ['={"E";"B"}', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: [["E", 0], ["B", 0], ["A", 1], ["C", 1], ["D", 3]]
+
+  - name: "with_cost max_depth guard returns NA"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C";"C";"D";"A";"A"}, {5;9;1;2;1;1}), {"A";"A";"B";"C";"D";"E"}=n, ""))', '=', '=1', '=', '=', '=TRUE']
+    expected: -2146826246
+
+  - name: "with_cost endless network returns NA, not a partial answer"
+    args: ['=1', '=LAMBDA(n, HSTACK(n+1, 1))', '=', '=20', '=', '=', '=TRUE']
+    expected: -2146826246
+
+  - name: "with_cost zero-cost links and a zero-cost loop"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"A";"C";"A"}, {0;0;0;0}), {"A";"B";"B";"A"}=n, ""))', '=', '=', '=', '=TRUE', '=TRUE']
+    expected: [["A", 0, 0], ["B", 1, 0], ["C", 2, 0]]
+
+  - name: "with_cost decimals and numeric nodes"
+    args: ['=1', '=LAMBDA(n, FILTER(HSTACK({2;3;3}, {0.5;2;0.25}), {1;1;2}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: [[1, 0], [2, 0.5], [3, 0.75]]
+
+  - name: "with_cost parallel links keep the cheaper"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"B"}, {7;4}), {"A";"A"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: [["A", 0], ["B", 4]]
+
+  - name: "with_cost a node made cheaper later is expanded again"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"D";"B";"C";"D";"E"}, {10;1;1;1;1}), {"A";"A";"B";"C";"D"}=n, ""))', '=', '=', '=', '=TRUE', '=TRUE']
+    expected: [["A", 0, 0], ["B", 1, 1], ["C", 2, 2], ["D", 3, 3], ["E", 4, 4]]
+
+  - name: "with_cost negative cost is NUM"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C"}, {5;-1}), {"A";"B"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826252
+
+  - name: "with_cost text cost is VALUE"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C"}, {"5";"1"}), {"A";"B"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826273
+
+  - name: "with_cost empty-text cost is VALUE"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C"}, {5;""}), {"A";"A"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826273
+
+  - name: "with_cost blank cost cell is VALUE"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK(H1:H2, I1:I2), G1:G2=n, ""))', '=', '=', '=', '=', '=TRUE']
+    setup:
+      cells:
+        - address: G1:H2
+          values: [["A", "B"], ["A", "C"]]
+        - address: I1
+          values: 5
+    expected: -2146826273
+
+  - name: "with_cost blank neighbour cell is no link"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK(H1:H2, I1:I2), G1:G2=n, ""))', '=', '=', '=', '=', '=TRUE']
+    setup:
+      cells:
+        - address: G1:G2
+          values: [["A"], ["A"]]
+        - address: H1
+          values: "B"
+        - address: I1:I2
+          values: [[5], [3]]
+    expected: [["A", 0], ["B", 5]]
+
+  - name: "with_cost error in the cost column is VALUE"
+    args: ['A', '=LAMBDA(n, FILTER(HSTACK({"B";"C"}, {5;#N/A}), {"A";"A"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826273
+
+  - name: "with_cost one constant against several neighbours is VALUE, not a dropped link"
+    args: ['A', '=LAMBDA(n, IF(n="A", HSTACK({"B";"C"}, 1), ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826273
+
+  - name: "with_cost getNext without a cost column is VALUE"
+    args: ['A', '=LAMBDA(n, FILTER({"B";"C";"D"}, {"A";"A";"C"}=n, ""))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826273
+
+  - name: "with_cost NA and CALC from getNext mean no neighbours"
+    args: ['A', '=LAMBDA(n, IF(n="A", {"B",2;"C",3}, IF(n="B", NA(), FILTER({"A",1}, FALSE))))', '=', '=', '=', '=', '=TRUE']
+    expected: [["A", 0], ["B", 2], ["C", 3]]
+
+  - name: "with_cost any other error from getNext is returned"
+    args: ['A', '=LAMBDA(n, IF(n="A", {"B",2;"C",3}, 1/0))', '=', '=', '=', '=', '=TRUE']
+    expected: -2146826281
+
+  - name: "with_cost FALSE is the plain column"
+    args: ['A', '=LAMBDA(n, FILTER({"B";"C";"D"}, {"A";"A";"C"}=n, ""))', '=', '=', '=', '=', '=FALSE']
+    expected: [["A"], ["B"], ["C"], ["D"]]

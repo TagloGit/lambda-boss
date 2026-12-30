@@ -8,11 +8,14 @@
         max_depth       (Optional) Runaway guard, NOT a step limit: default 1000; returns #N/A if nodes are still being found after this many expansions. For "at most N steps" use max_hops.
         max_hops        (Optional) Hop limit: stops after N hops and returns the nodes reached within N, with no #N/A (while N <= max_depth). Use this for "at most N steps/trails/moves". 0, a blank cell or a negative = seeds only.
         with_hops       (Optional) Default FALSE. TRUE returns two columns: node, and its fewest hops from a seed (seeds 0).
+        with_cost       (Optional) Default FALSE. TRUE finds the cheapest route to each node: getNext must then return two columns, neighbour and cost of that step (e.g. FILTER(HSTACK(to, cost), from=node, "")). Returns two columns, node and cheapest total from a seed (seeds 0), cheapest first; with_hops TRUE as well gives node, hops, total. Costs must be numbers of 0 or more: a negative cost gives #NUM!; a missing or text cost, or a result that is not two columns, gives #VALUE!. Links are one-way: list both directions for a two-way link. To rule a link out, leave it out or blank its neighbour. max_hops N gives the cheapest total using at most N steps.
     EXAMPLE:            =EXPANDFRONTIER("A", LAMBDA(node, FILTER({"B";"C";"D"}, {"A";"A";"C"}=node, ""))) -> {A;B;C;D}
+                        =EXPANDFRONTIER("A", LAMBDA(node, FILTER(HSTACK({"B";"C";"C"}, {5;9;1}), {"A";"A";"B"}=node, "")), , , , , TRUE) -> {"A",0;"B",5;"C",6}
     REVISIONS:          Date        Developer   Description
                         2026-07-22  Claude      Initial version
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
                         2026-11-18  Claude      max_hops (hop limit, no #N/A) and with_hops (each node's hop count); max_depth unchanged (#494)
+                        2026-12-30  Claude      TRIAL with_cost: cheapest total per node (#575)
 */
 EXPANDFRONTIER = LAMBDA(
 //  Parameter Declarations
@@ -22,6 +25,7 @@ EXPANDFRONTIER = LAMBDA(
     [max_depth],
     [max_hops],
     [with_hops],
+    [with_cost],
     LET(
     //  Procedure
         norm, LAMBDA(node, LET(
@@ -40,14 +44,53 @@ EXPANDFRONTIER = LAMBDA(
                    IF(depth <= 0, NA(),
                       self(self, VSTACK(visited, HSTACK(fresh, EXPAND(hop + 1, ROWS(fresh), 1, hop + 1))),
                            fresh, depth - 1, hop + 1, hopsLeft - 1)))))),
+        // Cost mode. links: one node's neighbours as {node, hop, total}, or 0 when it has none.
+        // Only #N/A and #CALC! mean "none"; any other error, or a bad cost, is returned.
+        links, LAMBDA(raw, hop, sofar, LET(
+                nCols, IFERROR(COLUMNS(raw), 1),
+                IF(nCols = 2, LET(
+                    to, TAKE(raw, , 1),
+                    cost, TAKE(raw, , -1),
+                    errNo, IFNA(ERROR.TYPE(to), 0),
+                    total, IF(ISNUMBER(cost), IF(cost < 0, #NUM!, sofar + cost), #VALUE!),
+                    FILTER(HSTACK(to, EXPAND(hop, ROWS(to), 1, hop), total),
+                           IF((errNo = 7) + (errNo = 14), FALSE, to <> ""), 0)),
+                IF(IFERROR(ROWS(raw), 1) * nCols > 1, #VALUE!, LET(
+                    one, INDEX(raw, 1, 1),
+                    IF(ISERROR(one), IF(OR(ERROR.TYPE(one) = {7,14}), 0, one), IF(one = "", 0, #VALUE!))))))),
+        // pool is sorted by total then hop, so a node's first row is its best, and a row carrying
+        // this round's hop number is there only because it is new or strictly cheaper.
+        costRec, LAMBDA(self, best, frontier, depth, hop, hopsLeft,
+                IF(hopsLeft = 0, best, LET(
+                found, REDUCE(TAKE(best, 1), SEQUENCE(ROWS(frontier)), LAMBDA(acc, i, LET(
+                    new, links(getNext(INDEX(frontier, i, 1)), hop + 1, INDEX(frontier, i, 3)),
+                    IF(ISERROR(SUM(TAKE(new, , -1))), VSTACK(acc, HSTACK("", 0, SUM(TAKE(new, , -1)))),
+                       IF(COLUMNS(new) = 1, acc, VSTACK(acc, new)))))),
+                bad, SUM(TAKE(found, , -1)),
+                IF(ISERROR(bad), bad, LET(
+                pool, SORT(VSTACK(best, found), {3, 2}),
+                keys, TAKE(pool, , 1),
+                kept, FILTER(pool, XMATCH(keys, keys) = SEQUENCE(ROWS(keys))),
+                changed, FILTER(kept, CHOOSECOLS(kept, 2) = hop + 1, 0),
+                IF(COLUMNS(changed) = 1, kept,
+                   IF(depth <= 0, NA(),
+                      self(self, kept, changed, depth - 1, hop + 1, hopsLeft - 1)))))))),
+        costMode, IF(ISOMITTED(with_cost), FALSE, with_cost),
         seedCol, UNIQUE(TOCOL(seeds)),
         hopLimit, IF(ISOMITTED(max_hops), -1, MAX(0, INT(max_hops))),
-        reached, rec(rec, HSTACK(seedCol, EXPAND(0, ROWS(seedCol), 1, 0)), seedCol,
-                     IF(ISOMITTED(max_depth), 1000, max_depth), 0, hopLimit),
+        depthLimit, IF(ISOMITTED(max_depth), 1000, max_depth),
+        start, HSTACK(seedCol, EXPAND(0, ROWS(seedCol), 1, 0)),
+        startCost, HSTACK(start, EXPAND(0, ROWS(seedCol), 1, 0)),
+        reached, IF(costMode, costRec(costRec, startCost, startCost, depthLimit, 0, hopLimit),
+                    rec(rec, start, seedCol, depthLimit, 0, hopLimit)),
         keepSeeds, IF(ISOMITTED(include_seeds), TRUE, include_seeds),
         kept, IF(keepSeeds, reached,
                  FILTER(reached, ISNA(XMATCH(TAKE(reached, , 1), seedCol)), "")),
-        result, IF(IF(ISOMITTED(with_hops), FALSE, with_hops), kept, TAKE(kept, , 1)),
+        hopsToo, IF(ISOMITTED(with_hops), FALSE, with_hops),
+        result, IF(costMode,
+                   IF(ISERROR(ROWS(reached)), reached,
+                      IF(hopsToo + (COLUMNS(kept) = 1), kept, CHOOSECOLS(kept, 1, 3))),
+                   IF(hopsToo, kept, TAKE(kept, , 1))),
         result
 )
 );
