@@ -110,16 +110,23 @@ public sealed class TakenNames
             }
         });
 
-        Try("Tables", () =>
+        Try("Sheets", () =>
         {
             dynamic sheets = workbook.Worksheets;
             var count = (int)sheets.Count;
             for (var i = 1; i <= count; i++)
             {
-                dynamic tables = sheets.Item(i).ListObjects;
-                var tableCount = (int)tables.Count;
-                for (var t = 1; t <= tableCount; t++)
-                    names.AddTable((string)tables.Item(t).Name);
+                var index = i;
+                Try($"Sheet#{index}", () =>
+                {
+                    dynamic tables = sheets.Item(index).ListObjects;
+                    var tableCount = (int)tables.Count;
+                    for (var t = 1; t <= tableCount; t++)
+                    {
+                        var table = t;
+                        Try($"Sheet#{index}/Table#{table}", () => names.AddTable((string)tables.Item(table).Name));
+                    }
+                });
             }
         });
 

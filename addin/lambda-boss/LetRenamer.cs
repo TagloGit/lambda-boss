@@ -98,6 +98,34 @@ internal static class LetRenamer
     }
 
     /// <summary>
+    ///     Renames the uses in <paramref name="text" />, one value or the body of a LET, of names that
+    ///     LET binds. An inner LET or LAMBDA that binds the same name keeps its own, and a built-in
+    ///     function is never a use. Text that can't be parsed gets the token rename instead.
+    /// </summary>
+    internal static string RenameUses(string text, IReadOnlyDictionary<string, string> renames)
+    {
+        if (renames.Count == 0) return text;
+        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, newName) in renames) byName[name] = newName;
+
+        // In a LET that binds the names, so a cell-like one (x1) resolves too.
+        var head = "LET(" + string.Concat(byName.Keys.Select(k => k + ",0,"));
+        var scopes = FormulaScopes.TryAnalyze(head + text + ")");
+        if (scopes == null) return LetToLambdaBuilder.ApplyRenames(text, renames);
+
+        var result = text;
+        foreach (var use in scopes.Uses.OrderByDescending(u => u.NameStart))
+        {
+            if (use.Binding == null || use.Binding.Binder != scopes.Ast.Root) continue;
+            if (use.IsCall && ExcelFunctions.IsNative(use.Name)) continue;
+            var start = use.NameStart - head.Length;
+            result = result.Remove(start, use.Name.Length).Insert(start, byName[use.Name]);
+        }
+
+        return result;
+    }
+
+    /// <summary>
     ///     Why renaming <paramref name="binding" /> to <paramref name="newName" /> is refused, or null:
     ///     the name is invalid or cell-like or holds a <c>.</c>; it is a native function or a library LAMBDA; another
     ///     LET name or LAMBDA parameter of that name is in scope at the binding or at any of its uses

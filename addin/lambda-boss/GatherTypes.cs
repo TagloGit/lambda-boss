@@ -121,6 +121,9 @@ public sealed record CellRef(string Sheet, int Column, int Row, string? External
             return true;
         if (char.IsDigit(name[0]))
             return true;
+        // Excel refuses =TRUE!A1.
+        if (name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || name.Equals("FALSE", StringComparison.OrdinalIgnoreCase))
+            return true;
         foreach (var c in name)
             if (!char.IsLetterOrDigit(c) && c != '_' && c != '.')
                 return true;

@@ -871,7 +871,9 @@ public partial class GatherWindow
     ///     <see cref="RecomputeForNameOnly" /> already gates on
     ///     all-valid, but this filter also protects unrelated
     ///     Include/Role <see cref="Recompute" /> calls when one row
-    ///     happens to be mid-edit.
+    ///     happens to be mid-edit. A reserved name (#578) does go through: the engine
+    ///     suffixes it, and the row keeps showing the typed text and blocks Save
+    ///     for as long as the name stays reserved.
     /// </summary>
     private List<RowState> BuildRowStates()
     {
@@ -886,7 +888,7 @@ public partial class GatherWindow
                 roleOverride = o;
             string? nameOverride = null;
             if (_nameOverrides.TryGetValue(vm.Source, out var n)
-                && GatherNameValidator.Problem(n, _result.ReservedNames) == null)
+                && GatherNameValidator.IsCanonical(n))
                 nameOverride = n;
             states.Add(new RowState(vm.Source, vm.Include, roleOverride, nameOverride));
         }

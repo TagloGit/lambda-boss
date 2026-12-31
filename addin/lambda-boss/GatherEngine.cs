@@ -964,6 +964,9 @@ public static class GatherEngine
             foreach (var use in scopes.FreeUses)
                 if (use.Qualifier == null)
                     reserved.Add(use.Name);
+            // A variable `b` wins over the column in B:B, and `sum` over the SUM in BYROW(r, SUM).
+            reserved.UnionWith(scopes.BareColumns);
+            reserved.UnionWith(scopes.BareFunctions);
             var spliced = IsPureLetFormula(formula!) ? scopes.Ast.Root : null;
             foreach (var binding in scopes.Bindings)
                 if (binding.Binder != spliced)
@@ -1883,7 +1886,7 @@ public static class GatherEngine
             // Apply inner renames first so a later cell-rewrite that
             // produces a token coincidentally matching an inner name isn't
             // captured by the rename pass.
-            var rhs = LetToLambdaBuilder.ApplyRenames(binding.RhsText, innerRenames);
+            var rhs = LetRenamer.RenameUses(binding.RhsText, innerRenames);
             rhs = CellRefExtractor.Rewrite(rhs, defaultSheet, nameByRef);
 
             // Alias elimination: if the rewritten RHS is exactly an
@@ -1917,7 +1920,7 @@ public static class GatherEngine
             innerRows.Add(new BindingRow(hostCell, role, finalName, rhs, IsExpansion: true));
         }
 
-        var body = LetToLambdaBuilder.ApplyRenames(parsed.Body, innerRenames);
+        var body = LetRenamer.RenameUses(parsed.Body, innerRenames);
         body = CellRefExtractor.Rewrite(body, defaultSheet, nameByRef);
 
         return (innerRows, body);

@@ -212,6 +212,41 @@ public class GatherNameClashTests
         Assert.Equal(new[] { "Price_2" }, Names(r));
     }
 
+    [Theory]
+    // Ends a sheet range, or is called in another case: still the variable.
+    [InlineData("=LET(last,INDEX(Data!A:A,5),SUM(Data!A1:last)+last)", "last", "SUM(Data!A1:last_2)+last_2")]
+    [InlineData("=LET(nth,LAMBDA(x,x+1),NTH(4)+nth(3))", "NTH", "nth_2(4)+nth_2(3)")]
+    // The built-in stays the built-in.
+    [InlineData("=LET(ROW,2+1,ROW(B5)+ROW)", "row", "ROW(input_1)+ROW_2")]
+    // An inner variable of the same name keeps its own.
+    [InlineData("=LET(v,2+1,SUM(MAP({1;2},LAMBDA(v,v*v)))+v)", "v", "SUM(MAP({1;2},LAMBDA(v,v*v)))+v_2")]
+    [InlineData("=LET(v,2+1,LAMBDA([v],v)(1)+v)", "v", "LAMBDA([v],v)(1)+v_2")]
+    public void VariableFromAnInnerLet_IsRenamedExactlyWhereItIsUsed(string formula, string name, string body)
+    {
+        var source = new StubCellSource().WithFormula("D2", formula);
+
+        Assert.Equal(body, Gather(source, "D2", true, new TakenNames().AddDefined(name)).Body);
+    }
+
+    [Fact]
+    public void AliasInsideAnInnerLet_IsNotCapturedByALambdaParameter()
+    {
+        var source = new StubCellSource().WithLabel("A1", "qty")
+            .WithFormula("D2", "=LET(v,A2,SUM(MAP({1;2},LAMBDA(v,v*A2)))+v)");
+
+        Assert.Equal("SUM(MAP({1;2},LAMBDA(v,v*qty)))+qty", Gather(source, "D2", true).Body);
+    }
+
+    [Theory]
+    [InlineData("B", "=SUM(B:B)*A2", "SUM(B:B)*b_2")]
+    [InlineData("Sum", "=SUM(BYROW({1,2;3,4},SUM))*A2", "SUM(BYROW({1,2;3,4},SUM))*sum_2")]
+    public void LabelLikeABareColumnOrFunction_IsSuffixed(string label, string formula, string body)
+    {
+        var source = new StubCellSource().WithLabel("A1", label).WithFormula("D2", formula);
+
+        Assert.Equal(body, Gather(source, "D2", true).Body);
+    }
+
     [Fact]
     public void Dialog_RefusesATypedNameThatClashes_AndSaysWhy()
     {
