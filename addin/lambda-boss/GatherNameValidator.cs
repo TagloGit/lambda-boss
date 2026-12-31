@@ -12,6 +12,10 @@ namespace LambdaBoss;
 ///     (<c>a1</c>) — both would survive the sanitiser but produce a
 ///     LET that Excel refuses on write.
 ///
+///     A name the workbook or the gathered formulas already use is refused
+///     (<see cref="Problem" />, #578): the variable would hide it and change the
+///     result.
+///
 ///     Collisions between rows are <em>not</em> handled here. The
 ///     engine resolves user-override collisions by suffixing
 ///     (<c>x</c> → <c>x_2</c>); the dialog reflects the engine's
@@ -29,5 +33,18 @@ internal static class GatherNameValidator
         if (LetNameSanitizer.Sanitize(name) != name)
             return false;
         return ExcelNameValidator.Validate(name).IsValid;
+    }
+
+    /// <summary>
+    ///     Why a row can't be called <paramref name="name" />, or null when it can.
+    ///     <paramref name="reserved" /> is <see cref="GatherResult.ReservedNames" />.
+    /// </summary>
+    public static string? Problem(string? name, IReadOnlyCollection<string> reserved)
+    {
+        if (!IsCanonical(name))
+            return "Fix invalid names before saving";
+        return reserved.Contains(name!, StringComparer.OrdinalIgnoreCase)
+            ? $"'{name}' is already a name in this workbook or in these formulas. Choose another."
+            : null;
     }
 }

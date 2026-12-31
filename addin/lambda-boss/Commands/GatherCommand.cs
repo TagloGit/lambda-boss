@@ -57,7 +57,7 @@ internal static class GatherCommand
 
             var selection = ReadSelection(app, sheetName, sink);
             var gatherNext = Labs.IsOn(Labs.GatherNext);
-            var options = new GatherOptions(gatherNext);
+            var options = new GatherOptions(gatherNext, WorkbookNames.Read((object)workbook));
 
             GatherResult? result;
             try

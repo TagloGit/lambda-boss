@@ -47,9 +47,13 @@ public sealed record CellRef(string Sheet, int Column, int Row, string? External
 
         if (string.Equals(Sheet, hostSheet, StringComparison.OrdinalIgnoreCase))
             return A1Address;
-        if (NeedsQuotes(Sheet))
-            return $"'{EscapeQuotes(Sheet)}'!{A1Address}";
-        return $"{Sheet}!{A1Address}";
+        return $"{QuoteQualifier(Sheet)}!{A1Address}";
+    }
+
+    /// <summary>A sheet or workbook name as a formula writes it before <c>!</c>, quoted only if it needs it.</summary>
+    internal static string QuoteQualifier(string name)
+    {
+        return NeedsQuotes(name) ? $"'{EscapeQuotes(name)}'" : name;
     }
 
     public override string ToString()
@@ -376,7 +380,14 @@ public sealed record GatherResult(
     GatherDiagnostic? Diagnostic = null,
     int WalkedCount = 0,
     int FreeWalkCount = 0,
-    string? Body = null);
+    string? Body = null)
+{
+    /// <summary>
+    ///     Names a row can't take (#578): the workbook's own, and the ones the gathered formulas
+    ///     read or bind. A variable of the same name would hide them and change the result.
+    /// </summary>
+    public IReadOnlyCollection<string> ReservedNames { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 ///     Switches for <see cref="GatherEngine" />, passed in rather than read from
@@ -385,9 +396,10 @@ public sealed record GatherResult(
 ///     walked, names come from the nearest label with <c>input_N</c>/<c>step_N</c>
 ///     fallbacks, and the inputs follow the order of the rows passed to
 ///     <see cref="GatherEngine.Recompute" />. Off, the engine is exactly as specs 0005
-///     and 0010 left it.
+///     and 0010 left it. <see cref="Names" /> is what the workbook already names, which no
+///     variable may hide (#578); it applies with the switch on or off.
 /// </summary>
-public sealed record GatherOptions(bool Next = false);
+public sealed record GatherOptions(bool Next = false, WorkbookNames? Names = null);
 
 /// <summary>
 ///     What a cell holds, as far as naming needs to know: <see cref="IsEmpty" /> for a

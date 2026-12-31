@@ -111,6 +111,10 @@ For each step and each input, the binding name is derived by:
 
 The LET-name sanitizer is the existing rule used by LET to LAMBDA: trim, lowercase initial letter, replace runs of non-identifier characters with `_`, prefix with `_` if the result starts with a digit, etc. Final collisions after sanitization (two cells produce the same name) are resolved by suffixing `_2`, `_3`, …
 
+**No binding hides a name (#578).** A LET variable or LAMBDA parameter wins over a workbook name of the same spelling, so the result changes with no warning (or, when a LAMBDA is hidden, errors). Gather avoids, whatever their case: every defined name of the workbook and of every sheet, Table names, any name the gathered formulas read (an add-in's function isn't in the workbook's names), and any LET or LAMBDA variable inside them. A made-up name, or one from an inner LET, takes a `_2` suffix; one the author types is refused with the reason, and Save is blocked. Real Excel never lets a variable hide a native function (`LET(max, 4, MAX(max, 1))` works, even in the same case), so those names stay.
+
+A step that comes from another sheet reads its names there. A name of that sheet is written qualified (`Data!rate`), and a workbook name that the start sheet has its own version of is written with the workbook (`Book1.xlsx!rate`). Unnest shares the same list of names (`WorkbookNames`).
+
 The dialog lets the author rename any binding; renames are validated live against the same sanitizer + collision rules.
 
 ### Promote-to-step toggle
