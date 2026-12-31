@@ -220,6 +220,7 @@ tests:
 - `args: []` is a normal call (a zero-arg getter, or all parameters omitted). There is no help test case
 - Use `expected` for exact value matching (scalars, strings, booleans)
 - Use `expected_type: array` when exact matching isn't practical
+- `expected` can't tell the text `"5"` from the number `5`. If the result must be text, add `expected_type: text` beside `expected`: it checks the type and the values
 - Floating-point results: the harness uses `1e-10` tolerance, so provide precise expected values
 - String args must be quoted: `args: ["hello", " "]`
 - For 2D array results: `expected: [["row1col1", "row1col2"], ["row2col1"]]`
