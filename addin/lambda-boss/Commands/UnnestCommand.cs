@@ -41,12 +41,10 @@ internal static class UnnestCommand
             // cells, which would corrupt the decomposition.
             var formula = (string)activeCell.Formula2;
 
-            // Snapshot the workbook + active-sheet defined-name catalogue once
-            // when the dialog opens so the auto-namer avoids colliding with
-            // workbook names. The engine consults this on every Recompute (no
-            // further COM round-trips).
-            var worksheet = activeCell.Worksheet;
-            var definedNames = SnapshotDefinedNames(workbook, worksheet);
+            // Snapshot the workbook's names (every sheet's, and Table names) once when the
+            // dialog opens so the auto-namer avoids colliding with them. The engine consults
+            // this on every Recompute (no further COM round-trips).
+            var definedNames = TakenNames.Read((object)workbook).All;
 
             UnnestResult result;
             try
@@ -117,67 +115,6 @@ internal static class UnnestCommand
         {
             Logger.Error("Unnest", ex);
             ShowError($"Unexpected error: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    ///     Harvests the workbook-scoped and active-sheet worksheet-scoped
-    ///     defined names so the auto-namer never allocates a step name that
-    ///     shadows an existing defined name. Sheet qualifiers are stripped so
-    ///     the bare identifier (as it would appear in a formula) is compared.
-    ///     Failures are swallowed defensively — a missing catalogue just means
-    ///     the auto-namer has fewer names to avoid.
-    /// </summary>
-    private static HashSet<string> SnapshotDefinedNames(dynamic workbook, dynamic worksheet)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        HarvestNames(names, SafeNames(() => workbook.Names), "workbook");
-        HarvestNames(names, SafeNames(() => worksheet.Names), "worksheet");
-
-        return names;
-    }
-
-    private static dynamic? SafeNames(Func<dynamic?> get)
-    {
-        try
-        {
-            return get();
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("Unnest/Snapshot/Names", ex);
-            return null;
-        }
-    }
-
-    private static void HarvestNames(HashSet<string> sink, dynamic? names, string scope)
-    {
-        if (names is null) return;
-        try
-        {
-            var count = (int)names.Count;
-            for (var i = 1; i <= count; i++)
-            {
-                try
-                {
-                    var item = names[i];
-                    if (item.Name is not string key || string.IsNullOrEmpty(key))
-                        continue;
-                    var bang = key.LastIndexOf('!');
-                    if (bang >= 0 && bang + 1 < key.Length)
-                        key = key[(bang + 1)..];
-                    sink.Add(key);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"Unnest/Snapshot/{scope}#{i}", ex);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Logger.Error($"Unnest/Snapshot/{scope}", ex);
         }
     }
 

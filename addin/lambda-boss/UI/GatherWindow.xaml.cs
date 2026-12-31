@@ -29,7 +29,7 @@ namespace LambdaBoss.UI;
 ///     across rebuilds via <see cref="_roleOverrides" /> and name
 ///     overrides via <see cref="_nameOverrides" />, so the user's
 ///     choices stay in effect through subsequent unrelated toggles.
-///     Names are validated live: invalid (non-canonical or colliding)
+///     Names are validated live: invalid (non-canonical, or already a name in the workbook)
 ///     names disable the Save button and freeze the preview at the
 ///     last valid state. Save returns the synthesised LET text from
 ///     the latest valid result so the caller writes that back to the
@@ -39,9 +39,6 @@ public partial class GatherWindow
 {
     private const string DefaultStatusText =
         "Save writes the LET into the sink cell · Esc to cancel";
-
-    private const string InvalidNameStatusText =
-        "Fix invalid names before saving";
 
     /// <summary>
     ///     How long typing has to pause before the LET preview re-renders.
@@ -120,9 +117,9 @@ public partial class GatherWindow
     private readonly int _firstSinkOffset;
     private int _sinkOffset;
 
-    // Whether every row's name is canonical, as last computed — Save needs it
-    // again when only the Lambda name changes.
-    private bool _rowNamesValid = true;
+    // Why the first bad row name can't be used, or null when all are fine, as last
+    // computed — Save needs it again when only the Lambda name changes.
+    private string? _rowNameProblem;
 
     // Reentrancy guard: rebuilding the row list during a Recompute fires
     // INotifyPropertyChanged on each VM, which would re-enter the change
@@ -189,12 +186,13 @@ public partial class GatherWindow
         // commit a LET built from stale names.
         _previewDebounce.Flush();
 
+        // Ctrl+Enter reaches here without going through the button, so a refused
+        // row name or Lambda name has to be re-checked.
+        if (!SaveButton.IsEnabled)
+            return;
+
         if (_gatherNext)
         {
-            // Ctrl+Enter reaches here without going through the button, so the
-            // Lambda name has to be re-checked.
-            if (!SaveButton.IsEnabled)
-                return;
             var lambdaName = CurrentLambdaName();
             if (lambdaName.Length > 0)
             {
@@ -224,7 +222,7 @@ public partial class GatherWindow
 
     private void LambdaNameBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        UpdateSaveButtonEnabled(_rowNamesValid);
+        UpdateSaveButtonEnabled(_rowNameProblem);
         RefreshPreview();
     }
 
@@ -373,7 +371,7 @@ public partial class GatherWindow
         if (next == _sinkOffset)
             return;
         _sinkOffset = next;
-        UpdateSaveButtonEnabled(_rowNamesValid);
+        UpdateSaveButtonEnabled(_rowNameProblem);
         RefreshPreview();
     }
 
@@ -550,7 +548,7 @@ public partial class GatherWindow
             foreach (var binding in bindings)
             {
                 var vm = new GatherRowVm(binding, true);
-                // Restore non-canonical user-typed names across rebuilds.
+                // Restore unusable user-typed names across rebuilds.
                 // Canonical overrides are already reflected in the engine's
                 // binding.Name (the engine consumed them and possibly
                 // collision-suffixed) so the constructor's
@@ -561,7 +559,7 @@ public partial class GatherWindow
                 // typed text here so they can see what they wrote and
                 // (with the red border) why Save is disabled. Inner-LET
                 // expansions share Source with their host and are skipped.
-                if (!binding.IsExpansion && HasNonCanonicalOverride(binding.Source))
+                if (!binding.IsExpansion && HasUnusableOverride(binding.Source))
                     vm.Name = _nameOverrides[binding.Source];
                 vm.PropertyChanged += Row_PropertyChanged;
                 _rows.Add(vm);
@@ -873,7 +871,9 @@ public partial class GatherWindow
     ///     <see cref="RecomputeForNameOnly" /> already gates on
     ///     all-valid, but this filter also protects unrelated
     ///     Include/Role <see cref="Recompute" /> calls when one row
-    ///     happens to be mid-edit.
+    ///     happens to be mid-edit. A reserved name (#578) does go through: the engine
+    ///     suffixes it, and the row keeps showing the typed text and blocks Save
+    ///     for as long as the name stays reserved.
     /// </summary>
     private List<RowState> BuildRowStates()
     {
@@ -950,7 +950,7 @@ public partial class GatherWindow
                 if (!Equals(vm.Source, binding.Source))
                     continue;
                 vm.Rhs = binding.Rhs;
-                if (!HasNonCanonicalOverride(vm.Source))
+                if (!HasUnusableOverride(vm.Source))
                     vm.Name = binding.Name;
             }
         }
@@ -960,16 +960,17 @@ public partial class GatherWindow
         }
     }
 
-    private bool HasNonCanonicalOverride(FormulaRef source)
+    private bool HasUnusableOverride(FormulaRef source)
     {
         return _nameOverrides.TryGetValue(source, out var n)
-               && !GatherNameValidator.IsCanonical(n);
+               && GatherNameValidator.Problem(n, _result.ReservedNames) != null;
     }
 
     /// <summary>
     ///     Stamps each editable row's <see cref="GatherRowVm.IsNameValid" />
-    ///     based on per-row canonicality, and returns true when every
-    ///     editable row's name is canonical. Cross-row collisions are
+    ///     based on per-row canonicality and the reserved names (#578), and
+    ///     returns the first problem, or null when every editable row's name
+    ///     can be used. Cross-row collisions are
     ///     <em>not</em> a validity concern — the engine resolves them
     ///     by suffixing user overrides, and the dialog reflects the
     ///     resolved name back into the row's TextBox. Save is gated
@@ -981,27 +982,28 @@ public partial class GatherWindow
     ///     orphan rows, and excluded rows skip the check: they don't
     ///     drive bindings the user is committing to.
     /// </summary>
-    private bool RevalidateNames()
+    private string? RevalidateNames()
     {
-        var allValid = true;
+        string? first = null;
         foreach (var vm in _rows)
         {
             if (vm.IsExpansion || vm.IsOrphan) continue;
             if (!vm.Include) continue;
-            var isValid = GatherNameValidator.IsCanonical(vm.Name);
-            vm.IsNameValid = isValid;
-            if (!isValid) allValid = false;
+            var problem = GatherNameValidator.Problem(vm.Name, _result.ReservedNames);
+            vm.IsNameValid = problem == null;
+            first ??= problem;
         }
-        return allValid;
+        return first;
     }
 
-    private void UpdateSaveButtonEnabled(bool allValid)
+    private void UpdateSaveButtonEnabled(string? nameProblem)
     {
-        _rowNamesValid = allValid;
+        _rowNameProblem = nameProblem;
+        var allValid = nameProblem == null;
         if (!_gatherNext)
         {
             SaveButton.IsEnabled = allValid;
-            StatusText.Text = allValid ? DefaultStatusText : InvalidNameStatusText;
+            StatusText.Text = nameProblem ?? DefaultStatusText;
             return;
         }
 
@@ -1022,8 +1024,8 @@ public partial class GatherWindow
             LambdaNameStatus.Visibility = Visibility.Visible;
         }
 
-        StatusText.Text = !allValid
-            ? InvalidNameStatusText
+        StatusText.Text = nameProblem != null
+            ? nameProblem
             : !lambdaOk
                 ? "Fix the Lambda name before saving"
                 : sinkCheck.Blocked
