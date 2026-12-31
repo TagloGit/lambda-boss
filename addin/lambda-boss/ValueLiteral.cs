@@ -14,8 +14,9 @@ public sealed record CellValues(object?[,]? Values, string? Problem = null);
 /// <param name="Text">The literal, e.g. <c>"\d+"</c>, <c>4.5</c>, <c>{1,2;3,4}</c>.</param>
 /// <param name="Problem">The reason, worded for the dialog.</param>
 /// <param name="IsArray">More than one value.</param>
-/// <param name="HasTextOrLogical">Some value is text, TRUE or FALSE: SUM and the like skip those in a cell but not when written out.</param>
-public sealed record WrittenValue(string? Text, string? Problem, bool IsArray = false, bool HasTextOrLogical = false);
+/// <param name="HasText">Some value is text: SUM and the like skip it in a cell but not when written out.</param>
+/// <param name="HasLogical">Some value is TRUE or FALSE, which SUM treats the same way.</param>
+public sealed record WrittenValue(string? Text, string? Problem, bool IsArray = false, bool HasText = false, bool HasLogical = false);
 
 /// <summary>
 ///     Writes a cell's value, or a small range's, as formula text that gives back exactly that value
@@ -59,18 +60,18 @@ public static class ValueLiteral
             return Refuse(isArray
                 ? "It has a blank cell, and a formula can't hold a blank: it would turn into 0 or \"\"."
                 : "It is blank, and a formula can't hold a blank: it would turn into 0 or \"\".");
-        var textOrLogical = flat.Any(v => v is string or bool);
-        return isArray ? WriteArray(flat, rows, cols, textOrLogical) : WriteScalar(flat[0]!, textOrLogical);
+        var written = isArray ? WriteArray(flat, rows, cols) : WriteScalar(flat[0]!);
+        return written with { HasText = flat.Any(v => v is string), HasLogical = flat.Any(v => v is bool) };
     }
 
     private static WrittenValue Refuse(string problem) => new(null, problem);
 
-    private static WrittenValue WriteScalar(object value, bool textOrLogical)
+    private static WrittenValue WriteScalar(object value)
     {
         switch (value)
         {
             case string s:
-                return new WrittenValue(Text(s), null, HasTextOrLogical: textOrLogical);
+                return new WrittenValue(Text(s), null);
             case double d:
                 var number = Number(d);
                 if (number == null) return Refuse("The number is outside what a formula can hold.");
@@ -78,13 +79,11 @@ public static class ValueLiteral
                 return new WrittenValue(rest == null ? main : Sum(main, rest), null);
             default:
                 var simple = Simple(value, out var problem);
-                return simple == null
-                    ? Refuse(problem!)
-                    : new WrittenValue(simple, null, HasTextOrLogical: textOrLogical);
+                return simple == null ? Refuse(problem!) : new WrittenValue(simple, null);
         }
     }
 
-    private static WrittenValue WriteArray(object?[] flat, int rows, int cols, bool textOrLogical)
+    private static WrittenValue WriteArray(object?[] flat, int rows, int cols)
     {
         var main = new string[flat.Length];
         var rest = new string[flat.Length];
@@ -115,7 +114,7 @@ public static class ValueLiteral
             }
         }
 
-        if (!split) return new WrittenValue(Braces(main, rows, cols), null, true, textOrLogical);
+        if (!split) return new WrittenValue(Braces(main, rows, cols), null, true);
         // Adding would turn text into an error and TRUE into 1.
         if (flat.Any(v => v is not double))
             return Refuse("It mixes text with a number of more than 15 digits, which Excel can't hold inside an array.");

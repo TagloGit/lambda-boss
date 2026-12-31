@@ -657,6 +657,7 @@ public partial class GatherWindow
 
         if (e.PropertyName == nameof(GatherRowVm.Include))
         {
+            SetValueNote(null);
             // Snapshot when unchecking so the row stays visible for re-tick;
             // forget the snapshot when re-checking so the engine result
             // owns the row's display (Role/Name/Rhs may have shifted as
@@ -776,7 +777,7 @@ public partial class GatherWindow
                     causedBy = vm.Source;
             }
 
-            Recompute(causedBy);
+            Recompute(causedBy, vm.Source);
         }
     }
 
@@ -826,7 +827,7 @@ public partial class GatherWindow
             vm.StraddlesSpillAnchor, vm.CanHardcode);
     }
 
-    private void Recompute(FormulaRef? causedBy)
+    private void Recompute(FormulaRef? causedBy, FormulaRef? changedRole = null)
     {
         // A full recompute supersedes any pending preview-only one: it
         // reads the same, already-current <see cref="_nameOverrides" />
@@ -853,18 +854,22 @@ public partial class GatherWindow
 
         var newResult = _recompute(BuildRowStates());
         // #579: a value that can't be used gives the row its next role, with the reason shown.
-        // Each pass settles at least one row, so this ends.
+        // The row just changed goes first: undoing it may be all that's needed (two long texts are
+        // over the limit together). Each pass settles at least one row, so this ends.
+        var notes = new List<string>();
         while (newResult is { Diagnostic: null, ValueProblems.Count: > 0 })
         {
             foreach (var (source, problem) in newResult.ValueProblems)
             {
+                if (changedRole != null && !source.Equals(changedRole) && newResult.ValueProblems.ContainsKey(changedRole))
+                    continue;
                 var row = newResult.Bindings.First(b => Equals(b.Source, source) && !b.IsExpansion);
                 var first = _firstSeen.TryGetValue(source, out var seen) ? seen.Role : BindingRole.Input;
                 _roleOverrides[source] = GatherRoleCycle.Next(
                     first, BindingRole.Value, row.CanToggleRole, canHardcode: true);
                 if (_roleOverrides[source] == BindingRole.Step)
                     _orphanTracker.Forget(source);
-                SetValueNote($"{source.A1Address} can't be written as its value. {problem}");
+                notes.Add($"{source.A1Address} can't be written as its value. {problem}");
             }
 
             newResult = _recompute(BuildRowStates());
@@ -890,6 +895,15 @@ public partial class GatherWindow
             activeAfter,
             new HashSet<FormulaRef>(_excluded.Keys),
             causedBy);
+
+        // A range that takes in a hardcoded cell reads it live again.
+        foreach (var (source, role) in _roleOverrides)
+            if (role == BindingRole.Value && !activeAfter.Contains(source)
+                && !_excluded.ContainsKey(source) && !_orphanTracker.Orphans.Any(o => o.Key.Equals(source))
+                && newResult.Bindings.Any(b => b.Source.IsRange && b.Source.Covers(source.Start)))
+                notes.Add($"{source.A1Address} is now read as part of a range, so its value isn't written.");
+        if (notes.Count > 0)
+            SetValueNote(string.Join("\n", notes));
 
         _result = newResult;
         RefreshPreview();
@@ -1292,7 +1306,7 @@ public class GatherRowVm : INotifyPropertyChanged
     }
 
     /// <summary><see cref="Rhs" /> on one line: a hardcoded text can hold line breaks.</summary>
-    public string RhsLine => Rhs.Replace("\r\n", "\u21b5").Replace('\n', '\u21b5').Replace('\r', '\u21b5');
+    public string RhsLine => RoleEnum != BindingRole.Value ? Rhs : Rhs.Replace("\r\n", "\u21b5").Replace('\n', '\u21b5').Replace('\r', '\u21b5');
 
     /// <summary>
     ///     False when the user's typed <see cref="Name" /> isn't a

@@ -32,15 +32,22 @@ internal sealed class ReferenceNeed
         ["DSTDEVP"] = Database, ["DVAR"] = Database, ["DVARP"] = Database,
     };
 
-    // Text, TRUE and FALSE count when written out but are skipped in a cell.
-    private static readonly HashSet<string> SkipsTextInCells = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "SUM", "PRODUCT", "SUMSQ", "MAX", "MIN", "MAXA", "MINA", "AVERAGE", "AVERAGEA", "COUNT", "MEDIAN", "LARGE", "SMALL",
-        "STDEV", "STDEVP", "STDEV.S", "STDEV.P", "STDEVA", "STDEVPA", "VAR", "VARP", "VAR.S", "VAR.P", "VARA", "VARPA",
-        "MODE", "MODE.SNGL", "MODE.MULT", "GEOMEAN", "HARMEAN", "AVEDEV", "DEVSQ", "KURT", "SKEW", "SKEW.P", "TRIMMEAN",
-        "QUARTILE", "QUARTILE.INC", "QUARTILE.EXC", "PERCENTILE", "PERCENTILE.INC", "PERCENTILE.EXC",
-        "PERCENTRANK", "PERCENTRANK.INC", "PERCENTRANK.EXC", "NPV", "IRR", "MIRR", "AND", "OR", "XOR",
-    };
+    // Text, TRUE and FALSE count when written out but are skipped in a cell. The arguments listed
+    // are the ones that hold the data.
+    private static readonly Dictionary<string, Func<int, bool>> SkipsInCells = Skips(
+        (_ => true, "SUM PRODUCT SUMSQ MAX MIN AVERAGE COUNT MEDIAN STDEV STDEVP STDEV.S STDEV.P VAR VARP VAR.S VAR.P "
+                    + "MODE MODE.SNGL MODE.MULT GEOMEAN HARMEAN AVEDEV DEVSQ KURT SKEW SKEW.P"),
+        (First, "LARGE SMALL TRIMMEAN QUARTILE QUARTILE.INC QUARTILE.EXC PERCENTILE PERCENTILE.INC PERCENTILE.EXC "
+                + "PERCENTRANK PERCENTRANK.INC PERCENTRANK.EXC IRR MIRR"),
+        (i => i >= 1, "NPV"));
+
+    // These count TRUE and FALSE in a cell too, but not text.
+    private static readonly Dictionary<string, Func<int, bool>> SkipsTextInCells = Skips(
+        (_ => true, "AND OR XOR AVERAGEA MAXA MINA STDEVA STDEVPA VARA VARPA"));
+
+    private static Dictionary<string, Func<int, bool>> Skips(params (Func<int, bool> Args, string Names)[] groups) =>
+        groups.SelectMany(g => g.Names.Split(' ').Select(n => (n, g.Args)))
+            .ToDictionary(x => x.n, x => x.Args, StringComparer.OrdinalIgnoreCase);
 
     private readonly WrittenValue _value;
     private readonly string _name;
@@ -141,7 +148,7 @@ internal sealed class ReferenceNeed
         _problem ??= $"{where} needs the cell itself, not its value.";
 
     private void RefuseText(string function) =>
-        _problem ??= $"{function} skips text and TRUE/FALSE in a cell, but not when they are written in the formula.";
+        _problem ??= $"{function} skips {(_value.HasText ? "text" : "TRUE/FALSE")} in a cell, but not when it is written in the formula.";
 
     // ------------------------------------------------------------------ walk
 
@@ -177,6 +184,9 @@ internal sealed class ReferenceNeed
 
             case BinaryNode binary:
                 var left = Eval(binary.Left, env, depth);
+                // A LAMBDA called on the spot, LAMBDA(r, …)(A2), parses as two things side by side.
+                if (left is Closure && binary.Right is ParenNode called && string.IsNullOrWhiteSpace(binary.Operator))
+                    return Apply(left, called.Items.Select(a => Eval(a, env, depth)).ToList(), depth);
                 var right = Eval(binary.Right, env, depth);
                 if ((left is Tracked || right is Tracked) && (binary.Operator == ":" || string.IsNullOrWhiteSpace(binary.Operator)))
                     Refuse(binary.Operator == ":" ? "A range written with :" : "Crossing two ranges");
@@ -235,7 +245,10 @@ internal sealed class ReferenceNeed
                 && !(args[0] is LeafNode { TokenType: FormulaTokenType.Number } form
                      && double.TryParse(form.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && number >= 14))
                 Refuse(function);
-            if (SkipsTextInCells.Contains(function) && _value.HasTextOrLogical && (tracked.IsPart || !_value.IsArray))
+            // Inside an array they are skipped as in a range, so only a single value differs.
+            if ((tracked.IsPart || !_value.IsArray)
+                && ((SkipsInCells.TryGetValue(function, out var skips) && skips(i) && (_value.HasText || _value.HasLogical))
+                    || (SkipsTextInCells.TryGetValue(function, out skips) && skips(i) && _value.HasText)))
                 RefuseText(function);
         }
 

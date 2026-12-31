@@ -149,13 +149,21 @@ internal static class GatherCommand
 
                 try
                 {
-                    if (letToCheck != null
-                        && !(bool)HardcodedGivesSameResult(app, activeCell, letToCheck, target.Equals(sink)))
+                    if (letToCheck != null)
                     {
-                        Logger.Info("Gather: hardcoded result differed, put back");
-                        ShowError("With the hardcoded value the result is different, so nothing was changed. "
-                                  + "A function in it probably needs the cell itself. Switch that row back to an input and save again.");
-                        return;
+                        var check = (HardcodedCheck)TryHardcoded(
+                            app, activeCell, letToCheck, keep: savedLambda == null && target.Equals(sink));
+                        if (check == HardcodedCheck.Different)
+                        {
+                            Logger.Info("Gather: hardcoded result differed, put back");
+                            ShowError("With the hardcoded value the result is different, so nothing was changed. "
+                                      + "A function in it probably needs the cell itself: switch that row back to an input and save again."
+                                      + (IsAutomatic(app) ? "" : "\n\nCalculation is manual, so the cells may also be out of date: press F9 first."));
+                            return;
+                        }
+
+                        if (check == HardcodedCheck.CantTell)
+                            ShowError("The original formula gives a different result each time, so the hardcoded one couldn't be checked against it. It has been written.");
                     }
 
                     // Spec 0019: a named gather registers the LAMBDA first, so the
@@ -206,28 +214,54 @@ internal static class GatherCommand
         }
     }
 
+    private enum HardcodedCheck
+    {
+        Same,
+        Different,
+
+        /// <summary>The original formula itself gives something new each time (RAND, NOW).</summary>
+        CantTell
+    }
+
     /// <summary>
     ///     #579: tries the LET with its hardcoded values in the start cell and compares the result.
-    ///     On a difference the start cell gets its own formula back, unless that gives something new
-    ///     each time (RAND, NOW). The dialog refuses the functions known to need a reference; this
-    ///     catches the rest. When the result goes to another cell the start cell is put back too.
+    ///     The dialog refuses the functions known to need a reference; this catches the rest. The
+    ///     start cell gets its own formula back unless the result is the same and
+    ///     <paramref name="keep" /> is set, and whatever goes wrong.
     /// </summary>
-    private static bool HardcodedGivesSameResult(dynamic app, dynamic startCell, string let, bool keep)
+    private static HardcodedCheck TryHardcoded(dynamic app, dynamic startCell, string let, bool keep)
     {
         // With calculation off the start cell may be out of date.
-        const int xlCalculationAutomatic = -4105;
-        if ((int)app.Calculation != xlCalculationAutomatic)
+        if (!IsAutomatic(app))
             startCell.Calculate();
         object before = ReadResult(startCell);
         string original = (string)startCell.Formula2;
 
-        startCell.Formula2 = let;
-        var same = (bool)GatherResultCheck.Same(before, ReadResult(startCell));
-        if (same && keep)
-            return true;
+        var kept = false;
+        try
+        {
+            startCell.Formula2 = let;
+            if ((bool)GatherResultCheck.Same(before, ReadResult(startCell)))
+            {
+                kept = keep;
+                return HardcodedCheck.Same;
+            }
+        }
+        finally
+        {
+            if (!kept)
+                startCell.Formula2 = original;
+        }
 
-        startCell.Formula2 = original;
-        return same || !(bool)GatherResultCheck.Same(before, ReadResult(startCell));
+        return (bool)GatherResultCheck.Same(before, ReadResult(startCell))
+            ? HardcodedCheck.Different
+            : HardcodedCheck.CantTell;
+    }
+
+    private static bool IsAutomatic(dynamic app)
+    {
+        const int xlCalculationAutomatic = -4105;
+        return (int)app.Calculation == xlCalculationAutomatic;
     }
 
     /// <summary>A cell's result: its whole spill, or its value, or what it shows when it has no plain value (an array in a cell).</summary>

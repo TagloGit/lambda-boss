@@ -121,7 +121,8 @@ A value row isn't a LAMBDA parameter; its value sits inside the body.
   name. `ReferenceNeed` follows the reference through LET names, IF/INDEX/XLOOKUP, MAP and its
   relatives, and the workbook's LAMBDAs.
 - **Check on Save.** The LET is tried in the start cell and its result compared with the original's.
-  If it differs (and the original isn't one like RAND) the original goes back and a message says so.
+  If it differs the original goes back and a message says so; if the original itself changes each
+  time (RAND, NOW) the value is written and a message says it couldn't be checked.
   This covers what the check above can't see, such as an add-in's function.
 
 ### 5. Write the result further right (issue #470)

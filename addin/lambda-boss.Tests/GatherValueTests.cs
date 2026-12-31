@@ -146,6 +146,7 @@ public class GatherValueTests
     [InlineData("=OFFSET(INDEX(A2,1),1,0)", "OFFSET")]
     [InlineData("=SUM(MAP(A2,LAMBDA(c,ROW(c))))", "ROW")]
     [InlineData("=WHERE(1,A2)", "ROW")]
+    [InlineData("=LAMBDA(r,ROW(r))(A2)", "ROW")]
     public void FunctionThatNeedsTheCell_IsRefusedByName(string formula, string function)
     {
         _source.WithFormula("F9", formula);
@@ -168,6 +169,8 @@ public class GatherValueTests
     [InlineData("=LET(f,LAMBDA(r,ROW(D1)+r),f(A2))")]
     [InlineData("=ROWS(A2)")]
     [InlineData("=LOOP(A2)")]
+    [InlineData("=LAMBDA(r,r+1)(A2)")]
+    [InlineData("=LAMBDA(a,b,a+b)(A2,D1)")]
     public void FunctionThatOnlyReadsTheValue_IsAllowed(string formula)
     {
         _source.WithFormula("F9", formula);
@@ -181,6 +184,9 @@ public class GatherValueTests
     [InlineData("5", "=SUM(A2,1)", true)]
     [InlineData(true, "=MAX(A2,1)", true)]
     [InlineData("5", "=A2+1", false)]
+    [InlineData("5", "=OR(A2,TRUE)", true)]
+    [InlineData(true, "=AND(A2,D1>3)", false)]
+    [InlineData("2", "=LARGE(D1:D3,A2)", false)]
     [InlineData("5", "=SUMPRODUCT(--A2)", false)]
     [InlineData(5.0, "=SUM(A2,1)", false)]
     public void TextFedStraightToASum_IsRefused(object value, string formula, bool refused)
