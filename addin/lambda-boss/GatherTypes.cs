@@ -50,7 +50,7 @@ public sealed record CellRef(string Sheet, int Column, int Row, string? External
         return $"{QuoteQualifier(Sheet)}!{A1Address}";
     }
 
-    /// <summary>A sheet or workbook name as a formula writes it before <c>!</c>, quoted only if it needs it.</summary>
+    /// <summary>A sheet name as a formula writes it before <c>!</c>, quoted only if it needs it.</summary>
     internal static string QuoteQualifier(string name)
     {
         return NeedsQuotes(name) ? $"'{EscapeQuotes(name)}'" : name;

@@ -11,7 +11,7 @@ public class GatherNameClashTests
     private static GatherResult Gather(
         StubCellSource source, string sink, bool next, TakenNames? names = null, params RowState[] rows)
     {
-        var options = new GatherOptions(next, names ?? new TakenNames("Book1.xlsx"));
+        var options = new GatherOptions(next, names ?? new TakenNames());
         var at = source.Ref(sink);
         return rows.Length == 0
             ? GatherEngine.Gather(at, new[] { at }, source, options)!
@@ -158,7 +158,7 @@ public class GatherNameClashTests
         var source = new StubCellSource()
             .WithFormula("'My Data'!B2", "=both*B1")
             .WithFormula("B8", "='My Data'!B2+1");
-        var names = new TakenNames("Book1.xlsx").AddDefined("both").AddDefined("'My Data'!both");
+        var names = new TakenNames().AddDefined("both").AddDefined("'My Data'!both");
 
         var step = Gather(source, "B8", next, names).Bindings.Single(b => b.Role == BindingRole.Step);
 
@@ -169,17 +169,17 @@ public class GatherNameClashTests
     public void StepOnAnotherSheet_KeepsReadingTheWorkbookNameTheStartSheetAlsoHas()
     {
         var source = new StubCellSource().WithFormula("Data!B2", "=both*B1").WithFormula("B8", "=Data!B2+1");
-        var names = new TakenNames("My book.xlsx").AddDefined("both").AddDefined("Sheet1!both");
+        var names = new TakenNames().AddDefined("both").AddDefined("Sheet1!both");
 
         var step = Gather(source, "B8", true, names).Bindings.Single(b => b.Role == BindingRole.Step);
 
-        Assert.StartsWith("'My book.xlsx'!both*", step.Rhs);
+        Assert.StartsWith("Data!both*", step.Rhs);
     }
 
     [Fact]
     public void Qualify_LeavesBoundNamesAndOtherNamesAlone()
     {
-        var names = new TakenNames("B.xlsx").AddDefined("Data!rate").AddDefined("Data!fn").AddDefined("price");
+        var names = new TakenNames().AddDefined("Data!rate").AddDefined("Data!fn").AddDefined("price");
 
         Assert.Equal(
             "=LET(rate,1,rate*price)+Data!rate+Data!fn(2)+Data!rate",

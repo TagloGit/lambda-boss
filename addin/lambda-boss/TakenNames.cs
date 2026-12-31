@@ -12,14 +12,6 @@ public sealed class TakenNames
     private readonly HashSet<string> _workbookScope = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _bySheet = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <param name="book">The workbook's name, <c>Book1.xlsx</c>: how a workbook-scoped name is written where a sheet's own hides it.</param>
-    public TakenNames(string book = "")
-    {
-        Book = book;
-    }
-
-    public string Book { get; }
-
     /// <summary>Every name, whatever its scope.</summary>
     public IReadOnlyCollection<string> All => _all;
 
@@ -60,9 +52,11 @@ public sealed class TakenNames
 
     /// <summary>
     ///     <paramref name="formula" />, which sits on <paramref name="fromSheet" />, with each name that
-    ///     would read differently on <paramref name="toSheet" /> qualified: a name of its own sheet as
-    ///     <c>Data!rate</c>, and a workbook name that <paramref name="toSheet" /> has its own version of
-    ///     as <c>Book1.xlsx!rate</c>. Everything else, and a formula that can't be parsed, is unchanged.
+    ///     would read differently on <paramref name="toSheet" /> written with its own sheet,
+    ///     <c>Data!rate</c>: a name of its sheet, or a workbook name that <paramref name="toSheet" />
+    ///     has its own version of. (Excel reads the workbook's name there. The other spelling,
+    ///     <c>Book1.xlsx!rate</c>, it can turn into the active sheet's own.) Everything else, and a
+    ///     formula that can't be parsed, is unchanged.
     /// </summary>
     public string QualifyFor(string formula, string fromSheet, string toSheet)
     {
@@ -76,13 +70,9 @@ public sealed class TakenNames
         var result = formula;
         foreach (var use in scopes.FreeUses.Where(u => u.Qualifier == null).OrderByDescending(u => u.NameStart))
         {
-            string? qualifier = null;
-            if (fromOwn != null && fromOwn.Contains(use.Name))
-                qualifier = fromSheet;
-            else if (toOwn != null && toOwn.Contains(use.Name) && _workbookScope.Contains(use.Name) && Book.Length > 0)
-                qualifier = Book;
-            if (qualifier != null)
-                result = result.Insert(use.NameStart, CellRef.QuoteQualifier(qualifier) + "!");
+            if (fromOwn?.Contains(use.Name) == true
+                || (toOwn?.Contains(use.Name) == true && _workbookScope.Contains(use.Name)))
+                result = result.Insert(use.NameStart, CellRef.QuoteQualifier(fromSheet) + "!");
         }
 
         return result;
@@ -94,9 +84,7 @@ public sealed class TakenNames
     /// </summary>
     internal static TakenNames Read(dynamic workbook)
     {
-        string book = "";
-        Try("Book", () => book = (string)workbook.Name);
-        var names = new TakenNames(book);
+        var names = new TakenNames();
 
         // Workbook.Names holds every sheet's own names too, as Sheet!name.
         Try("Names", () =>
