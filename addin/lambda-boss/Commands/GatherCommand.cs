@@ -57,7 +57,16 @@ internal static class GatherCommand
 
             var selection = ReadSelection(app, sheetName, sink);
             var gatherNext = Labs.IsOn(Labs.GatherNext);
-            var options = new GatherOptions(gatherNext, TakenNames.Read((object)workbook));
+            // Read on Excel's thread, before the dialog's own thread starts.
+            Dictionary<string, string>? existingNames = gatherNext
+                ? ConvertLetToLambdaCommand.GetExistingNames(workbook)
+                : null;
+            var options = new GatherOptions(gatherNext, TakenNames.Read((object)workbook))
+            {
+                ReadValues = gatherNext ? source.ReadValues : null,
+                LambdaDefinition = name =>
+                    existingNames != null && existingNames.TryGetValue(name, out string? refersTo) ? refersTo : null
+            };
 
             GatherResult? result;
             try
@@ -83,10 +92,6 @@ internal static class GatherCommand
 
             var excelHwnd = new IntPtr(app.Hwnd);
 
-            // Read on Excel's thread, before the dialog's own thread starts.
-            Dictionary<string, string>? existingNames = gatherNext
-                ? ConvertLetToLambdaCommand.GetExistingNames(workbook)
-                : null;
             int firstSinkOffset = gatherNext ? (int)ReadSpillWidth(activeCell) : 1;
             IReadOnlyList<SinkCellInfo>? sinkTargets = gatherNext
                 ? (IReadOnlyList<SinkCellInfo>)ReadSinkTargets(app, worksheet, activeCell, sink, firstSinkOffset)
@@ -96,6 +101,7 @@ internal static class GatherCommand
             {
                 string? saved = null;
                 GatherLambda? savedLambda = null;
+                string? letToCheck = null;
                 CellRef target = sink;
 
                 dispatcher.Invoke(() =>
@@ -134,6 +140,7 @@ internal static class GatherCommand
                     {
                         saved = window.SavedFormula;
                         savedLambda = window.SavedLambda;
+                        letToCheck = window.SavedLetToCheck;
                         target = window.SavedTarget;
                     }
                 });
@@ -142,6 +149,23 @@ internal static class GatherCommand
 
                 try
                 {
+                    if (letToCheck != null)
+                    {
+                        var check = (HardcodedCheck)TryHardcoded(
+                            app, activeCell, letToCheck, keep: savedLambda == null && target.Equals(sink));
+                        if (check == HardcodedCheck.Different)
+                        {
+                            Logger.Info("Gather: hardcoded result differed, put back");
+                            ShowError("With the hardcoded value the result is different, so nothing was changed. "
+                                      + "A function in it probably needs the cell itself: switch that row back to an input and save again."
+                                      + (IsAutomatic(app) ? "" : "\n\nCalculation is manual, so the cells may also be out of date: press F9 first."));
+                            return;
+                        }
+
+                        if (check == HardcodedCheck.CantTell)
+                            ShowError("The original formula gives a different result each time, so the hardcoded one couldn't be checked against it. It has been written.");
+                    }
+
                     // Spec 0019: a named gather registers the LAMBDA first, so the
                     // call written below evaluates at once.
                     if (savedLambda != null)
@@ -188,6 +212,73 @@ internal static class GatherCommand
             Logger.Error("Gather", ex);
             ShowError($"Unexpected error: {ex.Message}");
         }
+    }
+
+    private enum HardcodedCheck
+    {
+        Same,
+        Different,
+
+        /// <summary>The original formula itself gives something new each time (RAND, NOW).</summary>
+        CantTell
+    }
+
+    /// <summary>
+    ///     #579: tries the LET with its hardcoded values in the start cell and compares the result.
+    ///     The dialog refuses the functions known to need a reference; this catches the rest. The
+    ///     start cell gets its own formula back unless the result is the same and
+    ///     <paramref name="keep" /> is set, and whatever goes wrong.
+    /// </summary>
+    private static HardcodedCheck TryHardcoded(dynamic app, dynamic startCell, string let, bool keep)
+    {
+        // With calculation off the start cell may be out of date.
+        if (!IsAutomatic(app))
+            startCell.Calculate();
+        object before = ReadResult(startCell);
+        string original = (string)startCell.Formula2;
+
+        var kept = false;
+        try
+        {
+            startCell.Formula2 = let;
+            if ((bool)GatherResultCheck.Same(before, ReadResult(startCell)))
+            {
+                kept = keep;
+                return HardcodedCheck.Same;
+            }
+        }
+        finally
+        {
+            if (!kept)
+                startCell.Formula2 = original;
+        }
+
+        return (bool)GatherResultCheck.Same(before, ReadResult(startCell))
+            ? HardcodedCheck.Different
+            : HardcodedCheck.CantTell;
+    }
+
+    private static bool IsAutomatic(dynamic app)
+    {
+        const int xlCalculationAutomatic = -4105;
+        return (int)app.Calculation == xlCalculationAutomatic;
+    }
+
+    /// <summary>A cell's result: its whole spill, or its value, or what it shows when it has no plain value (an array in a cell).</summary>
+    private static object ReadResult(dynamic cell)
+    {
+        try
+        {
+            if ((bool)cell.HasSpill)
+                return (object)cell.SpillingToRange.Value2;
+        }
+        catch
+        {
+            // Excel 365 only.
+        }
+
+        object? value = cell.Value2;
+        return value ?? (string)cell.Text;
     }
 
     /// <summary>
@@ -466,6 +557,42 @@ internal static class GatherCommand
                 // the Names collection so they land here as "not a LAMBDA",
                 // which is exactly what PR 8 needs.
                 return false;
+            }
+        }
+
+        /// <summary>#579: the values under a row, as <c>Value2</c> gives them (a date is its serial number).</summary>
+        public CellValues ReadValues(CellRef first, int rows, int columns)
+        {
+            var sheet = first.IsExternal ? null : TryGetWorksheet(first.Sheet);
+            if (sheet == null)
+                return new CellValues(null, "Its value can't be read.");
+            try
+            {
+                dynamic range = sheet.Range[
+                    sheet.Cells[first.Row, first.Column],
+                    sheet.Cells[first.Row + rows - 1, first.Column + columns - 1]];
+
+                // True, or null when only some are: a LAMBDA, an array in a cell, a picture, a stock.
+                object? rich = null;
+                try
+                {
+                    rich = range.HasRichDataType;
+                }
+                catch
+                {
+                    rich = false; // Not in this Excel, so neither are they.
+                }
+
+                if (rich is not false)
+                    return new CellValues(null, "It isn't a plain number, text, TRUE/FALSE or error.");
+
+                object? value = range.Value2;
+                return new CellValues(value as object?[,] ?? new[,] { { value } });
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Gather/ReadValues({first.Sheet}!{first.A1Address})", ex);
+                return new CellValues(null, "Its value can't be read.");
             }
         }
 

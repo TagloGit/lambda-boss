@@ -244,6 +244,34 @@ public static class GatherEngine
         // slipped through, though none currently does).
         HashSet<CellRef>? demotedCells = null;
         HashSet<CellRef>? promotedCells = null;
+        // #579: rows to write as their current value. With no way to read values the role is ignored.
+        var readValues = next ? options!.ReadValues : null;
+        var valueProblems = new Dictionary<FormulaRef, string>();
+        var written = new Dictionary<FormulaRef, WrittenValue>();
+        bool AsValue(FormulaRef fr) =>
+            readValues != null && roleOverrides != null
+            && roleOverrides.TryGetValue(fr, out var asked) && asked == BindingRole.Value;
+
+        // The row's literal, or null with the reason recorded.
+        string? ValueOf(FormulaRef fr)
+        {
+            var rows = fr.End == null ? 1 : fr.End.Row - fr.Start.Row + 1;
+            var cols = fr.End == null ? 1 : fr.End.Column - fr.Start.Column + 1;
+            if (fr.IsSpilled && source.GetSpill(fr.Start) is { } spill)
+                (rows, cols) = (spill.Rows, spill.Columns);
+            var value = (long)rows * cols > ValueLiteral.MaxCells
+                ? new WrittenValue(null, $"It has {(long)rows * cols:N0} cells, too many to write into a formula.")
+                : ValueLiteral.Write(readValues!(fr.Start, rows, cols));
+            if (value.Text == null)
+            {
+                valueProblems[fr] = value.Problem!;
+                return null;
+            }
+
+            written[fr] = value;
+            return value.Text;
+        }
+
         if (roleOverrides != null && roleOverrides.Count > 0)
         {
             foreach (var (fr, role) in roleOverrides)
@@ -260,7 +288,8 @@ public static class GatherEngine
                 // works exactly as spec 0010 requires: RHS becomes `A1#`
                 // and every slice keeps indexing into it.
                 if (WhollyInsideSpill(fr, source) != null) continue;
-                if (role == BindingRole.Input)
+                // A hardcoded cell is a leaf too: nothing behind it is needed.
+                if (role == BindingRole.Input || AsValue(fr))
                 {
                     demotedCells ??= new HashSet<CellRef>();
                     demotedCells.Add(fr.Start);
@@ -643,9 +672,11 @@ public static class GatherEngine
             var name = nameByRef[range];
             var rhs = range.DisplayAddress(source.SinkSheet);
             straddledAnchorByRange.TryGetValue(range, out var straddledAnchor);
+            var literal = AsValue(range) ? ValueOf(range) : null;
             bindings.Add(new BindingRow(
-                range, BindingRole.Input, name, rhs,
-                StraddlesSpillAnchor: straddledAnchor));
+                range, literal == null ? BindingRole.Input : BindingRole.Value, name, literal ?? rhs,
+                StraddlesSpillAnchor: straddledAnchor,
+                CanHardcode: readValues != null && !range.Start.IsExternal));
         }
 
         // The pool of names already taken — outer ranges and outer cells
@@ -774,9 +805,11 @@ public static class GatherEngine
                 // Inputs without a source formula (literal-value cells)
                 // can't be promoted — there's nothing to bake into the
                 // RHS — so the dialog hides the toggle for them.
+                var literal = AsValue(cellFormulaRef) ? ValueOf(cellFormulaRef) : null;
                 bindings.Add(new BindingRow(
-                    cellFormulaRef, BindingRole.Input, name, inputRhs,
-                    CanToggleRole: cell.HasSourceFormula));
+                    cellFormulaRef, literal == null ? BindingRole.Input : BindingRole.Value, name, literal ?? inputRhs,
+                    CanToggleRole: cell.HasSourceFormula,
+                    CanHardcode: readValues != null && !cell.Ref.IsExternal));
                 AppendSlices(cell, cellFormulaRef, bindings);
                 continue;
             }
@@ -873,7 +906,8 @@ public static class GatherEngine
             // cell.
             stepRows.Add(new BindingRow(
                 cellFormulaRef, BindingRole.Step, name, stepRhs,
-                CanToggleRole: true));
+                CanToggleRole: true,
+                CanHardcode: readValues != null));
             AppendSlices(cell, cellFormulaRef, stepRows);
         }
 
@@ -937,11 +971,24 @@ public static class GatherEngine
                 bodyText);
         }
 
+        // #579: a value can't stand in where a formula needs the cell itself.
+        foreach (var row in bindings.Where(b => b.Role == BindingRole.Value))
+        {
+            var problem = ReferenceNeed.Find(
+                              sb.ToString(), row.Name, written[row.Source], options!.LambdaDefinition ?? (_ => null))
+                          ?? (sb.Length > ValueLiteral.MaxFormula
+                              ? $"The formula would be {sb.Length:N0} characters, over Excel's limit of {ValueLiteral.MaxFormula:N0}."
+                              : null);
+            if (problem != null)
+                valueProblems[row.Source] = problem;
+        }
+
         return new GatherResult(
             sink, sinkFormula, bindings, sb.ToString(),
             WalkedCount: walkedCount, FreeWalkCount: freeWalkCount, Body: bodyText)
         {
-            ReservedNames = reserved
+            ReservedNames = reserved,
+            ValueProblems = valueProblems
         };
     }
 
@@ -1744,7 +1791,7 @@ public static class GatherEngine
         {
             if (overrideRole == BindingRole.Step && cell.Formula != null)
                 return BindingRole.Step;
-            if (overrideRole == BindingRole.Input)
+            if (overrideRole is BindingRole.Input or BindingRole.Value)
                 return BindingRole.Input;
         }
         // External refs and missing-sheet refs surface here as null-formula

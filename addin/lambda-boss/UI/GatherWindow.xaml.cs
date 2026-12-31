@@ -101,6 +101,11 @@ public partial class GatherWindow
     // view of user intent.
     private readonly Dictionary<FormulaRef, BindingRole> _roleOverrides = [];
 
+    // #579: each row's role and name before its role was first changed. The role
+    // anchors the order Alt+I goes round; the name stays on a hardcoded row, which
+    // would otherwise be renumbered (step_1 to input_2).
+    private readonly Dictionary<FormulaRef, (BindingRole Role, string Name)> _firstSeen = [];
+
     private readonly ObservableCollection<GatherRowVm> _rows = [];
 
     private GatherResult _result;
@@ -179,6 +184,12 @@ public partial class GatherWindow
     /// </summary>
     public GatherLambda? SavedLambda { get; private set; }
 
+    /// <summary>
+    ///     #579: the LET behind the save when a row is hardcoded, else null. The command writes it
+    ///     first and compares the result with the original's.
+    /// </summary>
+    public string? SavedLetToCheck { get; private set; }
+
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         // A name typed within the debounce window hasn't reached the
@@ -190,6 +201,9 @@ public partial class GatherWindow
         // row name or Lambda name has to be re-checked.
         if (!SaveButton.IsEnabled)
             return;
+
+        if (_result.Bindings.Any(b => b.Role == BindingRole.Value))
+            SavedLetToCheck = _result.SynthesisedLet;
 
         if (_gatherNext)
         {
@@ -328,8 +342,8 @@ public partial class GatherWindow
 
     /// <summary>
     ///     Spec 0019 §3 and §4. Alt+Up / Alt+Down move the focused input row among the
-    ///     inputs (the order is the LAMBDA's parameter order); Alt+I flips the focused
-    ///     row between input and step where the row allows it. True when the key was
+    ///     inputs (the order is the LAMBDA's parameter order); Alt+I moves the focused
+    ///     row on to its next role (<see cref="GatherRoleCycle" />). True when the key was
     ///     one of these and the focused element is a row.
     /// </summary>
     private bool HandleAltKey(Key key)
@@ -348,7 +362,7 @@ public partial class GatherWindow
 
         if (key == Key.I)
         {
-            if (!vm.CanToggleRole || vm.IsOrphan || !vm.Include)
+            if (vm.RoleToggleVisibility != Visibility.Visible || !vm.Include)
                 return true;
             vm.IsStep = !vm.IsStep;
             FocusRowName(vm.Source);
@@ -643,6 +657,7 @@ public partial class GatherWindow
 
         if (e.PropertyName == nameof(GatherRowVm.Include))
         {
+            SetValueNote(null);
             // Snapshot when unchecking so the row stays visible for re-tick;
             // forget the snapshot when re-checking so the engine result
             // owns the row's display (Role/Name/Rhs may have shifted as
@@ -725,6 +740,16 @@ public partial class GatherWindow
             // harmless; the engine's defensive paths handle no-op
             // overrides without churn.
             var newRole = vm.IsStep ? BindingRole.Step : BindingRole.Input;
+            if (vm.CanHardcode)
+            {
+                // #579: three roles, so the button's on/off only says it was pressed.
+                if (!_firstSeen.ContainsKey(vm.Source))
+                    _firstSeen[vm.Source] = (vm.RoleEnum, vm.Name);
+                newRole = GatherRoleCycle.Next(
+                    _firstSeen[vm.Source].Role, vm.RoleEnum, vm.CanToggleRole, vm.CanHardcode);
+            }
+
+            SetValueNote(null);
             _roleOverrides[vm.Source] = newRole;
 
             // If this row is currently marked excluded (snapshot in
@@ -752,7 +777,7 @@ public partial class GatherWindow
                     causedBy = vm.Source;
             }
 
-            Recompute(causedBy);
+            Recompute(causedBy, vm.Source);
         }
     }
 
@@ -776,7 +801,7 @@ public partial class GatherWindow
     private FormulaRef? FindCurrentBlocker()
     {
         foreach (var (src, role) in _roleOverrides)
-            if (role == BindingRole.Input)
+            if (role != BindingRole.Step)
                 return src;
         foreach (var src in _excluded.Keys)
             return src;
@@ -799,10 +824,10 @@ public partial class GatherWindow
         return new BindingRow(
             vm.Source, vm.RoleEnum, vm.Name, vm.Rhs,
             vm.IsExpansion, vm.CanToggleRole, vm.SliceOf,
-            vm.StraddlesSpillAnchor);
+            vm.StraddlesSpillAnchor, vm.CanHardcode);
     }
 
-    private void Recompute(FormulaRef? causedBy)
+    private void Recompute(FormulaRef? causedBy, FormulaRef? changedRole = null)
     {
         // A full recompute supersedes any pending preview-only one: it
         // reads the same, already-current <see cref="_nameOverrides" />
@@ -827,8 +852,29 @@ public partial class GatherWindow
             snapshotBefore[vm.Source] = Snapshot(vm);
         }
 
-        var states = BuildRowStates();
-        var newResult = _recompute(states);
+        var newResult = _recompute(BuildRowStates());
+        // #579: a value that can't be used gives the row its next role, with the reason shown.
+        // The row just changed goes first: undoing it may be all that's needed (two long texts are
+        // over the limit together). Each pass settles at least one row, so this ends.
+        var notes = new List<string>();
+        while (newResult is { Diagnostic: null, ValueProblems.Count: > 0 })
+        {
+            foreach (var (source, problem) in newResult.ValueProblems)
+            {
+                if (changedRole != null && !source.Equals(changedRole) && newResult.ValueProblems.ContainsKey(changedRole))
+                    continue;
+                var row = newResult.Bindings.First(b => Equals(b.Source, source) && !b.IsExpansion);
+                var first = _firstSeen.TryGetValue(source, out var seen) ? seen.Role : BindingRole.Input;
+                _roleOverrides[source] = GatherRoleCycle.Next(
+                    first, BindingRole.Value, row.CanToggleRole, canHardcode: true);
+                if (_roleOverrides[source] == BindingRole.Step)
+                    _orphanTracker.Forget(source);
+                notes.Add($"{source.A1Address} can't be written as its value. {problem}");
+            }
+
+            newResult = _recompute(BuildRowStates());
+        }
+
         if (newResult == null || newResult.Diagnostic != null)
         {
             // Defensive: a Recompute shouldn't return null or a
@@ -849,6 +895,15 @@ public partial class GatherWindow
             activeAfter,
             new HashSet<FormulaRef>(_excluded.Keys),
             causedBy);
+
+        // A range that takes in a hardcoded cell reads it live again.
+        foreach (var (source, role) in _roleOverrides)
+            if (role == BindingRole.Value && !activeAfter.Contains(source)
+                && !_excluded.ContainsKey(source) && !_orphanTracker.Orphans.Any(o => o.Key.Equals(source))
+                && newResult.Bindings.Any(b => b.Source.IsRange && b.Source.Covers(source.Start)))
+                notes.Add($"{source.A1Address} is now read as part of a range, so its value isn't written.");
+        if (notes.Count > 0)
+            SetValueNote(string.Join("\n", notes));
 
         _result = newResult;
         RefreshPreview();
@@ -890,6 +945,9 @@ public partial class GatherWindow
             if (_nameOverrides.TryGetValue(vm.Source, out var n)
                 && GatherNameValidator.IsCanonical(n))
                 nameOverride = n;
+            else if (roleOverride == BindingRole.Value && !_nameOverrides.ContainsKey(vm.Source)
+                     && _firstSeen.TryGetValue(vm.Source, out var firstSeen))
+                nameOverride = firstSeen.Name;
             states.Add(new RowState(vm.Source, vm.Include, roleOverride, nameOverride));
         }
 
@@ -958,6 +1016,12 @@ public partial class GatherWindow
         {
             _suppressRecompute = false;
         }
+    }
+
+    private void SetValueNote(string? text)
+    {
+        ValueNoteText.Text = text ?? "";
+        ValueNoteText.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private bool HasUnusableOverride(FormulaRef source)
@@ -1102,6 +1166,7 @@ public class GatherRowVm : INotifyPropertyChanged
         _rhs = binding.Rhs;
         IsExpansion = binding.IsExpansion;
         CanToggleRole = binding.CanToggleRole;
+        CanHardcode = binding.CanHardcode;
         SliceOf = binding.SliceOf;
         StraddlesSpillAnchor = binding.StraddlesSpillAnchor;
         OrphanedByAddress = orphanedByAddress;
@@ -1143,10 +1208,24 @@ public class GatherRowVm : INotifyPropertyChanged
     /// </summary>
     public string Role => IsSlice
         ? "slice"
-        : RoleEnum == BindingRole.Input ? "input" : "step";
+        : RoleEnum switch
+        {
+            BindingRole.Input => "input",
+            BindingRole.Value => "value",
+            _ => "step"
+        };
 
     public bool IsExpansion { get; }
     public bool CanToggleRole { get; }
+
+    /// <summary>#579: the row can be switched to the value it holds now.</summary>
+    public bool CanHardcode { get; }
+
+    public string RoleToolTip => !CanHardcode
+        ? "Click to flip between input and step"
+        : CanToggleRole
+            ? "Click (Alt+I) for the next role: input, step, or the value it holds now"
+            : "Click (Alt+I) to flip between input and the value it holds now";
 
     /// <summary>
     ///     The anchor row this row is a slice of, or null on ordinary rows.
@@ -1222,8 +1301,12 @@ public class GatherRowVm : INotifyPropertyChanged
             if (_rhs == v) return;
             _rhs = v;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(RhsLine));
         }
     }
+
+    /// <summary><see cref="Rhs" /> on one line: a hardcoded text can hold line breaks.</summary>
+    public string RhsLine => RoleEnum != BindingRole.Value ? Rhs : Rhs.Replace("\r\n", "\u21b5").Replace('\n', '\u21b5').Replace('\r', '\u21b5');
 
     /// <summary>
     ///     False when the user's typed <see cref="Name" /> isn't a
@@ -1338,10 +1421,10 @@ public class GatherRowVm : INotifyPropertyChanged
     ///     edit it, which you can't.
     /// </summary>
     public Visibility RoleToggleVisibility =>
-        CanToggleRole && !IsOrphan ? Visibility.Visible : Visibility.Collapsed;
+        (CanToggleRole || CanHardcode) && !IsOrphan ? Visibility.Visible : Visibility.Collapsed;
 
     public Visibility RoleStaticVisibility =>
-        CanToggleRole && !IsOrphan ? Visibility.Collapsed : Visibility.Visible;
+        (CanToggleRole || CanHardcode) && !IsOrphan ? Visibility.Collapsed : Visibility.Visible;
 
     // Orphan rows always render muted regardless of Include — they're
     // visually distinct from active rows by design (the user lost them
