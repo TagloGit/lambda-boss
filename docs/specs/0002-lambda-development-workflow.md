@@ -147,7 +147,7 @@ tests:
 Test value types:
 - Scalars: numbers, strings, booleans
 - 2D arrays: nested arrays `[[row1col1, row1col2], [row2col1]]` (Excel's native return format)
-- `expected_type`: for cases where exact value matching isn't practical (e.g. Help output), assert on the return type/shape instead
+- `expected_type`: for cases where exact value matching isn't practical (e.g. Help output), assert on the return type/shape instead. `expected_type: text` goes beside `expected`: it checks that every value is text, then the values
 - Floating-point tolerance: `1e-10` for numeric comparisons (within Excel's 15-digit precision)
 
 **Test runner:** A new test class `LambdaHarnessTests` in the existing `lambda-boss.AddinTests` project:
