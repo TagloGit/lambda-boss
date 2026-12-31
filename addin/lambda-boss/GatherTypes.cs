@@ -399,7 +399,7 @@ public sealed record GatherResult(
 ///     and 0010 left it. <see cref="Names" /> is what the workbook already names, which no
 ///     variable may hide (#578); it applies with the switch on or off.
 /// </summary>
-public sealed record GatherOptions(bool Next = false, WorkbookNames? Names = null);
+public sealed record GatherOptions(bool Next = false, TakenNames? Names = null);
 
 /// <summary>
 ///     What a cell holds, as far as naming needs to know: <see cref="IsEmpty" /> for a

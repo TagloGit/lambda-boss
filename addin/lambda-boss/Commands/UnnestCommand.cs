@@ -44,7 +44,7 @@ internal static class UnnestCommand
             // Snapshot the workbook's names (every sheet's, and Table names) once when the
             // dialog opens so the auto-namer avoids colliding with them. The engine consults
             // this on every Recompute (no further COM round-trips).
-            var definedNames = WorkbookNames.Read((object)workbook).All;
+            var definedNames = TakenNames.Read((object)workbook).All;
 
             UnnestResult result;
             try

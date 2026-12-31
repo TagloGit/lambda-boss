@@ -9,9 +9,9 @@ namespace LambdaBoss.Tests;
 public class GatherNameClashTests
 {
     private static GatherResult Gather(
-        StubCellSource source, string sink, bool next, WorkbookNames? names = null, params RowState[] rows)
+        StubCellSource source, string sink, bool next, TakenNames? names = null, params RowState[] rows)
     {
-        var options = new GatherOptions(next, names ?? new WorkbookNames("Book1.xlsx"));
+        var options = new GatherOptions(next, names ?? new TakenNames("Book1.xlsx"));
         var at = source.Ref(sink);
         return rows.Length == 0
             ? GatherEngine.Gather(at, new[] { at }, source, options)!
@@ -26,7 +26,7 @@ public class GatherNameClashTests
     public void LabelLikeANamedRangeTheFormulaReads_IsSuffixed(bool next)
     {
         var source = new StubCellSource().WithLabel("A1", "Price").WithFormula("B2", "=A2*2+price");
-        var names = new WorkbookNames().AddDefined("price");
+        var names = new TakenNames().AddDefined("price");
 
         var r = Gather(source, "B2", next, names);
 
@@ -42,7 +42,7 @@ public class GatherNameClashTests
         var source = new StubCellSource()
             .WithLabel("A1", "rate").WithLabel("B1", "Sales").WithLabel("C1", "nth").WithLabel("D1", "free")
             .WithFormula("F2", "=A2+B2+C2+D2");
-        var names = new WorkbookNames()
+        var names = new TakenNames()
             .AddDefined("'My Sheet'!RATE").AddTable("Sales").AddDefined("NTH").AddDefined("_xlfn.FREE");
 
         Assert.Equal(new[] { "rate_2", "sales_2", "nth_2", "free" }, Names(Gather(source, "F2", next, names)).OrderBy(n => n == "free" ? 3 : n == "nth_2" ? 2 : n == "sales_2" ? 1 : 0));
@@ -52,7 +52,7 @@ public class GatherNameClashTests
     public void SuffixedNameThatIsAlsoTaken_MovesOn()
     {
         var source = new StubCellSource().WithLabel("A1", "Price").WithFormula("B2", "=A2*2");
-        var names = new WorkbookNames().AddDefined("price").AddDefined("price_2");
+        var names = new TakenNames().AddDefined("price").AddDefined("price_2");
 
         Assert.Equal(new[] { "price_3" }, Names(Gather(source, "B2", true, names)));
     }
@@ -60,10 +60,10 @@ public class GatherNameClashTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void FallbackNames_SkipWorkbookNames(bool next)
+    public void FallbackNames_SkipTakenNames(bool next)
     {
         var source = new StubCellSource().WithLiteral("A2").WithFormula("B2", "=A2*2").WithFormula("C2", "=B2+A2");
-        var names = new WorkbookNames().AddDefined("step_1").AddDefined("input_1");
+        var names = new TakenNames().AddDefined("step_1").AddDefined("input_1");
 
         var r = Gather(source, "C2", next, names);
 
@@ -80,7 +80,7 @@ public class GatherNameClashTests
             .WithLabel("A1", "qty").WithLabel("C1", "total")
             .WithFormula("C2", "=LET(price, A2*2, price+SUM(t[price])+1)")
             .WithFormula("D2", "=C2+price");
-        var names = new WorkbookNames().AddDefined("price");
+        var names = new TakenNames().AddDefined("price");
 
         var r = Gather(source, "D2", next, names);
 
@@ -96,7 +96,7 @@ public class GatherNameClashTests
     public void VariableFromAnInnerLetInTheSink_IsRenamed(bool next)
     {
         var source = new StubCellSource().WithLabel("A1", "qty").WithFormula("D2", "=LET(price, price+A2, price*2)");
-        var names = new WorkbookNames().AddDefined("price");
+        var names = new TakenNames().AddDefined("price");
 
         var r = Gather(source, "D2", next, names);
 
@@ -109,7 +109,7 @@ public class GatherNameClashTests
     {
         // `p, price` must stay a row: `price` is the workbook's, not an existing binding.
         var source = new StubCellSource().WithFormula("D2", "=LET(p, price, q, p*A2, q+p)");
-        var names = new WorkbookNames().AddDefined("price");
+        var names = new TakenNames().AddDefined("price");
 
         var r = Gather(source, "D2", true, names);
 
@@ -158,7 +158,7 @@ public class GatherNameClashTests
         var source = new StubCellSource()
             .WithFormula("'My Data'!B2", "=both*B1")
             .WithFormula("B8", "='My Data'!B2+1");
-        var names = new WorkbookNames("Book1.xlsx").AddDefined("both").AddDefined("'My Data'!both");
+        var names = new TakenNames("Book1.xlsx").AddDefined("both").AddDefined("'My Data'!both");
 
         var step = Gather(source, "B8", next, names).Bindings.Single(b => b.Role == BindingRole.Step);
 
@@ -169,7 +169,7 @@ public class GatherNameClashTests
     public void StepOnAnotherSheet_KeepsReadingTheWorkbookNameTheStartSheetAlsoHas()
     {
         var source = new StubCellSource().WithFormula("Data!B2", "=both*B1").WithFormula("B8", "=Data!B2+1");
-        var names = new WorkbookNames("My book.xlsx").AddDefined("both").AddDefined("Sheet1!both");
+        var names = new TakenNames("My book.xlsx").AddDefined("both").AddDefined("Sheet1!both");
 
         var step = Gather(source, "B8", true, names).Bindings.Single(b => b.Role == BindingRole.Step);
 
@@ -179,7 +179,7 @@ public class GatherNameClashTests
     [Fact]
     public void Qualify_LeavesBoundNamesAndOtherNamesAlone()
     {
-        var names = new WorkbookNames("B.xlsx").AddDefined("Data!rate").AddDefined("Data!fn").AddDefined("price");
+        var names = new TakenNames("B.xlsx").AddDefined("Data!rate").AddDefined("Data!fn").AddDefined("price");
 
         Assert.Equal(
             "=LET(rate,1,rate*price)+Data!rate+Data!fn(2)+Data!rate",
@@ -189,10 +189,10 @@ public class GatherNameClashTests
     }
 
     [Fact]
-    public void SavedLambda_ParametersAvoidWorkbookNames()
+    public void SavedLambda_ParametersAvoidTakenNames()
     {
         var source = new StubCellSource().WithLabel("A1", "Price").WithFormula("B2", "=A2*2+price");
-        var r = Gather(source, "B2", true, new WorkbookNames().AddDefined("price"));
+        var r = Gather(source, "B2", true, new TakenNames().AddDefined("price"));
 
         var lambda = GatherLambdaBuilder.Build("calc", r.Bindings, r.Body!)!;
 
@@ -207,7 +207,7 @@ public class GatherNameClashTests
         var source = new StubCellSource().WithLabel("A1", "qty").WithFormula("B2", "=A2*2+price");
         var row = new RowState(new FormulaRef(source.Ref("A2")), NameOverride: "Price");
 
-        var r = Gather(source, "B2", next, new WorkbookNames().AddDefined("price"), row);
+        var r = Gather(source, "B2", next, new TakenNames().AddDefined("price"), row);
 
         Assert.Equal(new[] { "Price_2" }, Names(r));
     }
@@ -216,7 +216,7 @@ public class GatherNameClashTests
     public void Dialog_RefusesATypedNameThatClashes_AndSaysWhy()
     {
         var source = new StubCellSource().WithLabel("A1", "qty").WithFormula("B2", "=A2*2+price");
-        var reserved = Gather(source, "B2", true, new WorkbookNames().AddDefined("Nth")).ReservedNames;
+        var reserved = Gather(source, "B2", true, new TakenNames().AddDefined("Nth")).ReservedNames;
 
         Assert.Contains("'nth'", GatherNameValidator.Problem("nth", reserved));
         Assert.Contains("'price'", GatherNameValidator.Problem("price", reserved));

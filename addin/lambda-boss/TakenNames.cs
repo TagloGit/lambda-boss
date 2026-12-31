@@ -6,14 +6,14 @@ namespace LambdaBoss;
 ///     them, so Gather and Unnest avoid them (#578). Plain data: <see cref="Read" /> fills it
 ///     from the live workbook once, when the dialog opens. Names compare without case.
 /// </summary>
-public sealed class WorkbookNames
+public sealed class TakenNames
 {
     private readonly HashSet<string> _all = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _workbookScope = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _bySheet = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="book">The workbook's name, <c>Book1.xlsx</c>: how a workbook-scoped name is written where a sheet's own hides it.</param>
-    public WorkbookNames(string book = "")
+    public TakenNames(string book = "")
     {
         Book = book;
     }
@@ -29,7 +29,7 @@ public sealed class WorkbookNames
     ///     Adds a defined name as <c>Name.Name</c> gives it: <c>price</c>, or <c>Data!price</c> /
     ///     <c>'My Sheet'!price</c> for a sheet's own. Excel's internal <c>_xl…</c> names are skipped.
     /// </summary>
-    public WorkbookNames AddDefined(string qualified)
+    public TakenNames AddDefined(string qualified)
     {
         if (string.IsNullOrEmpty(qualified)) return this;
         var bang = qualified.LastIndexOf('!');
@@ -52,7 +52,7 @@ public sealed class WorkbookNames
         return this;
     }
 
-    public WorkbookNames AddTable(string name)
+    public TakenNames AddTable(string name)
     {
         if (!string.IsNullOrEmpty(name)) _all.Add(name);
         return this;
@@ -92,11 +92,11 @@ public sealed class WorkbookNames
     ///     Reads the live workbook. A name or Table that can't be read is skipped and logged: the
     ///     names a gathered formula itself uses are avoided anyway.
     /// </summary>
-    internal static WorkbookNames Read(dynamic workbook)
+    internal static TakenNames Read(dynamic workbook)
     {
         string book = "";
         Try("Book", () => book = (string)workbook.Name);
-        var names = new WorkbookNames(book);
+        var names = new TakenNames(book);
 
         // Workbook.Names holds every sheet's own names too, as Sheet!name.
         Try("Names", () =>
@@ -134,7 +134,7 @@ public sealed class WorkbookNames
         }
         catch (Exception ex)
         {
-            Common.Logger.Error($"WorkbookNames/{what}", ex);
+            Common.Logger.Error($"TakenNames/{what}", ex);
         }
     }
 }

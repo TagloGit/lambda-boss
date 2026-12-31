@@ -953,7 +953,7 @@ public static class GatherEngine
     ///     renamed, so those stay free. Native function names aren't here: Excel never lets a
     ///     variable hide one.
     /// </summary>
-    private static HashSet<string> ReservedNames(IEnumerable<string?> formulas, WorkbookNames? names)
+    private static HashSet<string> ReservedNames(IEnumerable<string?> formulas, TakenNames? names)
     {
         var reserved = new HashSet<string>(
             names?.All ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
