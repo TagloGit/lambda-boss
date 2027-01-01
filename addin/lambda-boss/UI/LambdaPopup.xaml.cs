@@ -287,7 +287,7 @@ public partial class LambdaPopup
             SlashCommand c => c.Description,
             LibraryDisplayItem l => l.Description,
             LambdaDisplayItem l => l.Description,
-            _ => ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0 ? "Nothing matches. Esc to start again." : ""
+            _ => ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0 ? "Nothing matches" : ""
         };
     }
 

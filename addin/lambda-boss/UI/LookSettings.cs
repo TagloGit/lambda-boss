@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 using LambdaBoss.UI.Theming;
 
@@ -89,7 +90,9 @@ internal sealed class LookSettings : StackPanel
     }
 
     /// <summary>Puts the keyboard on the look in use, where the arrow keys choose another.</summary>
-    public void FocusLook() => _looks.Find(l => l.Radio.IsChecked == true).Radio?.Focus();
+    /// <remarks>After the change of look has settled: a window's new frame takes the keyboard with it.</remarks>
+    public void FocusLook() => Dispatcher.BeginInvoke(DispatcherPriority.Input,
+        new Action(() => _looks.Find(l => l.Radio.IsChecked == true).Radio?.Focus()));
 
     // As radio buttons work everywhere else in Windows: one Tab stop, and the arrows choose.
     private void OneTabStop()
@@ -105,7 +108,7 @@ internal sealed class LookSettings : StackPanel
             return;
         var next = _looks[(_looks.FindIndex(l => l.Radio == sender) + step + _looks.Count) % _looks.Count].Radio;
         next.IsChecked = true;
-        next.Focus();
+        FocusLook();
         e.Handled = true;
     }
 
