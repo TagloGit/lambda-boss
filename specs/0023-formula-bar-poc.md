@@ -215,7 +215,10 @@ taste decides, both ways exist behind an option.
 - After an evaluation over 300 ms the automatic ones pause, and say so, until a quick one.
 - Numbers show as Excel's General. A date shows as one only if it can be followed back to cells
   formatted as dates.
-- Replace refuses what can't be typed back: over 8,192 characters, or a text over 255.
+- Replace refuses what can't be typed back: over 8,192 characters, a text over 255, or an error other
+  than the seven old ones (Excel refuses `=#CALC!` and `=#SPILL!`, also inside an array).
+- A `SCAN` that carries an array makes Excel show its "Nested Arrays" warning bar over the sheet, also
+  from the hidden sheet: the Steps table checks with a `REDUCE` first.
 - WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
 
 ### Committing (option `commit`)

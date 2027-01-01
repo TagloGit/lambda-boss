@@ -70,6 +70,12 @@ internal static class ValueText
             : t.ToString(d == Math.Floor(d) ? "d MMM yyyy" : "d MMM yyyy HH:mm", CultureInfo.InvariantCulture);
     }
 
+    // The others (#CALC!, #SPILL!, #FIELD! …) Excel refuses in a formula, alone or in an array (VM, 1 Jan 2027).
+    private static readonly HashSet<string> TypedErrors = new()
+    {
+        "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A"
+    };
+
     /// <summary>One value as Excel would read it in a formula.</summary>
     public static string Literal(object? value) => value switch
     {
@@ -94,8 +100,8 @@ internal static class ValueText
             foreach (var v in result.Values)
                 if (v is string { Length: > MaxTextLiteral })
                     refusal = $"A text in it is longer than the {MaxTextLiteral} characters Excel allows in a formula.";
-                else if (v is EvalError e && e.Text.StartsWith("#ERR", StringComparison.Ordinal))
-                    refusal = "It holds an error Excel can't read back.";
+                else if (v is EvalError e && !TypedErrors.Contains(e.Text))
+                    refusal = $"Excel doesn't take {e.Text} in a formula.";
         if (refusal is not null)
             return null;
         if (result.Rows == 1 && result.Cols == 1)

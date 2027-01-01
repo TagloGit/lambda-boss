@@ -108,6 +108,8 @@ public class ValueTextTests
         Assert.Contains("255", text);
         Assert.Null(ValueText.Literal(EvalResult.FromValue2(new object[,] { { 1.0 } }, null, 1, 5000, 1), out var cut));
         Assert.Contains("5000×1", cut);
+        Assert.Null(ValueText.Literal(EvalResult.FromValue2(new EvalError("#CALC!"), null, 1), out var calc));
+        Assert.Contains("#CALC!", calc);
     }
 
     [Fact]
