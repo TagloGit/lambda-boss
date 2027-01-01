@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,7 +18,7 @@ namespace LambdaBoss.UI.Theming;
 /// </summary>
 internal sealed class LookFrame
 {
-    private static readonly ConditionalWeakTable<Window, LookFrame> Frames = new();
+    private static readonly ConcurrentDictionary<IntPtr, LookFrame> Frames = new();
     [ThreadStatic] private static ResourceDictionary? _controls;
 
     private readonly Window _window;
@@ -61,7 +61,6 @@ internal sealed class LookFrame
     public static void Attach(Window window, string id, Func<LookLayout, Size> size, Action<LookLayout>? arrange = null, bool stays = false)
     {
         var frame = new LookFrame(window, id, size, arrange, stays, size(LookLayout.Form).Height == 0);
-        Frames.Add(window, frame);
         Theme.OnRestyle(window, frame.Apply);
         window.SourceInitialized += (_, _) => frame.OnHandle();
         window.Loaded += (_, _) => frame.PlaceAgain();
@@ -242,7 +241,11 @@ internal sealed class LookFrame
     private void OnHandle()
     {
         PaintTitleBar(_window);
-        HwndSource.FromHwnd(new WindowInteropHelper(_window).Handle)?.AddHook(OnMessage);
+        // By handle: until it first shows, a window can't be found from its handle through WPF.
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        Frames[hwnd] = this;
+        _window.Closed += (_, _) => Frames.TryRemove(hwnd, out _);
+        HwndSource.FromHwnd(hwnd)?.AddHook(OnMessage);
     }
 
     private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
@@ -326,7 +329,7 @@ internal sealed class LookFrame
     /// </summary>
     public static bool TryPlace(IntPtr excel, IntPtr hwnd)
     {
-        if (!Options.On || HwndSource.FromHwnd(hwnd)?.RootVisual is not Window window || !Frames.TryGetValue(window, out var frame))
+        if (!Options.On || !Frames.TryGetValue(hwnd, out var frame))
             return false;
         frame._excel = excel;
         return frame.Place(hwnd);

@@ -273,6 +273,7 @@ public partial class LambdaPopup
         ModeBar.Visibility = layout == LookLayout.Minimal ? Visibility.Collapsed : Visibility.Visible;
         foreach (var list in _classicRows.Keys)
             list.BorderThickness = new Thickness(layout is LookLayout.Minimal or LookLayout.Side ? 0 : 1);
+        StatusText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
         DetailText.Visibility = layout is LookLayout.Minimal or LookLayout.Side ? Visibility.Visible : Visibility.Collapsed;
         ShowDetail();
     }
