@@ -89,7 +89,12 @@ public class LambdaHarnessTests
                 // and more correct than Thread.Sleep(500). See issue investigation 2026-05-28.
                 _excel.Application.Calculate();
 
-                if (!string.IsNullOrEmpty(expectedType))
+                // "text" checks the type and then the values too: AssertValuesEqual alone
+                // treats the text "5" and the number 5 as equal.
+                if (expectedType == "text")
+                    AssertAllText(cell, testName);
+
+                if (!string.IsNullOrEmpty(expectedType) && expectedType != "text")
                     AssertType(cell, expectedType, testName);
                 else if (expected is List<object> expectedRows)
                     AssertArray(cell, expectedRows, testName);
@@ -269,6 +274,33 @@ public class LambdaHarnessTests
         }
 
         AssertValuesEqual(expected, actual, testName, "");
+    }
+
+    private static void AssertAllText(dynamic cell, string testName)
+    {
+        // Value2 is a 2-D array for a spill and a plain object for a single cell.
+        object? value;
+        if ((bool)cell.HasSpill)
+        {
+            var spillRange = cell.SpillingToRange;
+            try
+            {
+                value = spillRange.Value2;
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(spillRange);
+            }
+        }
+        else
+        {
+            value = cell.Value2;
+        }
+
+        var items = value is object[,] grid ? grid.Cast<object?>() : new[] { value };
+        foreach (var item in items)
+            Assert.True(item is string,
+                $"[{testName}] Expected text but got {item?.GetType().Name ?? "empty"}: {item}");
     }
 
     private void AssertType(dynamic cell, string expectedType, string testName)

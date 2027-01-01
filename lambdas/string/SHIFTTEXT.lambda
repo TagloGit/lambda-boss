@@ -1,0 +1,94 @@
+/*  FUNCTION NAME:      SHIFTTEXT
+    DESCRIPTION:*//**Shifts each letter of a text along the alphabet, wrapping round (Caesar shift): encode with +n, decode with -n. Keeps case; spaces and punctuation stay as they are.*/
+/*  RETURNS:            text: the shifted text; lifts over arrays of text. With shift left out, an array of every possible shift (26 for A-Z)
+    PARAMETERS:
+        text            (Required) The text to shift. Also accepts an array of texts - result lifts element-wise.
+        shift           (Optional) Places to move each letter: negative goes back, any size wraps, fractions round down. A list is one shift per LETTER, repeating when short (blank cells skipped). For one shift per TEXT use MAP(texts, shifts, SHIFTTEXT); texts and shifts of the same shape, or several texts with a two-way grid of shifts, give #N/A; any other list, even a column under a row of texts, is still per letter. Left out = every shift: row k is the text shifted by k; a column of texts gives one row each, shifts 1 to 26 across.
+        step            (Optional) Extra shift added for each letter after the first. Default 0. Shifts of 1x, 2x, 3x...: give n as both shift and step. Non-letters don't use up a step.
+        no_wrap         (Optional) (0) wrap round the alphabet [default], (1) add to CODE and use CHAR, (2) add to UNICODE and use UNICHAR. With 1 or 2 every character moves, spaces too, and the last three arguments do nothing.
+        alphabet        (Optional) The letters in order, as one text or a list. Default A-Z. Only its characters move. Case matters when it holds both cases, e.g. VSTACK(ALPHABET(1), ALPHABET()) for a-z then A-Z. Exactly two cells holding a text each, {"from";"to"}, read in the first and write in the second; any other block is one alphabet, read across then down.
+        keep_case       (Optional) TRUE = each letter keeps its case [default], FALSE = letters come out in the alphabet's own case (capitals for A-Z) [default when two alphabets are given].
+        count_all       (Optional) FALSE = only letters use up a shift from the list or a step [default], TRUE = every character does.
+    EXAMPLE:            =SHIFTTEXT("Hello Dr. Falken!", 14) -> "Vszzc Rf. Tozysb!"
+    NOTE:               Shift 1x, 2x, 3x...: =SHIFTTEXT("xskdtdgy", -3, -3) -> "umbrella"
+    NOTE:               Unknown shift: =SHIFTTEXT("KIAM") spills all 26; row 18 is "CASE"
+    REVISIONS:          Date        Developer   Description
+                        2026-12-29  Claude      Initial version (lambda-boss#571)
+                        2026-12-29  Claude      An alphabet is a pair only as two texts; several texts with a grid of shifts give #N/A; float noise in a shift is ignored (lambda-boss#573)
+*/
+SHIFTTEXT = LAMBDA(
+//  Parameter Declarations
+    [text],
+    [shift],
+    [step],
+    [no_wrap],
+    [alphabet],
+    [keep_case],
+    [count_all],
+    LET(
+    //  Check inputs
+        findAll, ISOMITTED(shift),
+        shifts, IF(findAll, 0, IF(ROWS(shift) * COLUMNS(shift) = 1, shift, TOROW(shift, 1))),
+        stepBy, IF(ISOMITTED(step), 0, step),
+        noWrap, IF(ISOMITTED(no_wrap), 0, N(no_wrap)),
+        countAll, IF(ISOMITTED(count_all), FALSE, count_all),
+    //  A character as its code point; one built from several (flags, skin tones) as all of them joined
+        keyOf, LAMBDA(glyphs,
+                  LET(plain, REGEXREPLACE(glyphs, "\x{FE0F}", ""),
+                      isSingle, IF(plain = "", TRUE, EXACT(UNICHAR(UNICODE(plain)), plain)),
+                      IF(AND(isSingle), IF(plain = "", 0, UNICODE(plain)),
+                          MAP(plain, isSingle, LAMBDA(g, single, IF(g = "", 0, IF(single, UNICODE(g), TEXTJOIN("-", , UNICODE(REGEXEXTRACT(g, "[\s\S]", 1)))))))))),
+    //  The alphabet to read in and the one to write in (the same unless a pair is given)
+        rings, IF(ISOMITTED(alphabet), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", TOCOL(alphabet, 1)),
+        isPair, IF(ISOMITTED(alphabet), FALSE,
+                IF(AND(ROWS(alphabet) * COLUMNS(alphabet) = 2, ROWS(rings) = 2), AND(LEN(REGEXREPLACE(rings, "\X", "x")) > 1), FALSE)),
+        keepCase, IF(ISOMITTED(keep_case), NOT(isPair), keep_case),
+        fromText, IF(isPair, INDEX(rings, 1, 1), CONCAT(rings)),
+        toText, IF(isPair, INDEX(rings, 2, 1), fromText),
+        fromRing, REGEXEXTRACT(fromText, "\X", 1),
+        toRing, REGEXEXTRACT(toText, "\X", 1),
+        size, COLUMNS(fromRing),
+        caseMatters, NOT(OR(EXACT(fromText, UPPER(fromText)), EXACT(fromText, LOWER(fromText)))),
+        ringCodes, keyOf(IF(caseMatters, fromRing, UPPER(fromRing))),
+        isJumbled, IF(isPair, FALSE, SUM(LEN(REGEXREPLACE(rings, "\X", "x"))) <> size),
+    //  Procedure
+        moveAt, LAMBDA(shiftRow, nth,
+                  INT(ROUND(
+                      IF(COLUMNS(shiftRow) = 1, shiftRow, INDEX(shiftRow, 1, MOD(nth - 1, COLUMNS(shiftRow)) + 1))
+                      + stepBy * (nth - 1), 6))),
+        wrapped, LAMBDA(txt, shiftRow,
+                  LET(glyphs, REGEXEXTRACT(txt, "\X", 1),
+                      pos, IFERROR(XMATCH(keyOf(IF(caseMatters, glyphs, UPPER(glyphs))), ringCodes), 0),
+                      nth, IF(countAll, SEQUENCE(1, COLUMNS(glyphs)), SCAN(0, --(pos > 0), SUM)),
+                      moved, INDEX(toRing, 1, MOD(pos - 1 + moveAt(shiftRow, nth), size) + 1),
+                      cased, IF(OR(caseMatters, NOT(keepCase)), moved,
+                              IF(NOT(EXACT(glyphs, UPPER(glyphs))), LOWER(moved),
+                              IF(NOT(EXACT(glyphs, LOWER(glyphs))), UPPER(moved), moved))),
+                      CONCAT(IF(pos > 0, cased, glyphs)))),
+        unwrapped, LAMBDA(txt, shiftRow,
+                  LET(points, REGEXEXTRACT(txt, "[\s\S]", 1),
+                      move, moveAt(shiftRow, SEQUENCE(1, COLUMNS(points))),
+                      IF(noWrap = 1,
+                          CONCAT(IF(EXACT(CHAR(CODE(points)), points), CHAR(CODE(points) + move), NA())),
+                          CONCAT(UNICHAR(UNICODE(points) + move))))),
+        one, LAMBDA(txt, shiftRow,
+                  IF(txt = "", "", IF(noWrap = 0, wrapped(txt, shiftRow), unwrapped(txt, shiftRow)))),
+        everyShift, LAMBDA(
+                  LET(words, TOCOL(text) & "",
+                      grid, MAP(IF(SEQUENCE(1, size), words),
+                                SEQUENCE(1, size) + 0 * SEQUENCE(ROWS(words)),
+                                one),
+                      IF(ROWS(text) > 1, IF(COLUMNS(text) = 1, grid, TRANSPOSE(grid)), TRANSPOSE(grid)))),
+    //  Several texts with shifts that could be one per text or one per letter
+        unclear, IF(findAll, FALSE,
+                    AND(ROWS(text) * COLUMNS(text) > 1,
+                        OR(AND(ROWS(text) = ROWS(shift), COLUMNS(text) = COLUMNS(shift)),
+                           AND(ROWS(shift) > 1, COLUMNS(shift) > 1)))),
+        result, IF(OR(unclear, isJumbled, size <> COLUMNS(toRing)), NA(),
+                IF(findAll, IF(noWrap = 0, everyShift(), NA()),
+                IF(OR(ROWS(text) > 1, COLUMNS(text) > 1),
+                    MAP(text, LAMBDA(txt, one(txt, shifts))),
+                    one(@text, shifts)))),
+        result
+)
+);

@@ -1,0 +1,55 @@
+/*  FUNCTION NAME:      GREEDYSPLIT
+    DESCRIPTION:*//**Splits a total into units, taking as many of the largest as fit, then the next: change from coins, plates on a bar. Returns how many of each.*/
+/*  RETURNS:            array: how many of each unit, in the order and direction the units were given. Several totals give one row (or column) each
+    PARAMETERS:
+        total           (Required) The amount to split. Also accepts a column of totals (one row of counts each) or a row of totals (one column each). Zero or negative takes nothing.
+        units           (Required) The unit sizes, a row or a column, in any order: they are sorted inside, and the counts come back in your order. Decimals, fractions and times are fine: unless everything is whole, a total within 0.0001 of the next unit reaches it (less for units below 1: a ten-thousandth of the smallest), and a left over that small shows as 0. ROUND first if the total is a small difference of very large numbers. A total too large to tell the smallest unit apart gives #N/A. Blank, zero or negative units count 0.
+        left_over       (Optional) (0) counts only, what is left over is NOT shown [default], (1) counts with what is left over added at the end, (2) only what is left over.
+    EXAMPLE:            =GREEDYSPLIT(1589, {63,17,1}) -> {25,0,14}
+    NOTE:               As text: =TEXTJOIN(",", , GREEDYSPLIT(86, {10,5,1}) & {"A","B","C"}) -> "8A,1B,1C"
+    NOTE:               Greedy is not always the fewest pieces: 6 from {4,3,1} gives 1,0,2 (three pieces) where 3+3 is two. It is the fewest for ordinary coins and plates.
+    REVISIONS:          Date        Developer   Description
+                        2026-12-29  Claude      Initial version (lambda-boss#571)
+                        2026-12-29  Claude      One tolerance rule: a ten-thousandth of the smallest unit, never more than 0.0001 (lambda-boss#573)
+*/
+GREEDYSPLIT = LAMBDA(
+//  Parameter Declarations
+    [total],
+    [units],
+    [left_over],
+    LET(
+    //  Check inputs
+        mode, IF(ISOMITTED(left_over), 0, N(left_over)),
+    //  A value within float noise of a whole number is that number
+        snap, LAMBDA(v, IF(v = ROUND(v, 0), ROUND(v, 0), v)),
+        sizes, snap(--TOCOL(units)),
+        n, ROWS(sizes),
+        amounts, snap(--TOCOL(total)),
+        m, ROWS(amounts),
+    //  Whole numbers are exact. Otherwise within a ten-thousandth of the smallest unit (or of 1, if less) reaches a unit
+        tolerance, MIN(IF(sizes > 0, sizes, 1), 1) * 1E-4,
+        noise, amounts * 4.5E-16,
+        slack, IF(amounts <= 0, 0,
+                IF((SUM(ABS(sizes - INT(sizes))) = 0) * (amounts = INT(amounts)), IF(amounts > 1E+15, NA(), 0),
+                IF(noise > tolerance, NA(), tolerance))),
+    //  Procedure: state = what is left, a spare column, then the count of each unit, largest first
+        order, SORTBY(SEQUENCE(n), sizes, -1),
+        state, REDUCE(IF({1,0}, amounts, 0), order, LAMBDA(acc, i,
+                  LET(size, INDEX(sizes, i, 1),
+                      remaining, INDEX(acc, SEQUENCE(m), 1),
+                      limit, remaining + slack,
+                      usable, (size > 0) * (remaining > 0),
+                      fits, IF(usable, INT(limit / IF(size > 0, size, 1)), 0),
+                      taken, IF(usable, fits - (fits * size > limit) + ((fits + 1) * size <= limit), 0),
+                      leftNow, remaining - taken * size,
+                      HSTACK(IF(ABS(leftNow) <= slack, 0, leftNow), DROP(acc, , 1), taken)))),
+        rest, LET(raw, TAKE(state, , 1),
+                IF(slack = 0, raw, ROUND(raw, -INT(LOG10(IF(slack = 0, 1, noise * 5)))))),
+        counts, INDEX(state, SEQUENCE(m), 2 + XMATCH(SEQUENCE(1, n), order)),
+        full, SWITCH(mode, 1, HSTACK(counts, rest), 2, rest, counts),
+        isDown, IF(m = 1, COLUMNS(units) = 1, COLUMNS(total) > 1),
+        turned, IF(isDown, TRANSPOSE(full), full),
+        result, IF(ROWS(turned) * COLUMNS(turned) = 1, INDEX(turned, 1, 1), turned),
+        result
+)
+);

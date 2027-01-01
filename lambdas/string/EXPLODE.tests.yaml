@@ -62,3 +62,32 @@ tests:
   - name: non-BMP single-codepoint emoji still one character
     args: ["a\U0001F600b"]
     expected: [["a"], ["\U0001F600"], ["b"]]
+
+  - name: single digit number comes back as text
+    args: ["=5"]
+    expected: "5"
+    expected_type: text
+
+  - name: several digits come back as text
+    args: ["=56"]
+    expected: [["5"], ["6"]]
+    expected_type: text
+
+  - name: number shorter than the chunk comes back as text
+    args: ["=42", "=10"]
+    expected: "42"
+    expected_type: text
+
+  - name: number as long as a sliding window comes back as text
+    args: ["=42", "=2", "=TRUE", "=TRUE"]
+    expected: "42"
+    expected_type: text
+
+  - name: single digit in a cell comes back as text
+    args: ["=C1"]
+    setup:
+      cells:
+        - address: C1
+          values: 7
+    expected: "7"
+    expected_type: text

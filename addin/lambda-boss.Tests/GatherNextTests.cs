@@ -585,7 +585,7 @@ public class GatherNextTests
         // second column, and the cell to its left is spill data, not a label.
         var source = new StubCellSource()
             .WithLabel("AE82", "Deal")
-            .WithFormula("AE83", "=DEAL()")
+            .WithFormula("AE83", "=DEALCARDS()")
             .WithLabel("AE83", "KH")
             .WithSpill("AE83", 10, 2)
             .WithFormula("AH83", "=TEXTJOIN(\",\",,AF83:AF92)");

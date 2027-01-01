@@ -152,6 +152,10 @@ public static class GatherEngine
         if (source is null) throw new ArgumentNullException(nameof(source));
         if (next)
             source = new ReadCellMemoSource(source);
+        var names = options?.Names;
+        // #578: a step from another sheet lands on the sink's, where its sheet's names read differently.
+        string? FormulaOf(CellRef cell, string? formula) =>
+            formula == null || names == null ? formula : names.QualifyFor(formula, cell.Sheet, sink.Sheet);
 
         // Spill-child sink (spec 0010). A child has no formula of its own,
         // so without this check it would fall straight through the
@@ -240,6 +244,34 @@ public static class GatherEngine
         // slipped through, though none currently does).
         HashSet<CellRef>? demotedCells = null;
         HashSet<CellRef>? promotedCells = null;
+        // #579: rows to write as their current value. With no way to read values the role is ignored.
+        var readValues = next ? options!.ReadValues : null;
+        var valueProblems = new Dictionary<FormulaRef, string>();
+        var written = new Dictionary<FormulaRef, WrittenValue>();
+        bool AsValue(FormulaRef fr) =>
+            readValues != null && roleOverrides != null
+            && roleOverrides.TryGetValue(fr, out var asked) && asked == BindingRole.Value;
+
+        // The row's literal, or null with the reason recorded.
+        string? ValueOf(FormulaRef fr)
+        {
+            var rows = fr.End == null ? 1 : fr.End.Row - fr.Start.Row + 1;
+            var cols = fr.End == null ? 1 : fr.End.Column - fr.Start.Column + 1;
+            if (fr.IsSpilled && source.GetSpill(fr.Start) is { } spill)
+                (rows, cols) = (spill.Rows, spill.Columns);
+            var value = (long)rows * cols > ValueLiteral.MaxCells
+                ? new WrittenValue(null, $"It has {(long)rows * cols:N0} cells, too many to write into a formula.")
+                : ValueLiteral.Write(readValues!(fr.Start, rows, cols));
+            if (value.Text == null)
+            {
+                valueProblems[fr] = value.Problem!;
+                return null;
+            }
+
+            written[fr] = value;
+            return value.Text;
+        }
+
         if (roleOverrides != null && roleOverrides.Count > 0)
         {
             foreach (var (fr, role) in roleOverrides)
@@ -256,7 +288,8 @@ public static class GatherEngine
                 // works exactly as spec 0010 requires: RHS becomes `A1#`
                 // and every slice keeps indexing into it.
                 if (WhollyInsideSpill(fr, source) != null) continue;
-                if (role == BindingRole.Input)
+                // A hardcoded cell is a leaf too: nothing behind it is needed.
+                if (role == BindingRole.Input || AsValue(fr))
                 {
                     demotedCells ??= new HashSet<CellRef>();
                     demotedCells.Add(fr.Start);
@@ -360,7 +393,10 @@ public static class GatherEngine
             outcome = freeOutcome;
         }
 
-        var walked = outcome.Cells!;
+        var walked = names == null
+            ? outcome.Cells!
+            : outcome.Cells!.Select(c => c with { Formula = FormulaOf(c.Ref, c.Formula) }).ToList();
+        var reserved = ReservedNames(walked.Select(c => c.Formula), names);
         var walkedCount = walked.Count - outcome.LeafRestrictedCount;
         // Spec 0019 §1: ranges the walk expanded into their cells. Never promoted,
         // never sliced; each is stacked into one binding row. Empty with the switch off.
@@ -595,11 +631,11 @@ public static class GatherEngine
 
             nameByRef = AssignNamesNext(
                 ranges, nonSink, slices, expandedRanges.Keys.ToList(), source, nameOverrides,
-                InCalc, pending, counters, RangeReaderName);
+                InCalc, pending, counters, RangeReaderName, reserved);
         }
         else
         {
-            nameByRef = AssignNames(ranges, nonSink, slices, source, nameOverrides);
+            nameByRef = AssignNames(ranges, nonSink, slices, source, nameOverrides, reserved);
         }
 
         // A range spanning the whole spill has no row; it simply resolves to
@@ -636,17 +672,20 @@ public static class GatherEngine
             var name = nameByRef[range];
             var rhs = range.DisplayAddress(source.SinkSheet);
             straddledAnchorByRange.TryGetValue(range, out var straddledAnchor);
+            var literal = AsValue(range) ? ValueOf(range) : null;
             bindings.Add(new BindingRow(
-                range, BindingRole.Input, name, rhs,
-                StraddlesSpillAnchor: straddledAnchor));
+                range, literal == null ? BindingRole.Input : BindingRole.Value, name, literal ?? rhs,
+                StraddlesSpillAnchor: straddledAnchor,
+                CanHardcode: readValues != null && !range.Start.IsExternal));
         }
 
         // The pool of names already taken — outer ranges and outer cells
         // — used as the collision baseline when splicing inner-LET binding
         // names. Inner expansions add to this set as they go so a second
-        // nested LET sees the first's names.
+        // nested LET sees the first's names. The reserved names are in it too, so
+        // "is this a binding?" is `used` and not `reserved`.
         var used = new HashSet<string>(
-            nameByRef.Values.Where(v => v != PendingName), StringComparer.OrdinalIgnoreCase);
+            nameByRef.Values.Where(v => v != PendingName).Concat(reserved), StringComparer.OrdinalIgnoreCase);
 
         string ResolvePending(FormulaRef key, string kind)
         {
@@ -766,9 +805,11 @@ public static class GatherEngine
                 // Inputs without a source formula (literal-value cells)
                 // can't be promoted — there's nothing to bake into the
                 // RHS — so the dialog hides the toggle for them.
+                var literal = AsValue(cellFormulaRef) ? ValueOf(cellFormulaRef) : null;
                 bindings.Add(new BindingRow(
-                    cellFormulaRef, BindingRole.Input, name, inputRhs,
-                    CanToggleRole: cell.HasSourceFormula));
+                    cellFormulaRef, literal == null ? BindingRole.Input : BindingRole.Value, name, literal ?? inputRhs,
+                    CanToggleRole: cell.HasSourceFormula,
+                    CanHardcode: readValues != null && !cell.Ref.IsExternal));
                 AppendSlices(cell, cellFormulaRef, bindings);
                 continue;
             }
@@ -808,7 +849,7 @@ public static class GatherEngine
                 }
 
                 var (innerRows, body) = ExpandNestedLet(
-                    formulaText, cellFormulaRef, cell.Ref.Sheet, used, nameByRef);
+                    formulaText, cellFormulaRef, cell.Ref.Sheet, used, reserved, nameByRef);
                 stepRows.AddRange(innerRows);
                 stepRhs = body;
             }
@@ -825,7 +866,7 @@ public static class GatherEngine
             // to the alias target so downstream cells (and the sink
             // body) rewrite their refs straight through.
             var stepAlias = TryGetBareIdentifier(stepRhs);
-            if (stepAlias != null && used.Contains(stepAlias))
+            if (stepAlias != null && used.Contains(stepAlias) && !reserved.Contains(stepAlias))
             {
                 nameByRef[cellFormulaRef] = stepAlias;
                 if (isPending)
@@ -865,7 +906,8 @@ public static class GatherEngine
             // cell.
             stepRows.Add(new BindingRow(
                 cellFormulaRef, BindingRole.Step, name, stepRhs,
-                CanToggleRole: true));
+                CanToggleRole: true,
+                CanHardcode: readValues != null));
             AppendSlices(cell, cellFormulaRef, stepRows);
         }
 
@@ -898,7 +940,7 @@ public static class GatherEngine
         if (IsPureLetFormula(sinkFormula))
         {
             var (sinkInnerRows, innerBody) = ExpandNestedLet(
-                sinkFormula, new FormulaRef(sink), sink.Sheet, used, nameByRef);
+                sinkFormula, new FormulaRef(sink), sink.Sheet, used, reserved, nameByRef);
             bindings.AddRange(sinkInnerRows);
             bodyText = innerBody;
         }
@@ -929,9 +971,56 @@ public static class GatherEngine
                 bodyText);
         }
 
+        // #579: a value can't stand in where a formula needs the cell itself.
+        foreach (var row in bindings.Where(b => b.Role == BindingRole.Value))
+        {
+            var problem = ReferenceNeed.Find(
+                              sb.ToString(), row.Name, written[row.Source], options!.LambdaDefinition ?? (_ => null))
+                          ?? (sb.Length > ValueLiteral.MaxFormula
+                              ? $"The formula would be {sb.Length:N0} characters, over Excel's limit of {ValueLiteral.MaxFormula:N0}."
+                              : null);
+            if (problem != null)
+                valueProblems[row.Source] = problem;
+        }
+
         return new GatherResult(
             sink, sinkFormula, bindings, sb.ToString(),
-            WalkedCount: walkedCount, FreeWalkCount: freeWalkCount, Body: bodyText);
+            WalkedCount: walkedCount, FreeWalkCount: freeWalkCount, Body: bodyText)
+        {
+            ReservedNames = reserved,
+            ValueProblems = valueProblems
+        };
+    }
+
+    /// <summary>
+    ///     The names no binding may take (#578): everything the workbook names, plus, from the
+    ///     gathered formulas, every name they read that they don't bind (an add-in function isn't in
+    ///     the workbook's names) and every name an inner LET or LAMBDA binds (a variable of that name
+    ///     would be captured inside it). A formula that is one LET is spliced and its names
+    ///     renamed, so those stay free. Native function names aren't here: Excel never lets a
+    ///     variable hide one.
+    /// </summary>
+    private static HashSet<string> ReservedNames(IEnumerable<string?> formulas, TakenNames? names)
+    {
+        var reserved = new HashSet<string>(
+            names?.All ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var formula in formulas)
+        {
+            var scopes = formula == null ? null : FormulaScopes.TryAnalyze(formula);
+            if (scopes == null) continue;
+            foreach (var use in scopes.FreeUses)
+                if (use.Qualifier == null)
+                    reserved.Add(use.Name);
+            // A variable `b` wins over the column in B:B, and `sum` over the SUM in BYROW(r, SUM).
+            reserved.UnionWith(scopes.BareColumns);
+            reserved.UnionWith(scopes.BareFunctions);
+            var spliced = IsPureLetFormula(formula!) ? scopes.Ast.Root : null;
+            foreach (var binding in scopes.Bindings)
+                if (binding.Binder != spliced)
+                    reserved.Add(binding.Name);
+        }
+
+        return reserved;
     }
 
     /// <summary>
@@ -1300,10 +1389,11 @@ public static class GatherEngine
         Func<CellRef, bool> inCalc,
         HashSet<FormulaRef> pending,
         FallbackCounters counters,
-        Func<FormulaRef, string?> rangeReaderName)
+        Func<FormulaRef, string?> rangeReaderName,
+        IReadOnlyCollection<string> reserved)
     {
         var nameByRef = new Dictionary<FormulaRef, string>();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(reserved, StringComparer.OrdinalIgnoreCase);
         var rangeCounter = 0;
 
         void Claim(FormulaRef key, string baseName)
@@ -1451,10 +1541,11 @@ public static class GatherEngine
         IReadOnlyList<WalkedCell> nonSink,
         IReadOnlyList<SpillSlice> slices,
         ICellSource source,
-        IReadOnlyDictionary<FormulaRef, string>? nameOverrides)
+        IReadOnlyDictionary<FormulaRef, string>? nameOverrides,
+        IReadOnlyCollection<string> reserved)
     {
         var nameByRef = new Dictionary<FormulaRef, string>();
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(reserved, StringComparer.OrdinalIgnoreCase);
         var fallbackCounter = 0;
 
         // PR 12: claim every user-supplied override up front so the name
@@ -1700,7 +1791,7 @@ public static class GatherEngine
         {
             if (overrideRole == BindingRole.Step && cell.Formula != null)
                 return BindingRole.Step;
-            if (overrideRole == BindingRole.Input)
+            if (overrideRole is BindingRole.Input or BindingRole.Value)
                 return BindingRole.Input;
         }
         // External refs and missing-sheet refs surface here as null-formula
@@ -1830,6 +1921,7 @@ public static class GatherEngine
         FormulaRef hostCell,
         string defaultSheet,
         HashSet<string> used,
+        HashSet<string> reserved,
         IReadOnlyDictionary<FormulaRef, string> nameByRef)
     {
         var parsed = LetParser.Parse(letFormula);
@@ -1841,7 +1933,7 @@ public static class GatherEngine
             // Apply inner renames first so a later cell-rewrite that
             // produces a token coincidentally matching an inner name isn't
             // captured by the rename pass.
-            var rhs = ApplyInnerRenames(binding.RhsText, innerRenames);
+            var rhs = LetRenamer.RenameUses(binding.RhsText, innerRenames);
             rhs = CellRefExtractor.Rewrite(rhs, defaultSheet, nameByRef);
 
             // Alias elimination: if the rewritten RHS is exactly an
@@ -1851,7 +1943,7 @@ public static class GatherEngine
             // collapse straight to the target name. Don't claim the
             // original inner name in `used` — it's not a binding anymore.
             var alias = TryGetBareIdentifier(rhs);
-            if (alias != null && used.Contains(alias))
+            if (alias != null && used.Contains(alias) && !reserved.Contains(alias))
             {
                 innerRenames[binding.Name] = alias;
                 continue;
@@ -1875,7 +1967,7 @@ public static class GatherEngine
             innerRows.Add(new BindingRow(hostCell, role, finalName, rhs, IsExpansion: true));
         }
 
-        var body = ApplyInnerRenames(parsed.Body, innerRenames);
+        var body = LetRenamer.RenameUses(parsed.Body, innerRenames);
         body = CellRefExtractor.Rewrite(body, defaultSheet, nameByRef);
 
         return (innerRows, body);
@@ -1914,120 +2006,5 @@ public static class GatherEngine
         if (trimmed.Length == 0)
             return null;
         return BareIdentifierPattern.IsMatch(trimmed) ? trimmed : null;
-    }
-
-    /// <summary>
-    ///     Replaces every bare-identifier occurrence of a key in
-    ///     <paramref name="renames" /> with the mapped value. Tokens are
-    ///     identified by Excel's name-shape rule (<c>[A-Za-z_][A-Za-z0-9_.?]*</c>) —
-    ///     <c>?</c> is part of the name body so a rename of <c>Help?</c>
-    ///     matches the whole token instead of just <c>Help</c>. Strings
-    ///     (<c>"..."</c>) and single-quoted sheet/workbook qualifiers
-    ///     (<c>'My Sheet'!</c>) are skipped wholesale. A token followed by
-    ///     <c>!</c> is treated as a sheet qualifier and left alone —
-    ///     that's a cell-ref position, not a name reference.
-    /// </summary>
-    private static string ApplyInnerRenames(string text, IReadOnlyDictionary<string, string> renames)
-    {
-        if (renames.Count == 0 || string.IsNullOrEmpty(text))
-            return text;
-
-        var sb = new StringBuilder(text.Length);
-        var i = 0;
-        while (i < text.Length)
-        {
-            var c = text[i];
-
-            if (c == '"')
-            {
-                var end = SkipDoubleQuoted(text, i);
-                sb.Append(text, i, end - i);
-                i = end;
-                continue;
-            }
-
-            if (c == '\'')
-            {
-                var end = SkipSingleQuoted(text, i);
-                sb.Append(text, i, end - i);
-                i = end;
-                continue;
-            }
-
-            if (IsIdentStart(c))
-            {
-                var start = i;
-                i++;
-                while (i < text.Length && IsIdentPart(text[i])) i++;
-                var token = text[start..i];
-
-                // Followed by '!' → this is a sheet qualifier inside a
-                // cell ref like Sheet1!A1; never a name reference.
-                var isSheetQualifier = i < text.Length && text[i] == '!';
-                if (!isSheetQualifier && renames.TryGetValue(token, out var renamed))
-                    sb.Append(renamed);
-                else
-                    sb.Append(token);
-                continue;
-            }
-
-            sb.Append(c);
-            i++;
-        }
-
-        return sb.ToString();
-    }
-
-    private static bool IsIdentStart(char c) => char.IsLetter(c) || c == '_';
-
-    // '?' is allowed anywhere except the first char of an Excel name, so
-    // it's part of the identifier body but not its start. Without this,
-    // the tokenizer would split 'Help?' into 'Help' + '?' and an inner
-    // rename keyed on 'Help?' would never match the whole token.
-    private static bool IsIdentPart(char c) =>
-        char.IsLetterOrDigit(c) || c == '_' || c == '.' || c == '?';
-
-    private static int SkipDoubleQuoted(string text, int openQuoteIndex)
-    {
-        var i = openQuoteIndex + 1;
-        while (i < text.Length)
-        {
-            if (text[i] == '"')
-            {
-                if (i + 1 < text.Length && text[i + 1] == '"')
-                {
-                    i += 2;
-                    continue;
-                }
-
-                return i + 1;
-            }
-
-            i++;
-        }
-
-        return text.Length;
-    }
-
-    private static int SkipSingleQuoted(string text, int openQuoteIndex)
-    {
-        var i = openQuoteIndex + 1;
-        while (i < text.Length)
-        {
-            if (text[i] == '\'')
-            {
-                if (i + 1 < text.Length && text[i + 1] == '\'')
-                {
-                    i += 2;
-                    continue;
-                }
-
-                return i + 1;
-            }
-
-            i++;
-        }
-
-        return text.Length;
     }
 }

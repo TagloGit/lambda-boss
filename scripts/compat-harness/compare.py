@@ -57,6 +57,9 @@ def passes(case, r):
     cells = r.get('cells') or [['z:']]
     if case['expected_type'] == 'array':
         return r['rows'] * r['cols'] > 1
+    # eq() treats the text "5" and the number 5 as equal, so "text" checks the type first.
+    if case['expected_type'] == 'text' and not all(t.startswith('s:') for row in cells for t in row):
+        return False
     exp = case['expected']
     if isinstance(exp, list):
         # The C# harness reads SpillingToRange, so a list expectation needs a real spill.
