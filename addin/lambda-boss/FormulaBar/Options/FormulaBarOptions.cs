@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 using LambdaBoss.Common;
 
 namespace LambdaBoss.FormulaBar.Options;
@@ -49,6 +52,43 @@ public sealed class FormulaBarSettings
     public string Preset { get; set; } = BarPresets.Standard;
 
     public Dictionary<string, string> Changed { get; set; } = new();
+}
+
+/// <summary>
+///     Reads the section whatever its shape, keeping only the text values, so one odd value typed in
+///     the file can't make the whole settings file unreadable and reset the rest.
+/// </summary>
+internal sealed class FormulaBarSettingsConverter : JsonConverter<FormulaBarSettings>
+{
+    public override FormulaBarSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        var result = new FormulaBarSettings();
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+            return result;
+        foreach (var part in document.RootElement.EnumerateObject())
+        {
+            if (part.Name == nameof(FormulaBarSettings.Preset) && part.Value.ValueKind == JsonValueKind.String)
+                result.Preset = part.Value.GetString()!;
+            else if (part.Name == nameof(FormulaBarSettings.Changed) && part.Value.ValueKind == JsonValueKind.Object)
+                foreach (var option in part.Value.EnumerateObject())
+                    if (option.Value.ValueKind == JsonValueKind.String)
+                        result.Changed[option.Name] = option.Value.GetString()!;
+        }
+
+        return result;
+    }
+
+    public override void Write(Utf8JsonWriter writer, FormulaBarSettings value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString(nameof(FormulaBarSettings.Preset), value.Preset);
+        writer.WriteStartObject(nameof(FormulaBarSettings.Changed));
+        foreach (var option in value.Changed)
+            writer.WriteString(option.Key, option.Value);
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+    }
 }
 
 /// <summary>

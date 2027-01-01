@@ -17,7 +17,7 @@ namespace LambdaBoss.FormulaBar.Results;
 ///     gesture points at and shows it in a result card under the text.
 ///     <list type="bullet">
 ///         <item>Ctrl+Click a token, or select text and press F9 (a caret alone: the innermost call)</item>
-///         <item>typing the <c>)</c> that closes a call, after 300 ms (setting <c>FormulaBarAutoEvaluate</c>)</item>
+///         <item>typing the <c>)</c> that closes a call, after 300 ms (option <c>auto-results</c>)</item>
 ///         <item>a pin keeps a card; pinned cards re-evaluate 400 ms after the text changes, per source cell</item>
 ///         <item>Ctrl+Shift+E, or "⚠ find error", lists where the formula's error starts</item>
 ///     </list>

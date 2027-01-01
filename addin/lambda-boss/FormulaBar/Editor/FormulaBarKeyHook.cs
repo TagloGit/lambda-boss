@@ -14,7 +14,7 @@ internal enum OverlayKey
     /// <summary>F2: edit the active cell's formula, caret at the end.</summary>
     F2,
 
-    /// <summary>The <c>=</c> key: start a new formula (the <c>FormulaBarEqualsStartsEdit</c> setting).</summary>
+    /// <summary>The <c>=</c> key: start a new formula (option <c>open-with</c>).</summary>
     Equals
 }
 

@@ -18,9 +18,9 @@ internal static class FormulaBarKeys
     public static readonly IReadOnlyList<KeyEntry> All = new[]
     {
         new KeyEntry("On the sheet", "F2", "Edit the active cell in the overlay, caret at the end"),
-        new KeyEntry("On the sheet", "=", "Start a new formula in the overlay (setting FormulaBarEqualsStartsEdit)"),
+        new KeyEntry("On the sheet", "=", "Start a new formula in the overlay"),
 
-        new KeyEntry("Editing", "Enter", "Write the cell (open brackets closed first) and move down, as Excel's Enter (setting FormulaBarEnterMovesDown)"),
+        new KeyEntry("Editing", "Enter", "Write the cell (open brackets closed first) and move down, as Excel's Enter"),
         new KeyEntry("Editing", "Shift+Enter", "Write the cell and move up"),
         new KeyEntry("Editing", "Ctrl+Enter, Alt+Enter", "New line"),
         new KeyEntry("Editing", "Tab", "Two spaces (straight after a name: complete it)"),
@@ -38,7 +38,7 @@ internal static class FormulaBarKeys
 
         new KeyEntry("Results", "F9", "Evaluate the selection, else the call around the caret (a chain link first)"),
         new KeyEntry("Results", "Ctrl+Click", "Evaluate the call or name clicked (also read-only)"),
-        new KeyEntry("Results", "Typing )", "Evaluate the call it closes (setting FormulaBarAutoEvaluate)"),
+        new KeyEntry("Results", "Typing )", "Evaluate the call it closes (option auto-results)"),
         new KeyEntry("Results", "Pin on a card", "Keep the card; it re-evaluates after edits"),
         new KeyEntry("Results", "Ctrl+Shift+E", "Find where the formula's error starts"),
 

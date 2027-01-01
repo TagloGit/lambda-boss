@@ -44,6 +44,47 @@ public class FormulaBarOptionsTests
         }
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"everything\"")]
+    [InlineData("{\"Preset\": 3, \"Changed\": {\"font-size\": 12, \"tab\": \"spaces\"}}")]
+    [InlineData("{\"Changed\": true}")]
+    public void AnOddSection_LeavesTheOtherSettingsAlone(string section)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "{\"PopupShortcutMoved\": true, \"CacheTtlMinutes\": 7, \"FormulaBar\": " + section + "}");
+            var settings = Settings.Load(path);
+            Assert.Equal(7, settings.CacheTtlMinutes);
+            Assert.DoesNotContain("font-size", settings.FormulaBar!.Changed.Keys);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PresetAndChanges_SurviveASave()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            new Settings
+            {
+                FormulaBar = new FormulaBarSettings { Preset = "everything", Changed = new() { ["tab"] = "spaces" } }
+            }.Save(path);
+            var read = Settings.Load(path).FormulaBar!;
+            Assert.Equal("everything", read.Preset);
+            Assert.Equal("spaces", read.Changed["tab"]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void AFileWithoutTheSection_ReadsAsStandard()
     {

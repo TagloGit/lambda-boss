@@ -181,6 +181,7 @@ public sealed class Settings
     ///     The formula bar (spec 0023, Labs switch <c>formulabar</c>): its preset and the options changed
     ///     from it. Read through <see cref="FormulaBar.Options.FormulaBarOptions"/>.
     /// </summary>
+    [JsonConverter(typeof(FormulaBar.Options.FormulaBarSettingsConverter))]
     public FormulaBar.Options.FormulaBarSettings? FormulaBar { get; set; } = new();
 
     /// <summary>
