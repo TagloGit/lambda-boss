@@ -94,10 +94,10 @@ internal sealed class FormulaBarResults
     private static readonly FoldStepper Stepper = new();
 
     /// <summary>Evaluates a span, through the fold stepper when <see cref="StepContext" /> gives a context.</summary>
-    private Task<EvalResult> EvaluateSpan(string text, int start, int end, SourceCell source) =>
+    private Task<EvalResult> EvaluateSpan(string text, int start, int end, SourceCell source, bool asked = false) =>
         StepContext?.Invoke(text, start, end) is { } ctx
             ? Stepper.EvaluateAtStepAsync(text, start, end, ctx)
-            : FormulaEvaluator.EvaluateAsync(text, start, end, source.Sheet, null, source.Address, source.Workbook);
+            : FormulaEvaluator.EvaluateAsync(text, start, end, source.Sheet, null, source.Address, source.Workbook, asked);
 
     /// <summary>The switch went off: stop the timers and the error search, ignore results still coming.</summary>
     public void Shutdown()
@@ -205,7 +205,7 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var generation = ++_generation;
-        var task = EvaluateSpan(target.Formula, target.Start, target.End, source);
+        var task = EvaluateSpan(target.Formula, target.Start, target.End, source, asked: !auto);
         OnUi(task, result =>
         {
             if (generation != _generation || _overlay.Source != source)

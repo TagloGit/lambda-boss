@@ -1,0 +1,212 @@
+using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.Undo;
+
+using Xunit;
+
+namespace LambdaBoss.Tests;
+
+public class CommitKeysTests
+{
+    private static KeyStroke Down(ushort vk) => new(vk, false);
+    private static KeyStroke Up(ushort vk) => new(vk, true);
+
+    private const ushort A = 0x41;
+    private const ushort B = 0x42;
+    private const ushort Shift = CommitKeys.VkLShift;
+    private const ushort Ctrl = CommitKeys.VkLControl;
+    private const ushort Alt = CommitKeys.VkLMenu;
+
+    [Theory]
+    [InlineData((int)FinishKey.Enter)]
+    [InlineData((int)FinishKey.ShiftTab)]
+    [InlineData((int)FinishKey.CtrlShiftEnter)]
+    public void Batch_LetsHeldKeysGoFirst_AndLeavesNothingDown(int finish)
+    {
+        var keys = CommitKeys.Batch(new[] { Shift }, CommitKeys.Content.Paste, (FinishKey)finish);
+        Assert.Equal(Up(Shift), keys[0]);
+        Assert.Equal(Down(CommitKeys.VkF2), keys[1]);
+        Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
+    }
+
+    [Fact]
+    public void Batch_UnchangedText_IsNotSelectedOrPasted()
+    {
+        var keys = CommitKeys.Batch(Array.Empty<ushort>(), CommitKeys.Content.Unchanged, FinishKey.Enter);
+        Assert.Equal(new[] { Down(CommitKeys.VkF2), Up(CommitKeys.VkF2), Down(CommitKeys.VkReturn), Up(CommitKeys.VkReturn) }, keys);
+    }
+
+    [Fact]
+    public void PlayBack_KeepsTheOrder_AndDropsAnEnterComingUp()
+    {
+        var held = new[] { Up(CommitKeys.VkReturn), Down(A), Up(A), Down(B) };
+        Assert.Equal(new[] { Down(A), Up(A), Down(B) }, CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+    }
+
+    [Fact]
+    public void PlayBack_ShiftStillDownAfterShiftEnter_StillShifts()
+    {
+        var held = new[] { Down(A), Up(A), Up(Shift), Down(B) };
+        Assert.Equal(new[] { Down(Shift), Down(A), Up(A), Up(Shift), Down(B) }, CommitKeys.PlayBack(new[] { Shift }, held));
+    }
+
+    [Fact]
+    public void PlayBack_AModifierLetGoUnused_DoesNothing()
+    {
+        Assert.Empty(CommitKeys.PlayBack(new[] { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }));
+        Assert.Empty(CommitKeys.PlayBack(Array.Empty<ushort>(), new[] { Down(Alt), Down(Alt), Up(Alt) }));
+    }
+
+    [Fact]
+    public void PlayBack_ARepeatedLetter_RepeatsButAModifierDoesNot()
+    {
+        var held = new[] { Down(Shift), Down(Shift), Down(A), Down(A), Up(A), Up(Shift) };
+        Assert.Equal(new[] { Down(Shift), Down(A), Down(A), Up(A), Up(Shift) },
+            CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+    }
+}
+
+public class CommitRouteTests
+{
+    private static readonly TypingLocale Uk = new(",", ".", false, true);
+
+    [Theory]
+    [InlineData("=SUM(A1,2)", "0%")]
+    [InlineData("hello", "0%")]
+    [InlineData("12", "General")]
+    public void ThroughExcel_WhenPastedTextMeansTheSame(string text, string format) =>
+        Assert.Null(CommitRoute.WhyDirect(text, "excel", Uk, format));
+
+    [Fact]
+    public void Directly_WhenExcelWouldReadTheTextDifferently()
+    {
+        Assert.NotNull(CommitRoute.WhyDirect("=A1", "direct", Uk, "General"));
+        Assert.NotNull(CommitRoute.WhyDirect("=A1", "excel", Uk with { ListSeparator = ";" }, "General"));
+        Assert.NotNull(CommitRoute.WhyDirect("=A1", "excel", Uk with { R1C1 = true }, "General"));
+        Assert.NotNull(CommitRoute.WhyDirect("=A1", "excel", Uk with { English = false }, "General"));
+        Assert.NotNull(CommitRoute.WhyDirect("1.5", "excel", Uk, "0.0%"));
+        Assert.NotNull(CommitRoute.WhyDirect("1.5", "excel", Uk with { DecimalSeparator = "," }, "General"));
+    }
+}
+
+public class UndoStepsTests
+{
+    [Fact]
+    public void UndoneStepsComeBack_UntilSomethingNewIsDone()
+    {
+        var steps = new UndoSteps<string>();
+        steps.Add("a");
+        steps.Add("b");
+        steps.MarkUndone();
+        Assert.Equal(("a", "b"), (steps.NextUndo, steps.NextRedo));
+        steps.MarkRedone();
+        Assert.Equal(("b", null), (steps.NextUndo, steps.NextRedo));
+        steps.MarkUndone();
+        steps.Add("c");
+        Assert.Equal(("c", null), (steps.NextUndo, steps.NextRedo));
+    }
+
+    [Fact]
+    public void TheOldestStepGoes_PastTheLimit()
+    {
+        var steps = new UndoSteps<string>();
+        for (var i = 0; i <= UndoSteps<string>.Max; i++)
+            steps.Add(i.ToString());
+        for (var i = 1; i < UndoSteps<string>.Max; i++)
+            steps.MarkUndone();
+        Assert.Equal("1", steps.NextUndo);
+    }
+}
+
+public class EvalShortenerTests
+{
+    [Theory]
+    [InlineData("=LET( a, 1,\n  b, a+1,\n  c, 9,\n  b * 2 )", "LET(a,1,b,a+1,b*2)")]
+    [InlineData("=2*LET(a, 1, B1+1)", "2*(B1+1)")]
+    [InlineData("=SUM(LET(a, 1, B1+1))", "SUM(B1+1)")]
+    [InlineData("=LET(f, LAMBDA(x, x), F(2))", "LET(f,LAMBDA(x,x),F(2))")]
+    [InlineData("=SUM(Sheet1!A1:B2, Sheet2!A1)", "SUM(A1:B2,Sheet2!A1)")]
+    [InlineData("=LET(d, 2, SUM(Sheet1!d:d)*d)", "LET(d,2,SUM(Sheet1!d:d)*d)")]
+    [InlineData("=A1:B5 B2:C3", "A1:B5 B2:C3")]
+    [InlineData("=\"a  b\" & TEXT(A1, \"0, 0\")", "\"a  b\"&TEXT(A1,\"0, 0\")")]
+    public void Shorter_MeaningTheSame(string formula, string expected) =>
+        Assert.Equal(expected, EvalShortener.Shorten(formula, "Sheet1"));
+
+    [Fact]
+    public void LongNames_AreShortened_InTheirOwnScopes()
+    {
+        var name = new string('n', 90);
+        Assert.Equal("LET(b,a:a,MAP(b,LAMBDA(d,[e],d+SUM(b))))",
+            EvalShortener.Shorten($"=LET({name}, a:a, MAP({name}, LAMBDA(x_value, [other], x_value + SUM({name}))))", "Sheet1"));
+    }
+
+    [Fact]
+    public void TooLong_OrUnreadable_IsNull()
+    {
+        Assert.Null(EvalShortener.Shorten("=\"" + new string('x', 300) + "\"", null));
+        Assert.Null(EvalShortener.Shorten("=SUM(1", null));
+        // n(…) could be the parameter or Excel's N: too long to leave, too risky to rename.
+        Assert.Null(EvalShortener.Shorten($"=LAMBDA(n, {new string('z', 250)}, n(1)+n)(1,2)", null));
+    }
+}
+
+public class EvalSafetyTests
+{
+    [Theory]
+    [InlineData("=SUM(INDIRECT(\"A1\"))")]
+    [InlineData("=T[@Price]*2")]
+    [InlineData("=CUBEVALUE(\"x\")")]
+    public void WhatEvaluateGetsWrong_IsRuledOut(string formula) => Assert.NotNull(EvalSafety.Of(formula).Why);
+
+    [Theory]
+    [InlineData("=ROW()", false, true)]
+    [InlineData("=ROW(A1)", false, false)]
+    [InlineData("=@A1:A3", false, true)]
+    [InlineData("=A1", false, false)]
+    [InlineData("=Sheet1!A1", true, true)]
+    [InlineData("=Sheet1!$A$1", true, false)]
+    public void DependingOnTheCell(string formula, bool isName, bool expected) =>
+        Assert.Equal(expected, EvalSafety.Of(formula, isName).ReadsPosition);
+
+    [Fact]
+    public void NamesToFollow_AreTheWorkbooks_NotTheFormulasOwn()
+    {
+        var safety = EvalSafety.Of("=LET(a, rate, MAP(a, LAMBDA(x, MYFN(x) + SUM(A1, TRUE))))");
+        Assert.Equal(new[] { "MYFN" }, safety.Calls);
+        Assert.Equal(new[] { "rate" }, safety.Names);
+    }
+}
+
+public class UndoConfirmTests
+{
+    private static readonly DateTime T0 = new(2027, 1, 1);
+
+    [Fact]
+    public void AskingAgain_GoesAhead_Once()
+    {
+        var confirm = new UndoConfirm();
+        Assert.False(confirm.GoesAhead("b", true, T0));
+        Assert.False(confirm.GoesAhead("b", true, T0.AddMilliseconds(50))); // the same press, a second value
+        Assert.True(confirm.GoesAhead("b", true, T0.AddSeconds(2)));
+        Assert.False(confirm.GoesAhead("b", true, T0.AddSeconds(3)));
+    }
+
+    [Fact]
+    public void TooLate_AnotherWorkbook_OrNotTheUser_AsksAgain()
+    {
+        var confirm = new UndoConfirm();
+        Assert.False(confirm.GoesAhead("b", true, T0));
+        Assert.False(confirm.GoesAhead("b", false, T0.AddSeconds(1)));
+        Assert.False(confirm.GoesAhead("other", true, T0.AddSeconds(1)));
+        Assert.False(confirm.GoesAhead("other", true, T0.AddSeconds(9)));
+    }
+}
+
+public class SheetEvaluatorTests
+{
+    [Theory]
+    [InlineData("A1", 1048576, 1, true)]
+    [InlineData("A2", 1048576, 1, false)]
+    [InlineData("XFD5", 1, 2, false)]
+    public void FitsFrom_TheSheetsEdge(string address, int rows, int cols, bool fits) =>
+        Assert.Equal(fits, SheetEvaluator.FitsFrom(address, rows, cols));
+}

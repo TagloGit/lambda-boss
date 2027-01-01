@@ -75,6 +75,13 @@ internal sealed record EvalResult
 
     public bool IsRefused => Refusal is not null;
 
+    /// <summary>
+    ///     A refusal that is a question (option <c>eval-undo</c> = <c>ask</c>): the value would clear
+    ///     Excel's undo list, and <see cref="Refusal" /> is the sentence to show. The user asking for a
+    ///     value again within a few seconds goes ahead.
+    /// </summary>
+    public bool NeedsConfirm { get; init; }
+
     /// <summary>The result is a single error value.</summary>
     public bool IsError => Rows == 1 && Cols == 1 && Values.Length > 0 && Values[0, 0] is EvalError;
 
@@ -86,6 +93,9 @@ internal sealed record EvalResult
 
     public static EvalResult Refused(string why, string? formula = null, int nodeStart = -1, int nodeEnd = -1) =>
         new() { Refusal = why, Formula = formula, NodeStart = nodeStart, NodeEnd = nodeEnd };
+
+    public static EvalResult Confirm(string question, string? formula) =>
+        new() { Refusal = question, NeedsConfirm = true, Formula = formula };
 
     public static EvalResult Function(string? formula, int nodeStart = -1, int nodeEnd = -1) =>
         new() { IsFunction = true, Formula = formula, NodeStart = nodeStart, NodeEnd = nodeEnd };
