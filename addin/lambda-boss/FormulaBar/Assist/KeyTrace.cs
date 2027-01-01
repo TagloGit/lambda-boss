@@ -21,6 +21,7 @@ internal sealed class KeyTrace
     private readonly List<double> _edits = new();
     private readonly List<double> _passes = new();
     private readonly FormulaBarOverlay _overlay;
+    private readonly List<(double Ms, string What)> _slow = new();
     private long _keyAt;
     private bool _changed;
     private int _longest;
@@ -41,6 +42,16 @@ internal sealed class KeyTrace
             overlay.Dispatcher.BeginInvoke(new Action(() => _painted.Add(Since(from))), DispatcherPriority.Loaded);
         };
         overlay.EditEnded += (_, _) => Write();
+
+        // What else held the thread up: the longest pieces of work, by name.
+        var started = 0L;
+        overlay.Dispatcher.Hooks.OperationStarted += (_, _) => started = Now;
+        overlay.Dispatcher.Hooks.OperationCompleted += (_, e) =>
+        {
+            var took = Since(started);
+            if (took > 30 && overlay.IsEditing)
+                _slow.Add((took, NameOf(e.Operation)));
+        };
     }
 
     public static bool IsOn =>
@@ -68,10 +79,21 @@ internal sealed class KeyTrace
         if (_painted.Count > 0)
             Logger.Info($"FormulaBar/keytrace: {_painted.Count} keys, up to {_longest} characters; key to drawn {Stats(_painted)}; "
                         + $"of which the edit {Stats(_edits)}; waiting before it {Stats(_queued)}; list and tip after it {Stats(_passes)}");
+        if (_slow.Count > 0)
+            Logger.Info("FormulaBar/keytrace: slow work: " + string.Join("; ", _slow.OrderByDescending(s => s.Ms).Take(6)
+                .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
+        _slow.Clear();
         foreach (var list in new[] { _painted, _queued, _edits, _passes })
             list.Clear();
         _longest = 0;
         _keyAt = 0;
+    }
+
+    private static string NameOf(DispatcherOperation operation)
+    {
+        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.GetValue(operation) as Delegate;
+        return $"{method?.Method.DeclaringType?.Name}.{method?.Method.Name} ({operation.Priority})";
     }
 
     private static string Stats(List<double> values)

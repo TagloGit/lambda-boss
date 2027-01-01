@@ -19,6 +19,32 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     private bool _colours;
     private IReadOnlyList<FormulaSpan> _spans = Array.Empty<FormulaSpan>();
 
+    // A line longer than this is coloured only near what's in view: each coloured piece is laid out on
+    // its own, on every key, and a one-line formula of 5,000 characters has thousands.
+    private const int LongLine = 1000;
+    private const int Margin = 150;
+    private TextView? _view;
+    private (int From, int To) _coloured = (0, int.MaxValue);
+
+    /// <summary>The characters in view sideways (the font is monospaced), <paramref name="margin" /> more each side.</summary>
+    private static (int From, int To) InView(TextView view, int margin)
+    {
+        var width = Math.Max(1, view.WideSpaceWidth);
+        return ((int)(view.HorizontalOffset / width) - margin, (int)((view.HorizontalOffset + view.ActualWidth) / width) + margin);
+    }
+
+    /// <summary>Scrolled sideways past what's coloured: colour what's there now.</summary>
+    private void OnScrolled(object? sender, EventArgs e)
+    {
+        if (_view is null || _coloured.To == int.MaxValue)
+            return;
+        var (from, to) = InView(_view, 10);
+        if (from >= _coloured.From && to <= _coloured.To || (from < 0 && _coloured.From <= 0 && to <= _coloured.To))
+            return;
+        _coloured = (0, int.MaxValue);
+        _view.Redraw();
+    }
+
     public void Transform(ITextRunConstructionContext context, IList<VisualLineElement> elements)
     {
         var document = context.Document;
@@ -33,8 +59,22 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
         }
 
         var lineStart = context.VisualLine.FirstDocumentLine.Offset;
+        var (first, last) = (lineStart, int.MaxValue);
+        if (context.VisualLine.FirstDocumentLine.Length > LongLine)
+        {
+            if (!ReferenceEquals(_view, context.TextView))
+            {
+                _view = context.TextView;
+                _view.ScrollOffsetChanged += OnScrolled;
+            }
+
+            _coloured = InView(_view, Margin);
+            first = lineStart + Math.Max(0, _coloured.From);
+            last = lineStart + _coloured.To;
+        }
+
         var e = 0;
-        for (var s = FirstEndingAfter(lineStart); s < _spans.Count && e < elements.Count; s++)
+        for (var s = FirstEndingAfter(first); s < _spans.Count && e < elements.Count && _spans[s].Start < last; s++)
         {
             var span = _spans[s];
             if (FormulaBarTheme.BrushFor(span) is not { } brush)
