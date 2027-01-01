@@ -77,6 +77,12 @@ internal static class SheetEvaluator
                 }
             }
 
+            else if (HasValueError(result) && MayHoldLambda(formula))
+            {
+                why = "#VALUE! in the array that may not be the cell's";
+                return null;
+            }
+
             return result;
         }
         catch (Exception ex) when (ex is COMException or TargetInvocationException)
@@ -91,6 +97,17 @@ internal static class SheetEvaluator
             HiddenSheetEvaluator.Release(ws);
             HiddenSheetEvaluator.Release(app);
         }
+    }
+
+    private static bool HasValueError(EvalResult result) =>
+        result.Values.Cast<object?>().Any(v => v is EvalError { Text: ValueError });
+
+    /// <summary>A LAMBDA may be among the values: a cell shows #CALC! for it.</summary>
+    private static bool MayHoldLambda(string formula)
+    {
+        var safety = EvalSafety.Of(formula);
+        return formula.IndexOf("LAMBDA", StringComparison.OrdinalIgnoreCase) >= 0
+               || safety.Calls.Count > 0 || safety.Names.Count > 0;
     }
 
     private static object? Evaluate(Excel.Worksheet ws, string text) =>

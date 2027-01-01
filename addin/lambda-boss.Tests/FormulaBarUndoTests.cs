@@ -154,13 +154,13 @@ public class EvalSafetyTests
     [Theory]
     [InlineData("=SUM(INDIRECT(\"A1\"))")]
     [InlineData("=T[@Price]*2")]
+    [InlineData("=SUM(@A1:A3)")]
     [InlineData("=CUBEVALUE(\"x\")")]
     public void WhatEvaluateGetsWrong_IsRuledOut(string formula) => Assert.NotNull(EvalSafety.Of(formula).Why);
 
     [Theory]
     [InlineData("=ROW()", false, true)]
     [InlineData("=ROW(A1)", false, false)]
-    [InlineData("=@A1:A3", false, true)]
     [InlineData("=A1", false, false)]
     [InlineData("=Sheet1!A1", true, true)]
     [InlineData("=Sheet1!$A$1", true, false)]

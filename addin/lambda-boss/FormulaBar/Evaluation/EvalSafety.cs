@@ -24,7 +24,7 @@ internal sealed class EvalSafety
     /// <summary>What rules Evaluate out, or null.</summary>
     public string? Why { get; }
 
-    /// <summary>Depends on which cell it is in (<c>ROW()</c>, <c>@</c>): right only when that cell is active.</summary>
+    /// <summary>Depends on which cell it is in (<c>ROW()</c>): right only when that cell is active.</summary>
     public bool ReadsPosition { get; }
 
     /// <summary>Functions called that aren't Excel's: a workbook LAMBDA, or an add-in's function.</summary>
@@ -59,7 +59,7 @@ internal sealed class EvalSafety
                     position |= name.ToUpperInvariant() is "ROW" or "COLUMN" && call.Arguments.All(a => a is EmptyArgNode);
                     break;
                 case UnaryNode { Operator: "@" }:
-                    position = true;
+                    why ??= "@"; // it gives a range's first value, not the one on the cell's row
                     break;
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
                     if (leaf.Text.Contains("[@") || leaf.Text.IndexOf("#This Row", StringComparison.OrdinalIgnoreCase) >= 0)

@@ -953,6 +953,8 @@ internal static class FormulaBarCommand
             Logger.Error("FormulaBar/reject message", ex);
         }
 
+        if (dialog is null && text.Contains("!"))
+            return "Excel didn't accept the formula. Does the sheet it names exist?" + Tail;
         return (dialog is null ? "Excel didn't accept the formula." : $"Excel didn't accept the formula: {dialog}") + Tail;
     }
 

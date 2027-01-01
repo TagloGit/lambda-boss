@@ -94,12 +94,15 @@ internal static class DirectUndo
                 HiddenSheetEvaluator.Release(cell);
         }
 
-        Offer();
+        // Excel forgets an OnUndo made inside the macro it runs to undo: make it once that has ended.
+        ExcelAsyncUtil.QueueAsMacro(Offer);
     }
 
     /// <summary>Gives Excel the next step each way. Must come last: any change after it clears them.</summary>
     private static void Offer()
     {
+        if (!ExcelGate.Allows("offering undo"))
+            return;
         try
         {
             dynamic app = ExcelDnaUtil.Application;

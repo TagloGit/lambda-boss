@@ -33,11 +33,15 @@ internal static class KeyGate
 
     private static readonly object Gate = new();
     private static readonly List<KeyStroke> Held = new();
+
+    /// <summary>Keys being played back when a hold began again: typed before any in <see cref="Held" />.</summary>
+    private static readonly List<KeyStroke> HeldAgain = new();
     private static readonly List<ushort> Released = new();
     private static volatile Mode _mode = Mode.Open;
     private static int _since;
     private static int _batchLeft;
     private static int _playBackLeft;
+    private static bool _releaseAsked;
 
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _excelHook;
@@ -68,6 +72,8 @@ internal static class KeyGate
                 FormulaBarNative.UnhookWindowsHookEx(_overlayHook);
             _excelHook = _overlayHook = IntPtr.Zero;
             _mode = Mode.Open;
+            _playBackLeft = 0;
+            HeldAgain.Clear();
             Held.Clear();
             Released.Clear();
         }
@@ -79,6 +85,7 @@ internal static class KeyGate
         lock (Gate)
         {
             _since = Environment.TickCount;
+            _releaseAsked = false;
             _mode = Mode.Holding;
         }
     }
@@ -88,7 +95,12 @@ internal static class KeyGate
     {
         lock (Gate)
         {
-            if (_mode == Mode.Holding)
+            if (_mode != Mode.Holding)
+                return;
+            // Some of the last play-back may still be on its way: those keys come first.
+            if (_playBackLeft > 0)
+                _releaseAsked = true;
+            else
                 PlayBackLocked();
         }
     }
@@ -98,8 +110,10 @@ internal static class KeyGate
     {
         lock (Gate)
         {
-            if (Held.Any(k => !k.Up))
-                Logger.Info($"FormulaBar: {Held.Count(k => !k.Up)} key(s) typed after a refused Enter dropped");
+            var dropped = HeldAgain.Concat(Held).Count(k => !k.Up);
+            if (dropped > 0)
+                Logger.Info($"FormulaBar: {dropped} key(s) typed after a refused Enter dropped");
+            HeldAgain.Clear();
             Held.Clear();
             // Modifiers still held go down again, so the keyboard is as the user has it.
             if (_mode != Mode.Open)
@@ -132,9 +146,12 @@ internal static class KeyGate
 
     private static void PlayBackLocked()
     {
-        var keys = CommitKeys.PlayBack(Released, Held);
+        var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
         Released.Clear();
+        HeldAgain.Clear();
         Held.Clear();
+        _releaseAsked = false;
+        _playBackLeft = 0;
         if (keys.Count == 0)
         {
             _mode = Mode.Open;
@@ -144,7 +161,10 @@ internal static class KeyGate
         _mode = Mode.PlayingBack;
         _playBackLeft = keys.Count;
         if (Send(keys, PlayBackScan) != keys.Count)
+        {
             _mode = Mode.Open; // Windows refused (a locked desktop): don't wait for them
+            _playBackLeft = 0;
+        }
         else if (keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk)))
             Logger.Info($"FormulaBar: {keys.Count(k => !k.Up)} key(s) typed meanwhile played back");
     }
@@ -173,7 +193,10 @@ internal static class KeyGate
                     var ours = scan == PlayBackScan;
                     if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
                     {
-                        Held.Add(new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0));
+                        var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
+                        (ours ? HeldAgain : Held).Add(key);
+                        if (ours && --_playBackLeft <= 0 && _releaseAsked)
+                            PlayBackLocked();
                         return new IntPtr(1);
                     }
 
