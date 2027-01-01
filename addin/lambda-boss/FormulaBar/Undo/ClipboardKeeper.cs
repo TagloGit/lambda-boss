@@ -25,13 +25,11 @@ internal sealed class ClipboardKeeper
     private static readonly uint History = RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private static readonly uint Cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
 
-    private static readonly uint[] Text =
-    {
-        CfUnicodeText, RegisterClipboardFormat("HTML Format"), RegisterClipboardFormat("Rich Text Format")
-    };
+    private static readonly uint[] OwnCells = { CfUnicodeText };
 
-    private static readonly uint[] Rest =
+    private static readonly uint[] All =
     {
+        CfUnicodeText, RegisterClipboardFormat("HTML Format"), RegisterClipboardFormat("Rich Text Format"),
         RegisterClipboardFormat("PNG"), CfDibV5, CfDib, CfHdrop,
         RegisterClipboardFormat("Preferred DropEffect") // files that were cut stay cut
     };
@@ -137,10 +135,11 @@ internal sealed class ClipboardKeeper
 
     private void Keep()
     {
-        // Cells copied in this Excel: their picture would be drawn now, and a big range takes long.
+        // Cells copied in this Excel: each format is made only now, which takes long for a big range.
+        // An edit in Excel's own bar empties the clipboard then; the text is kept all the same.
         GetWindowThreadProcessId(GetClipboardOwner(), out var owner);
         var ownCells = owner == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-        foreach (var format in ownCells ? Text : Text.Concat(Rest))
+        foreach (var format in ownCells ? OwnCells : All)
         {
             if (!IsClipboardFormatAvailable(format))
                 continue;
