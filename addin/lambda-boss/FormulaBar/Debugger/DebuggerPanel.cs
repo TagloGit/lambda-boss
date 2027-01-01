@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -27,13 +28,11 @@ namespace LambdaBoss.FormulaBar.Debugger;
 /// </summary>
 internal sealed class DebuggerPanel : Border
 {
-    private const double PanelHeight = 230;
     private const int CaretDelayMs = 250;
+    private const double LeastHeight = 90;
 
-    private static readonly Brush Muted = Frozen(0x70, 0x70, 0x70);
-    private static readonly Brush ErrorBrush = Frozen(0xC0, 0x00, 0x00);
-    private static readonly Brush PanelBack = Frozen(0xFA, 0xFA, 0xFA);
-    private static readonly Brush Edge = Frozen(0xD4, 0xD4, 0xD4);
+    // The height the user dragged it to, for the session.
+    private static double _height = FormulaBarTheme.PanelHeight;
 
     private readonly FormulaBarDebugger _owner;
     private readonly TabControl _tabs = new() { Padding = new Thickness(2) };
@@ -42,7 +41,9 @@ internal sealed class DebuggerPanel : Border
     private readonly TabItem _variablesTab;
     private readonly TabItem _errorsTab;
     private readonly DispatcherTimer _caretTimer;
-    private readonly Border _notLive = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(4, 24, 4, 4) };
+    private readonly StackPanel _banner = new() { Visibility = Visibility.Collapsed, Background = FormulaBarTheme.CurrentLine };
+    private string? _bannerText;
+    private string? _asking;
 
     // Steps
     private readonly TextBlock _stepsTitle = Line();
@@ -50,11 +51,9 @@ internal sealed class DebuggerPanel : Border
     private readonly ListView _stepsList = new() { FontFamily = FormulaBarTheme.Font, FontSize = 11 };
     private readonly TextBox _condition = Input();
     private readonly TextBlock _breakStatus = Line(muted: true);
-    private readonly TextBlock _breakHint = Line(muted: true);
     private Fold? _stepsFold;
     private string? _stepsKey;
     private int _stepsGeneration;
-    private bool _syncing;
 
     // Watches
     private readonly TextBox _watchInput = Input();
@@ -85,9 +84,9 @@ internal sealed class DebuggerPanel : Border
     {
         _owner = owner;
         Visibility = Visibility.Collapsed;
-        Height = PanelHeight; // a fixed height: the docked overlay measures its extras unbounded
-        Background = PanelBack;
-        BorderBrush = Edge;
+        Height = _height; // a fixed height: the docked overlay measures its extras unbounded
+        Background = FormulaBarTheme.CardBackground;
+        BorderBrush = FormulaBarTheme.ReadOnlyBorder;
         BorderThickness = new Thickness(0, 1, 0, 0);
 
         _caretTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CaretDelayMs) };
@@ -110,6 +109,18 @@ internal sealed class DebuggerPanel : Border
         _tabs.Items.Add(_watchesTab);
         _tabs.Items.Add(_variablesTab);
         _tabs.Items.Add(_errorsTab);
+        _tabs.Focusable = false;
+        foreach (TabItem tab in _tabs.Items)
+        {
+            // A click picks the tab and leaves the keyboard in the formula.
+            tab.Focusable = false;
+            tab.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                tab.IsSelected = true;
+                e.Handled = true;
+            };
+        }
+
         _tabs.SelectionChanged += (_, e) =>
         {
             if (ReferenceEquals(e.OriginalSource, _tabs))
@@ -119,14 +130,74 @@ internal sealed class DebuggerPanel : Border
         var close = SmallButton("✕", "Close the debugger (Ctrl+Shift+G)", () => _owner.TogglePanel());
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.VerticalAlignment = VerticalAlignment.Top;
-        _notLive.Child = ResultCard.Link("Debug this cell (Ctrl+Shift+G)",
-            "Count its folds and evaluate the tabs here: each evaluation clears Excel's undo", "Debug this cell",
-            () => _owner.OpenPanel(true));
+        var handle = new Thumb { Height = 5, Cursor = Cursors.SizeNS, Focusable = false, Opacity = 0.01, ToolTip = "Drag to resize" };
+        handle.DragDelta += (_, e) =>
+        {
+            Height = _height = Math.Max(LeastHeight, Height + e.VerticalChange);
+            _owner.Overlay.RequestLayout();
+        };
         var grid = new Grid();
         grid.Children.Add(_tabs);
-        grid.Children.Add(_notLive);
         grid.Children.Add(close);
-        Child = grid;
+        var dock = new DockPanel();
+        DockPanel.SetDock(_banner, Dock.Top);
+        DockPanel.SetDock(handle, Dock.Bottom);
+        dock.Children.Add(_banner);
+        dock.Children.Add(handle);
+        dock.Children.Add(grid);
+        Child = dock;
+    }
+
+    /// <summary>The panel waits for the user to agree to lose Excel's undo list (F9, or its link).</summary>
+    public bool IsAsking => IsOpen && (_asking is not null || _owner.NeedsConfirm is not null);
+
+    /// <summary>Forgets what was evaluated, so the next refresh does it again.</summary>
+    public void Forget()
+    {
+        _asking = null;
+        _stepsKey = null;
+        _watchKey = null;
+        _variableKey = null;
+        _foldErrorKey = null;
+    }
+
+    /// <summary>A result that wasn't read because it would clear the undo list: the banner asks. True then.</summary>
+    private bool Asks(EvalResult result)
+    {
+        if (!EvalGate.NeedsConfirm(result))
+            return false;
+        _asking = result.Refusal;
+        UpdateBanner();
+        return true;
+    }
+
+    /// <summary>The line over the tabs: why nothing is read, and the link that reads it.</summary>
+    private void UpdateBanner()
+    {
+        var (text, link) =
+            !_owner.IsLive ? ("", "Debug this cell (Ctrl+Shift+G)")
+            : IsAsking ? ("Stepping writes to a hidden sheet, which clears Excel's undo list. ", "Go ahead (F9)")
+            : _owner.Gate.IsSlow && !_owner.IsSettled ? ("Not read again: the last evaluation was slow. ", "Read now")
+            : ("", "");
+        if (text + link == _bannerText)
+            return;
+        _bannerText = text + link;
+        _banner.Children.Clear();
+        _banner.Visibility = link.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (link.Length == 0)
+            return;
+        var row = new WrapPanel { Margin = new Thickness(4, 1, 24, 1) };
+        var line = Line();
+        line.Text = text;
+        row.Children.Add(line);
+        row.Children.Add(ResultCard.Link(link, "", link, () =>
+        {
+            if (_owner.IsLive)
+                _owner.GoAhead();
+            else
+                _owner.OpenPanel(true);
+        }));
+        _banner.Children.Add(row);
     }
 
     public bool IsOpen => Visibility == Visibility.Visible;
@@ -172,11 +243,8 @@ internal sealed class DebuggerPanel : Border
     public void SourceChanged()
     {
         CancelOriginSearch();
-        _stepsKey = null;
+        Forget();
         _stepsFold = null;
-        _foldErrorKey = null;
-        _watchKey = null;
-        _variableKey = null;
         ClearStepsTable();
         _originRows.Children.Clear();
         _originStatus.Text = "";
@@ -190,9 +258,9 @@ internal sealed class DebuggerPanel : Border
             return;
         // Open on another cell (the selection moved): nothing is evaluated until asked.
         var live = _owner.IsLive;
-        _notLive.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        UpdateBanner();
         _tabs.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
-        if (!live)
+        if (!live || _owner.NeedsConfirm is not null || (_owner.Gate.IsSlow && !_owner.IsSettled))
             return;
         try
         {
@@ -230,50 +298,54 @@ internal sealed class DebuggerPanel : Border
         _stepsList.SelectionMode = SelectionMode.Single;
         VirtualizingPanel.SetIsVirtualizing(_stepsList, true);
         ScrollViewer.SetCanContentScroll(_stepsList, true);
-        _stepsList.SelectionChanged += (_, _) =>
+        _stepsList.Focusable = false;
+        var rowStyle = new Style(typeof(ListViewItem));
+        rowStyle.Setters.Add(new Setter(FocusableProperty, false));
+        rowStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        rowStyle.Setters.Add(new Setter(MinHeightProperty, 0.0));
+        _stepsList.ItemContainerStyle = rowStyle;
+        // A click steps there; the keyboard stays in the formula (so no selection by focus).
+        _stepsList.PreviewMouseLeftButtonUp += (_, e) =>
         {
-            if (_syncing || _stepsFold is null || _stepsList.SelectedIndex < 0)
-                return;
-            _owner.Step(_stepsFold, StepMove.To, _stepsList.SelectedIndex + 1);
+            if (_stepsFold is { } fold
+                && ItemsControl.ContainerFromElement(_stepsList, e.OriginalSource as DependencyObject) is ListViewItem row
+                && _stepsList.ItemContainerGenerator.IndexFromContainer(row) is var index and >= 0)
+                _owner.Step(fold, StepMove.To, index + 1);
         };
 
-        var run = SmallButton("Go", "Jump to the first step where the condition holds", () => RunBreakpoint(false));
+        var run = SmallButton("Go", "Jump to the first step where the condition holds (Enter)", () => RunBreakpoint(false));
         var firstError = SmallButton("First error", "Jump to the first step whose result is an error", () => RunBreakpoint(true));
-        _condition.ToolTip = "An Excel condition over the parameters and result, e.g. result>100 or x=\"b\"";
-        _condition.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                e.Handled = true;
-                RunBreakpoint(false);
-            }
-        };
-        var breakRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
-        var label = Line();
-        label.Text = "First step where ";
-        DockPanel.SetDock(label, Dock.Left);
-        DockPanel.SetDock(firstError, Dock.Right);
-        DockPanel.SetDock(run, Dock.Right);
-        breakRow.Children.Add(label);
-        breakRow.Children.Add(firstError);
-        breakRow.Children.Add(run);
-        breakRow.Children.Add(_condition);
+        _condition.Width = 170;
+        OnEnter(_condition, () => RunBreakpoint(false));
+        var label = Line(muted: true);
+        label.Text = "First step where";
+        label.VerticalAlignment = VerticalAlignment.Center;
+        _stepsTitle.VerticalAlignment = VerticalAlignment.Center;
+        _stepsTitle.Margin = new Thickness(2, 1, 12, 1);
 
-        var dock = new DockPanel();
         var top = new StackPanel();
-        top.Children.Add(_stepsTitle);
+        var row1 = new WrapPanel();
+        foreach (var part in new UIElement[] { _stepsTitle, label, _condition, run, firstError, _breakStatus })
+            row1.Children.Add(part);
+        top.Children.Add(row1);
         top.Children.Add(_stepsStatus);
-        var bottom = new StackPanel();
-        bottom.Children.Add(breakRow);
-        bottom.Children.Add(_breakStatus);
-        bottom.Children.Add(_breakHint);
+        var dock = new DockPanel();
         DockPanel.SetDock(top, Dock.Top);
-        DockPanel.SetDock(bottom, Dock.Bottom);
         dock.Children.Add(top);
-        dock.Children.Add(bottom);
         dock.Children.Add(_stepsList);
         return dock;
     }
+
+    /// <summary>Enter in a box acts and gives the keyboard back to the formula; Esc only gives it back.</summary>
+    private void OnEnter(TextBox box, Action act) => box.PreviewKeyDown += (_, e) =>
+    {
+        if (e.Key is not (Key.Enter or Key.Escape))
+            return;
+        e.Handled = true;
+        if (e.Key == Key.Enter)
+            act();
+        Keyboard.Focus(_owner.Overlay.Editor.TextArea);
+    };
 
     private async void RefreshSteps()
     {
@@ -284,19 +356,19 @@ internal sealed class DebuggerPanel : Border
             _stepsKey = null;
             _stepsGeneration++;
             ClearStepsTable();
+            SetText(_breakStatus, "");
             _stepsTitle.Text = "Put the caret in a LAMBDA passed to REDUCE, SCAN, MAP, BYROW, BYCOL or MAKEARRAY.";
-            _stepsStatus.Text = "";
-            _breakHint.Text = "";
+            SetText(_stepsStatus, "");
             return;
         }
 
         _stepsFold = fold;
         _stepsTitle.Text = FoldName(fold) + StepText(fold);
         var names = FoldStepper.StepsHeaders(fold);
-        _breakHint.Text = $"Names: {string.Join(", ", names)}."
-                          + (fold.Kind is FoldKind.Reduce or FoldKind.Scan && fold.Parameters.Count > 0
-                              ? $" {fold.Parameters[0].Name} is the value going into the step."
-                              : "");
+        _condition.ToolTip = $"An Excel condition over {string.Join(", ", names)}, e.g. result>100."
+                             + (fold.Kind is FoldKind.Reduce or FoldKind.Scan && fold.Parameters.Count > 0
+                                 ? $" {fold.Parameters[0].Name} is the value going into the step."
+                                 : "");
 
         var key = StepsKeyOf(fold);
         if (key == _stepsKey)
@@ -309,15 +381,21 @@ internal sealed class DebuggerPanel : Border
         _stepsKey = key;
         var generation = ++_stepsGeneration;
         ClearStepsTable();
-        _stepsStatus.Text = "evaluating…";
+        SetText(_stepsStatus, "evaluating…");
         try
         {
             var table = await _owner.Stepper.StepsAsync(fold, ctx);
             if (generation != _stepsGeneration)
                 return; // stale: another fold, steps or text since
+            if (Asks(table.Result))
+            {
+                SetText(_stepsStatus, "");
+                return;
+            }
+
             if (table.Refusal is { } why)
             {
-                _stepsStatus.Text = why;
+                SetText(_stepsStatus, why);
                 return;
             }
 
@@ -333,10 +411,7 @@ internal sealed class DebuggerPanel : Border
             }
 
             _stepsList.ItemsSource = rows;
-            _stepsStatus.Text = rows.Count.ToString(CultureInfo.InvariantCulture)
-                                + (rows.Count == 1 ? " step" : " steps")
-                                + (table.IsCapped ? $" (the first {FoldStepper.MaxSteps.ToString(CultureInfo.InvariantCulture)})" : "")
-                                + " · click a row to step there";
+            SetText(_stepsStatus, table.IsCapped ? $"The first {FoldStepper.MaxSteps:N0} steps." : "");
             HighlightStep();
         }
         catch (Exception ex)
@@ -344,7 +419,7 @@ internal sealed class DebuggerPanel : Border
             Logger.Error("FormulaBar/steps table", ex);
             if (generation == _stepsGeneration)
             {
-                _stepsStatus.Text = "The steps table failed: " + ex.Message;
+                SetText(_stepsStatus, "The steps table failed: " + ex.Message);
                 _stepsKey = null;
             }
         }
@@ -382,24 +457,16 @@ internal sealed class DebuggerPanel : Border
             return;
         _stepsTitle.Text = FoldName(fold) + StepText(fold);
         var index = _owner.State.K(fold) - 1;
-        _syncing = true;
-        try
-        {
-            _stepsList.SelectedIndex = index < rows.Count ? index : -1;
-            if (index < rows.Count)
-                _stepsList.ScrollIntoView(rows[index]);
-        }
-        finally
-        {
-            _syncing = false;
-        }
+        _stepsList.SelectedIndex = index < rows.Count ? index : -1;
+        if (index < rows.Count)
+            _stepsList.ScrollIntoView(rows[index]);
     }
 
     private async void RunBreakpoint(bool firstError)
     {
         if (_stepsFold is not { } fold || _owner.ContextFor(fold) is not { } ctx)
         {
-            _breakStatus.Text = "Put the caret in a fold's LAMBDA first.";
+            SetText(_breakStatus, "Put the caret in a fold's LAMBDA first.");
             return;
         }
 
@@ -411,45 +478,54 @@ internal sealed class DebuggerPanel : Border
             var expression = _condition.Text.Trim();
             if (expression.Length == 0)
             {
-                _breakStatus.Text = "Write a condition, e.g. result>100.";
+                SetText(_breakStatus, "Write a condition, e.g. result>100.");
                 return;
             }
 
             if (FoldStepper.ConditionRefusal(fold, expression) is { } why)
             {
-                _breakStatus.Text = why;
+                SetText(_breakStatus, why);
                 return;
             }
 
             condition = StepCondition.Where(expression);
         }
 
-        _breakStatus.Text = "searching…";
+        SetText(_breakStatus, "searching…");
         var startedAt = StepsKeyOf(fold);
         try
         {
-            var k = await _owner.Stepper.FirstStepWhereAsync(fold, condition, ctx);
+            var found = await _owner.Stepper.FirstStepResultAsync(fold, condition, ctx);
+            var k = FoldStepper.AsInt(found);
+            if (Asks(found))
+            {
+                SetText(_breakStatus, "");
+                return;
+            }
+
             if (!ReferenceEquals(fold, _stepsFold) || StepsKeyOf(fold) != startedAt)
             {
                 // The text or an outer step changed meanwhile: that step belongs to the old one.
-                _breakStatus.Text = "The steps changed while searching: search again.";
+                SetText(_breakStatus, "The steps changed while searching: search again.");
                 return;
             }
             if (k is null)
             {
-                _breakStatus.Text = firstError
-                    ? "No step's result is an error (or the steps couldn't be evaluated)."
-                    : "No step matches (or the condition couldn't be evaluated).";
+                SetText(_breakStatus, found.Refusal is { } refusal ? refusal
+                    : found.IsError && found.ErrorText != "#N/A" ? "The steps couldn't be read: " + found.ErrorText
+                    : firstError
+                    ? "No step's result is an error."
+                    : "No step matches.");
                 return;
             }
 
-            _breakStatus.Text = $"Step {k.Value.ToString(CultureInfo.InvariantCulture)}.";
+            SetText(_breakStatus, $"Step {k.Value.ToString(CultureInfo.InvariantCulture)}.");
             _owner.Step(fold, StepMove.To, k.Value);
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/breakpoint", ex);
-            _breakStatus.Text = "The search failed: " + ex.Message;
+            SetText(_breakStatus, "The search failed: " + ex.Message);
         }
     }
 
@@ -464,14 +540,7 @@ internal sealed class DebuggerPanel : Border
             AddWatch(editor.SelectionLength > 0 ? editor.SelectedText : _watchInput.Text);
         });
         _watchInput.ToolTip = "An expression read in the stepped LAMBDA's body, e.g. acc*2";
-        _watchInput.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                e.Handled = true;
-                AddWatch(_watchInput.Text);
-            }
-        };
+        OnEnter(_watchInput, () => AddWatch(_watchInput.Text));
         var row = new DockPanel();
         DockPanel.SetDock(addSelection, Dock.Right);
         DockPanel.SetDock(add, Dock.Right);
@@ -533,10 +602,12 @@ internal sealed class DebuggerPanel : Border
         var generation = ++_watchGeneration;
         _watchStatus.Text = fold is not null && _owner.State.IsSteppable(fold)
             ? "In " + FoldName(fold) + StepText(fold)
-            : "Step a fold (caret in its LAMBDA) to watch expressions in it.";
+            : "In the whole formula";
         try
         {
-            var results = await EvaluateEach(list, ctx, null, () => generation == _watchGeneration);
+            // In no fold, read where the formula ends: all its LET names are in scope.
+            TextSpan? scope = ctx.Steps.Count > 0 ? null : FoldStepper.WatchScope(ctx.Formula, new TextSpan(0, ctx.Formula.Length));
+            var results = await EvaluateEach(list, ctx, scope, () => generation == _watchGeneration);
             if (results is null)
                 return;
             _watchRows.Children.Clear();
@@ -627,6 +698,8 @@ internal sealed class DebuggerPanel : Border
             if (!current() || !_owner.IsLive)
                 return null;
             var one = await _owner.Stepper.WatchAsync(new[] { expression }, ctx, scope);
+            if (Asks(one[0]))
+                return null;
             results.Add(one[0]);
         }
 
@@ -678,13 +751,15 @@ internal sealed class DebuggerPanel : Border
         try
         {
             var report = await ErrorOriginFinder.FindAsync(text, (s, e) =>
-                    FormulaEvaluator.EvaluateAsync(text, s, e, source.Sheet, null, source.Address, source.Workbook),
+                    _owner.Gate.SpanAsync(text, s, e, source, EvalAsk.Automatic),
                 cancel: search.Token);
             if (_originSearch != search)
                 return;
             _originSearch = null;
             search.Dispose();
-            if (report.Refusal is not null)
+            if (report.Refusal is not null && Asks(EvalResult.Refused(report.Refusal)))
+                _originStatus.Text = "Go ahead above, then search again.";
+            else if (report.Refusal is not null)
                 _originStatus.Text = report.Refusal;
             else if (report.Error is null)
                 _originStatus.Text = "The formula's result isn't an error.";
@@ -737,9 +812,10 @@ internal sealed class DebuggerPanel : Border
         _foldErrorStatus.Text = FoldName(fold) + ": looking for the first error step…";
         try
         {
-            var k = await _owner.Stepper.FirstStepWhereAsync(fold, StepCondition.Error, ctx);
-            if (generation != _foldErrorGeneration)
+            var found = await _owner.Stepper.FirstStepResultAsync(fold, StepCondition.Error, ctx);
+            if (generation != _foldErrorGeneration || Asks(found))
                 return;
+            var k = FoldStepper.AsInt(found);
             _foldErrorStep = k;
             _foldErrorStatus.Text = k is null
                 ? FoldName(fold) + ": no step's result is an error."
@@ -779,15 +855,15 @@ internal sealed class DebuggerPanel : Border
         DockPanel.SetDock(label, Dock.Left);
         row.Children.Add(label);
 
-        var full = result.Format();
+        var full = ValueText.Line(result, max: 2000);
         var value = new TextBlock
         {
-            Text = OneLine(result.Format(4, 8)),
+            Text = ValueText.Line(result),
             ToolTip = full,
             FontFamily = FormulaBarTheme.Font,
             FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = result.IsRefused ? Muted : result.IsError ? ErrorBrush : Brushes.Black,
+            Foreground = result.IsRefused ? FormulaBarTheme.CardMuted : result.IsError ? FormulaBarTheme.CardError : Brushes.Black,
             FontStyle = result.IsRefused ? FontStyles.Italic : FontStyles.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -795,14 +871,18 @@ internal sealed class DebuggerPanel : Border
         return row;
     }
 
-    private static string OneLine(string text) =>
-        string.Join(" ; ", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0));
+    private static void SetText(TextBlock line, string text)
+    {
+        line.Text = text;
+        line.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     /// <summary>A Steps table cell's text.</summary>
     internal static string Cell(object? value) => value switch
     {
-        EvalError e => e.Text,
-        _ => EvalResult.Display(value)
+        // A text that reads as a number is marked, so "12" isn't taken for 12.
+        string t when double.TryParse(t, NumberStyles.Any, CultureInfo.InvariantCulture, out _) => ValueText.Literal(t),
+        _ => ValueText.Show(value)
     };
 
     private static ScrollViewer Scroll(UIElement content) => new()
@@ -815,7 +895,7 @@ internal sealed class DebuggerPanel : Border
     private static TextBlock Line(bool muted = false) => new()
     {
         FontSize = 11,
-        Foreground = muted ? Muted : Brushes.Black,
+        Foreground = muted ? FormulaBarTheme.CardMuted : Brushes.Black,
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(2, 1, 2, 1)
     };
@@ -841,12 +921,5 @@ internal sealed class DebuggerPanel : Border
         };
         button.Click += (_, _) => onClick();
         return button;
-    }
-
-    private static SolidColorBrush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

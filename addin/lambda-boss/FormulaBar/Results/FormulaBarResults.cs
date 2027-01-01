@@ -5,27 +5,44 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 
+using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Rendering;
+
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Folds;
+using LambdaBoss.FormulaBar.Options;
 
 namespace LambdaBoss.FormulaBar.Results;
 
+/// <summary>Where a span is read inside stepped folds: the context and how to say it, or why it can't be.</summary>
+internal sealed record StepAt(FoldContext? Context, string? Label, EvalResult? Refused = null);
+
 /// <summary>
-///     Results in the formula bar overlay (spec 0023, #4, #5, #6, #17, #21, #25): evaluates what a
-///     gesture points at and shows it in a result card under the text.
+///     Results in the formula bar overlay (spec 0023, "Results on demand"): a value appears when asked
+///     for, in the place the user chose, and goes away by itself.
 ///     <list type="bullet">
-///         <item>Ctrl+Click a token, or select text and press F9 (a caret alone: the innermost call)</item>
-///         <item>typing the <c>)</c> that closes a call, after 300 ms (option <c>auto-results</c>)</item>
-///         <item>a pin keeps a card; pinned cards re-evaluate 400 ms after the text changes, per source cell</item>
-///         <item>Ctrl+Shift+E, or "⚠ find error", lists where the formula's error starts</item>
+///         <item>
+///             F9: the selection, else the innermost call at the caret, else the whole formula. Again:
+///             the call around it. Shift+F9: back in. With option <c>f9</c> = replace, F9 puts the value
+///             in the text instead; Alt+F9 always does the other one.
+///         </item>
+///         <item>Ctrl+Click: the call or name clicked, also read-only</item>
+///         <item>without asking (option <c>auto-results</c>): on typing <c>)</c>, or for the call at the caret after a pause</item>
+///         <item>
+///             the place (option <c>results-place</c>): cards under the text, a small window by the caret's
+///             line, a column at the side, or one line under the text
+///         </item>
+///         <item>a pin keeps a card; pinned cards are read again 400 ms after the text changes, per source cell</item>
+///         <item>Ctrl+Shift+E lists where the formula's error starts</item>
 ///     </list>
-///     Window thread only; the evaluator does Excel's part on Excel's thread.
+///     Window thread only; the evaluator does Excel's part on Excel's thread, through <see cref="EvalGate" />.
 /// </summary>
 internal sealed class FormulaBarResults
 {
-    private const double ExtrasMaxHeight = 300;
+    private const double ScrollMaxHeight = 300;
+    private const int SideKeeps = 8;
     private const string GoneMessage = "Expression no longer in the formula.";
 
     private readonly FormulaBarOverlay _overlay;
@@ -33,18 +50,27 @@ internal sealed class FormulaBarResults
     private readonly StackPanel _cards = new();
     private readonly ScrollViewer _scroll;
     private readonly ContentControl _errorBar = new() { Focusable = false, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _host = new() { Visibility = Visibility.Collapsed };
+    private readonly TextBlock _line;
     private readonly DispatcherTimer _autoTimer;
+    private readonly DispatcherTimer _caretTimer;
     private readonly DispatcherTimer _pinTimer;
     private readonly Dictionary<SourceCell, List<Pin>> _pins = new();
 
-    private ResultCard? _current;
+    private ResultWindow? _window;
+    private string _place = "";
+    private bool _placing;
+
+    private Shown? _current;
     private int _generation;
     private EvalTarget? _autoTarget;
     private CancellationTokenSource? _errorSearch;
+    private string? _errorAskedFor;
 
-    // The active cell's own value is an error (Excel's, read with the formula): offer "find error".
-    private SourceCell? _errorCell;
-    private string? _errorCellText;
+    // F9's ladder, and the evaluation waiting for a second F9, each for one state of the editor.
+    private TargetLadder? _ladder;
+    private EditorAt? _ladderAt;
+    private (EditorAt At, EvalTarget Target, bool Replace)? _confirm;
 
     public FormulaBarResults(FormulaBarOverlay overlay)
     {
@@ -57,80 +83,137 @@ internal sealed class FormulaBarResults
         {
             Content = _cards,
             Focusable = false,
-            MaxHeight = ExtrasMaxHeight,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        _host.Children.Add(_scroll);
+        _host.Children.Add(_errorBar);
+        _line = new TextBlock
+        {
+            FontFamily = FormulaBarTheme.Font,
+            FontSize = FormulaBarTheme.SmallFontSize,
+            Foreground = FormulaBarTheme.CardHeader,
+            Background = FormulaBarTheme.CardBackground,
+            Padding = new Thickness(6, 1, 6, 1),
+            TextTrimming = TextTrimming.CharacterEllipsis,
             Visibility = Visibility.Collapsed
         };
-        overlay.ExtrasPanel.Children.Add(_errorBar);
-        overlay.ExtrasPanel.Children.Add(_scroll);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_line, "ResultLine");
+        _line.MouseLeftButtonUp += (_, _) =>
+        {
+            if (_current?.Result is { IsRefused: false, IsFunction: false } r && ResultCard.CopyText(ValueText.Tabbed(r)))
+                _line.Text = "copied";
+            AfterButton();
+        };
+        overlay.ExtrasPanel.Children.Add(_line);
 
         _autoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _autoTimer.Tick += (_, _) => AutoEvaluate();
+        _caretTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _caretTimer.Tick += (_, _) => EvaluateAtCaret();
         _pinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _pinTimer.Tick += (_, _) => RefreshPins();
 
         editor.PreviewMouseLeftButtonDown += OnMouseDown;
         editor.TextArea.PreviewKeyDown += OnKeyDown;
         editor.TextArea.TextEntered += OnTextEntered;
+        editor.TextArea.Caret.PositionChanged += (_, _) => OnCaretMoved();
+        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => FollowOverlay();
         editor.TextChanged += (_, _) => OnTextChanged();
         overlay.SourceChanged += (_, _) => OnSourceChanged();
-        overlay.EditStarted += (_, _) => UpdateErrorBar();
-        overlay.EditEnded += (_, _) => UpdateErrorBar();
+        overlay.EditStarted += (_, _) =>
+        {
+            Gate.Forget();
+            Relayout();
+        };
+        overlay.EditEnded += (_, _) =>
+        {
+            // What was asked for in the edit goes with it; pins stay.
+            Gate.Forget();
+            CancelErrorSearch();
+            _generation++;
+            ClearUnpinned();
+        };
         overlay.EscapePressed += (_, _) =>
         {
-            // Esc dismisses the unpinned card with the edit; pins stay.
             CancelErrorSearch();
-            RemoveCurrent();
+            ClearUnpinned();
         };
+        overlay.LocationChanged += (_, _) => FollowOverlay();
+        overlay.SizeChanged += (_, _) => FollowOverlay();
+        overlay.IsVisibleChanged += (_, _) => FollowOverlay();
+        FormulaBarOptions.Changed += OnOptionsChanged;
+        Relayout();
     }
 
+    /// <summary>Decides which evaluations may run; the debugger evaluates through it too.</summary>
+    public EvalGate Gate { get; } = new();
+
     /// <summary>
-    ///     Fold steppers (#7–#10): the stepped context a span of the text is evaluated in (it lies in
-    ///     a stepped LAMBDA body), or null to evaluate it as usual. Set by the debugger.
+    ///     Fold steppers (#7–#10): where a span of the text is evaluated when it lies in a stepped
+    ///     LAMBDA body, or null to evaluate it as usual. Set by the debugger.
     /// </summary>
-    public Func<string, int, int, FoldContext?>? StepContext { get; set; }
+    public Func<EvalTarget, EvalAsk, Task<StepAt?>>? StepFor { get; set; }
 
-    private static readonly FoldStepper Stepper = new();
+    /// <summary>F9 puts the value in the text (option <c>f9</c>).</summary>
+    public static bool F9Replaces => FormulaBarOptions.Is(FormulaBarOptions.F9, "replace");
 
-    /// <summary>Evaluates a span, through the fold stepper when <see cref="StepContext" /> gives a context.</summary>
-    private Task<EvalResult> EvaluateSpan(string text, int start, int end, SourceCell source) =>
-        StepContext?.Invoke(text, start, end) is { } ctx
-            ? Stepper.EvaluateAtStepAsync(text, start, end, ctx)
-            : FormulaEvaluator.EvaluateAsync(text, start, end, source.Sheet, null, source.Address, source.Workbook);
+    private static string AutoMode => FormulaBarOptions.Get(FormulaBarOptions.AutoResults);
 
     /// <summary>The switch went off: stop the timers and the error search, ignore results still coming.</summary>
     public void Shutdown()
     {
+        FormulaBarOptions.Changed -= OnOptionsChanged;
         _autoTimer.Stop();
+        _caretTimer.Stop();
         _pinTimer.Stop();
         CancelErrorSearch();
         _generation++;
-        StepContext = null;
+        StepFor = null;
+        CloseWindow();
     }
 
-    /// <summary>Re-evaluates the shown cell's pins now (a stepper's step changed).</summary>
+    /// <summary>Reads the shown cell's pins again now (a stepper's step changed).</summary>
     public void RefreshPinsNow() => RefreshPins();
 
     /// <summary>
-    ///     The shown cell's own value is <paramref name="errorText" /> (or not an error, null): offers
-    ///     "⚠ find error" while the overlay shows that cell unedited. From the command, with the formula.
+    ///     Shows the value of <c>[start, end)</c> of <paramref name="formula" />, a text other than the
+    ///     editor's (a chain link's nested form, #25), evaluated in that text's LET scope. Asked for
+    ///     again in the same place, it widens as F9 does.
     /// </summary>
-    public void SetCellError(SourceCell? cell, string? errorText)
+    public void EvaluateIn(string formula, int start, int end)
     {
-        _errorCell = errorText is null ? null : cell;
-        _errorCellText = errorText;
-        UpdateErrorBar();
+        var at = Now();
+        if (Confirmed(at, replace: false))
+            return;
+        if (_ladder is { } shown && _ladderAt == at && shown.Target.Formula == formula)
+            _ladder = shown.Wider();
+        else
+            _ladder = new TargetLadder(new[] { new EvalTarget(formula, start, end) }
+                .Concat(TargetLadder.Of(formula, start, end, end)?.Rungs.Where(r => r.Start < start || r.End > end)
+                        ?? Enumerable.Empty<EvalTarget>()).ToList(), 0);
+        _ladderAt = at;
+        Evaluate(_ladder.Target, EvalAsk.Asked);
     }
 
     /// <summary>
-    ///     Shows the card for <c>[start, end)</c> of <paramref name="formula" />, a text other than the
-    ///     editor's (a chain link's nested form, #25), evaluated in that text's LET scope.
+    ///     A fold's step changed: reads again the value shown when it is inside <paramref name="body" />,
+    ///     else shows the body's own value when <paramref name="showBody" />.
     /// </summary>
-    public void EvaluateIn(string formula, int start, int end) =>
-        Evaluate(new EvalTarget(formula, start, end), auto: false);
+    public void StepChanged(string formula, TextSpan body, bool showBody)
+    {
+        if (_current is { Target: { } t } && t.Formula == formula && body.Contains(new TextSpan(t.Start, t.End)))
+            Evaluate(t, EvalAsk.Automatic);
+        else if (showBody)
+            Evaluate(new EvalTarget(formula, body.Start, body.End), EvalAsk.Automatic);
+    }
 
     // ------------------------------------------------------------ gestures
+
+    /// <summary>What the editor held when a key was pressed: the same key again means "again" only then.</summary>
+    private sealed record EditorAt(string Text, int SelectionStart, int SelectionLength, int Caret, SourceCell? Source);
+
+    private EditorAt Now() => new(_overlay.Text, _overlay.SelectionStart, _overlay.SelectionLength, _overlay.CaretOffset, _overlay.Source);
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -141,7 +224,9 @@ internal sealed class FormulaBarResults
             return;
         e.Handled = true;
         var offset = _overlay.Editor.Document.GetOffset(pos.Value.Location);
-        Evaluate(new EvalTarget(_overlay.Text, offset, offset), auto: false);
+        var again = _confirm is { Replace: false } c && c.At == Now() && c.Target.Start <= offset && offset <= c.Target.End;
+        var formula = ResultTargets.Readable(_overlay.Text, offset) ?? _overlay.Text;
+        Evaluate(new EvalTarget(formula, offset, offset), again ? EvalAsk.Confirmed : EvalAsk.Asked, "Ctrl+Click");
         if (!_overlay.IsEditing)
             _overlay.ReturnFocusToExcel();
     }
@@ -153,16 +238,11 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is null)
             return;
 
-        if (key == Key.F9 && mods == ModifierKeys.None)
+        if (key == Key.F9 && mods is (ModifierKeys.None or ModifierKeys.Shift or ModifierKeys.Alt))
         {
             e.Handled = true;
-            var text = _overlay.Text;
-            if (_overlay.SelectionLength > 0)
-                Evaluate(new EvalTarget(text, _overlay.SelectionStart, _overlay.SelectionStart + _overlay.SelectionLength),
-                    auto: false);
-            else
-                Evaluate(ResultTargets.InnermostCall(text, _overlay.CaretOffset)
-                         ?? new EvalTarget(text, _overlay.CaretOffset, _overlay.CaretOffset), auto: false);
+            if (!e.IsRepeat)
+                OnF9(mods);
         }
         else if (key == Key.E && mods == (ModifierKeys.Control | ModifierKeys.Shift))
         {
@@ -170,12 +250,58 @@ internal sealed class FormulaBarResults
             if (!e.IsRepeat) // held down, it would start a search per repeat
                 FindErrorOrigin();
         }
+        else if (_place == "near" && _current is not null && !IsModifier(key)
+                 && !(mods == ModifierKeys.Alt && key is (Key.Left or Key.Right or Key.Home or Key.End)))
+            ClearUnpinned(); // the small card goes at the next key
     }
 
-    /// <summary>Auto on close (#4): a typed <c>)</c> that closes a call evaluates it after a pause.</summary>
+    private static bool IsModifier(Key key) => key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
+        or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.CapsLock;
+
+    private void OnF9(ModifierKeys mods)
+    {
+        var at = Now();
+        var replace = mods != ModifierKeys.Shift && F9Replaces != (mods == ModifierKeys.Alt) && _overlay.IsEditing;
+        if (Confirmed(at, replace))
+            return;
+        var known = !replace && _ladder is not null && _ladderAt == at && _current is not null;
+        if (known)
+            _ladder = mods == ModifierKeys.Shift ? _ladder!.Narrower() : _ladder!.Wider();
+        else
+        {
+            _ladder = TargetLadder.Of(at.Text, at.SelectionStart, at.SelectionStart + at.SelectionLength, at.Caret);
+            if (mods == ModifierKeys.Shift)
+                _ladder = _ladder?.Narrower();
+        }
+
+        _ladderAt = at;
+        if (_ladder is null)
+            Refuse(at.Text.Trim(' ', '=', '\n').Length == 0
+                ? "There is nothing to evaluate yet."
+                : "This can't be read as a formula: check its brackets and quotes, or select a whole part.");
+        else if (replace)
+            Replace(at.SelectionLength > 0 ? _ladder.Rungs[0] : _ladder.Rungs[_ladder.Rungs.Count - 1], EvalAsk.Asked);
+        else
+            Evaluate(_ladder.Target, EvalAsk.Asked);
+    }
+
+    /// <summary>The evaluation that asked about the undo list, asked for again: go ahead.</summary>
+    private bool Confirmed(EditorAt at, bool replace)
+    {
+        if (_confirm is not { } c || c.At != at || c.Replace != replace)
+            return false;
+        _confirm = null;
+        if (replace)
+            Replace(c.Target, EvalAsk.Confirmed);
+        else
+            Evaluate(c.Target, EvalAsk.Confirmed);
+        return true;
+    }
+
+    /// <summary>A typed <c>)</c> that closes a call evaluates it after a pause (<c>auto-results</c> = paren).</summary>
     private void OnTextEntered(object sender, TextCompositionEventArgs e)
     {
-        if (e.Text != ")" || !_overlay.IsEditing || !Options.FormulaBarOptions.Is(Options.FormulaBarOptions.AutoResults, "paren"))
+        if (e.Text != ")" || !_overlay.IsEditing || AutoMode != "paren")
             return;
         var target = ResultTargets.ClosedCall(_overlay.Text, _overlay.CaretOffset);
         if (target is null)
@@ -190,41 +316,210 @@ internal sealed class FormulaBarResults
         _autoTimer.Stop();
         var target = _autoTarget;
         _autoTarget = null;
-        if (target is not null && _overlay.IsEditing)
-            Evaluate(target, auto: true);
+        if (target is not null && _overlay.IsEditing && !Paused())
+            Evaluate(target, EvalAsk.Automatic);
     }
 
-    // ------------------------------------------------------------ the current card
+    private void OnCaretMoved()
+    {
+        FollowOverlay();
+        _caretTimer.Stop();
+        if (_overlay.IsEditing && AutoMode == "caret")
+            _caretTimer.Start();
+    }
+
+    /// <summary>The call at the caret, after a pause (<c>auto-results</c> = caret).</summary>
+    private void EvaluateAtCaret()
+    {
+        _caretTimer.Stop();
+        if (!_overlay.IsEditing || AutoMode != "caret" || _overlay.SelectionLength > 0)
+            return;
+        // A value asked for stays; only one that came by itself is replaced.
+        if (_current is { Auto: false } && _ladderAt == Now())
+            return;
+        var target = ResultTargets.InnermostCall(_overlay.Text, _overlay.CaretOffset);
+        if (target is null)
+        {
+            if (_current is { Auto: true })
+                ClearUnpinned();
+            return;
+        }
+
+        if (_current is { Auto: true } c && c.Target == target)
+            return;
+        if (!Paused())
+            Evaluate(target, EvalAsk.Free);
+    }
+
+    /// <summary>The last evaluation was slow: nothing by itself until one asked for is quick. Says so on the card.</summary>
+    private bool Paused()
+    {
+        if (!Gate.IsSlow)
+            return false;
+        _current?.Card.MarkOld(PausedText());
+        if (_current is not null)
+            _line.Text = PausedText();
+        return true;
+    }
+
+    private string PausedText() =>
+        $"not read again: the last took {(Gate.LastMs / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s. F9 shows it.";
+
+    // ------------------------------------------------------------ evaluating
+
+    private sealed record Outcome(EvalResult Result, IReadOnlyList<DateKind>? Dates, string? Step);
+
+    /// <summary>Evaluates a target, at the folds' steps when it is in a stepped body.</summary>
+    private async Task<Outcome> EvaluateAsync(EvalTarget target, SourceCell source, EvalAsk ask)
+    {
+        if (ask == EvalAsk.Confirmed)
+            Gate.Agree();
+        var at = StepFor is { } stepFor ? await stepFor(target, ask) : null;
+        if (at?.Refused is { } refused)
+            return new Outcome(refused, null, null);
+
+        EvalResult result;
+        if (target.IsText)
+        {
+            var context = at?.Context ?? new FoldContext(target.Formula, source.Sheet, Array.Empty<FoldStep>(), source.Address, source.Workbook);
+            var read = await Gate.Stepper(ask).WatchAsync(new[] { target.Expression }, context, ScopeAround(target));
+            result = read[0] with { NodeStart = target.Start, NodeEnd = target.End };
+        }
+        else if (at?.Context is { } context)
+            result = await Gate.Stepper(ask).EvaluateAtStepAsync(target.Formula, target.Start, target.End, context);
+        else
+            result = await Gate.SpanAsync(target.Formula, target.Start, target.End, source, ask);
+        return new Outcome(result, await DateReader.ReadAsync(result, source.Workbook), at?.Label);
+    }
+
+    /// <summary>The smallest part of the formula around a free text: the names it may read are those in scope there.</summary>
+    private static TextSpan ScopeAround(EvalTarget target)
+    {
+        var node = StateStepParser.Walk(FormulaParser.Parse(target.Formula).Root)
+            .Where(n => n.Start <= target.Start && target.End <= n.End)
+            .OrderBy(n => n.End - n.Start).First();
+        return new TextSpan(node.Start, node.End);
+    }
+
+    /// <summary>The result shown now, not pinned.</summary>
+    private sealed record Shown(ResultCard Card, EvalTarget? Target, EvalResult? Result, string Expression, bool Auto);
 
     /// <summary>
-    ///     Evaluates <paramref name="target" /> into the current card (replacing it). An automatic
-    ///     evaluation that is refused shows nothing.
+    ///     Evaluates <paramref name="target" /> and shows it. One nobody asked for that gives nothing to
+    ///     show is dropped.
     /// </summary>
-    private void Evaluate(EvalTarget target, bool auto)
+    private async void Evaluate(EvalTarget target, EvalAsk ask, string key = "F9")
     {
         if (_overlay.Source is not { } source)
             return;
         var generation = ++_generation;
-        var task = EvaluateSpan(target.Formula, target.Start, target.End, source);
-        OnUi(task, result =>
+        try
         {
+            var (result, dates, step) = await EvaluateAsync(target, source, ask);
             if (generation != _generation || _overlay.Source != source)
                 return; // a newer evaluation, or another cell
+            var auto = ask is EvalAsk.Free or EvalAsk.Automatic;
             if (auto && (result.IsRefused || !SameText(target)))
+            {
+                if (_current is { Auto: true } && ask == EvalAsk.Free)
+                    ClearUnpinned();
                 return;
+            }
+
             int start = result.NodeStart >= 0 ? result.NodeStart : target.Start;
             int end = result.NodeEnd >= 0 ? result.NodeEnd : target.End;
-            var expression = SafeSubstring(target.Formula, start, end) ?? "";
+            var found = target with { Start = start, End = end };
+            var expression = end > start ? found.Expression : "";
+            if (EvalGate.NeedsConfirm(result))
+            {
+                _confirm = (Now(), end > start ? found : target with { Start = 0, End = target.Formula.Length }, false);
+                result = EvalResult.Refused(result.Refusal!.Replace("F9", key));
+            }
 
-            var card = ReplaceCurrent(pinnable: !result.IsRefused && end > start);
-            card.ShowResult(expression, result);
-            card.Tag = new Pin(card, expression, start, _overlay.Text.Length);
+            Show(found, expression, result, dates, step, auto);
             if (SameText(target))
                 _highlighter.SetEvaluated(start, end);
             else
                 _highlighter.ClearEvaluated();
-            UpdateErrorBar(result, start, end);
-        });
+            OfferErrorOrigin(result, found);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/results", ex);
+        }
+    }
+
+    private void Show(EvalTarget? target, string expression, EvalResult result, IReadOnlyList<DateKind>? dates, string? step, bool auto)
+    {
+        // The same expression again (a step, a second F9): its card changes in place.
+        var card = _current is { } c && c.Expression == expression && expression.Length > 0 ? c.Card : NewCard();
+        card.CanPin = !result.IsRefused && target is { IsText: false } && expression.Length > 0;
+        card.ShowResult(expression, result, dates, step);
+        if (auto && Gate.IsSlow)
+            card.AddMeta("slow, so no more by themselves");
+        if (target is not null)
+            card.Tag = new Pin(card, expression, target.Start, _overlay.Text.Length);
+        _current = new Shown(card, target, result, expression, auto);
+        var line = ValueText.Line(result, dates);
+        var meta = ResultCard.Meta(expression, result with { Rows = 1, Cols = 1, Values = new object?[0, 0] }, step);
+        _line.Text = line + (meta.Length > 0 ? "   " + meta : "");
+        _line.ToolTip = expression + (result.IsRefused ? "" : "\nClick to copy");
+        Relayout();
+    }
+
+    private void Refuse(string why)
+    {
+        _generation++;
+        _highlighter.ClearEvaluated();
+        Show(null, "", EvalResult.Refused(why), null, null, auto: false);
+    }
+
+    /// <summary>
+    ///     F9 as Excel's own: the span becomes its value, written as a literal. One step for the
+    ///     editor's Ctrl+Z.
+    /// </summary>
+    private async void Replace(EvalTarget target, EvalAsk ask)
+    {
+        if (_overlay.Source is not { } source)
+            return;
+        var at = Now();
+        var generation = ++_generation;
+        try
+        {
+            var (result, _, _) = await EvaluateAsync(target, source, ask);
+            if (generation != _generation || Now() != at || !_overlay.IsEditing)
+                return; // typed on meanwhile: the value no longer belongs there
+            if (EvalGate.NeedsConfirm(result))
+            {
+                _confirm = (at, target, true);
+                Show(null, target.Expression, result, null, null, auto: false);
+                return;
+            }
+
+            var literal = ValueText.Literal(result, out var why);
+            var start = !target.IsText && result.NodeStart >= 0 ? result.NodeStart : target.Start;
+            // The whole formula with brackets still open: they go with it.
+            var end = Math.Min(!target.IsText && result.NodeEnd >= 0 ? result.NodeEnd : target.End, at.Text.Length);
+            if (literal is not null && at.Text.Length - (end - start) + literal.Length > ValueText.MaxFormula)
+                (literal, why) = (null, "With that value the formula would be longer than Excel allows.");
+            if (literal is null)
+            {
+                Show(null, target.Expression, EvalResult.Refused(why!), null, null, auto: false);
+                return;
+            }
+
+            ClearUnpinned();
+            var editor = _overlay.Editor;
+            editor.Document.Replace(start, end - start, literal);
+            if (at.SelectionLength > 0)
+                editor.Select(start, literal.Length);
+            else
+                editor.CaretOffset = start + literal.Length;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/replace", ex);
+        }
     }
 
     /// <summary>True when the overlay still shows the text the target was made from (up to its span).</summary>
@@ -236,38 +531,72 @@ internal sealed class FormulaBarResults
                    && string.CompareOrdinal(text, 0, target.Formula, 0, target.End) == 0);
     }
 
-    private ResultCard ReplaceCurrent(bool pinnable)
+    // ------------------------------------------------------------ cards
+
+    private ResultCard NewCard()
     {
-        RemoveCurrent();
-        var card = new ResultCard(pinnable);
-        card.PinClicked += (_, _) => PinCurrent(card);
+        RetireCurrent();
+        var card = new ResultCard();
+        card.PinClicked += (_, _) => PinCard(card);
         card.UnpinClicked += (_, _) =>
         {
-            UnpinToCurrent(card);
+            UnpinCard(card);
             AfterButton();
         };
         card.CloseClicked += (_, _) =>
         {
-            if (card == _current)
-                RemoveCurrent();
-            else
-                Unpin(card);
+            foreach (var list in _pins.Values)
+                list.RemoveAll(p => p.Card == card);
+            RemoveCard(card);
             AfterButton();
         };
-        _current = card;
+        card.Copied += (_, _) => AfterButton();
         _cards.Children.Insert(0, card);
-        Relayout();
         return card;
     }
 
-    private void RemoveCurrent()
+    /// <summary>A new result comes: the one shown goes, or (at the side) moves down the list.</summary>
+    private void RetireCurrent()
     {
-        if (_current is null)
+        if (_current is not { } old)
             return;
-        _cards.Children.Remove(_current);
         _current = null;
+        if (_place != "side" || old.Result is not { IsRefused: false })
+        {
+            _cards.Children.Remove(old.Card);
+            return;
+        }
+
+        foreach (var extra in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned).Skip(SideKeeps - 1).ToList())
+            _cards.Children.Remove(extra);
+    }
+
+    private void RemoveCard(ResultCard card)
+    {
+        _cards.Children.Remove(card);
+        if (_current?.Card == card)
+        {
+            _current = null;
+            _ladder = null;
+            _highlighter.ClearEvaluated();
+            _highlighter.ClearErrors();
+            SetErrorBar(null);
+        }
+
+        Relayout();
+    }
+
+    /// <summary>Everything not pinned goes, and the marks in the text with it.</summary>
+    private void ClearUnpinned()
+    {
+        _current = null;
+        _ladder = null;
+        _confirm = null;
+        foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned).ToList())
+            _cards.Children.Remove(card);
         _highlighter.ClearEvaluated();
         _highlighter.ClearErrors();
+        SetErrorBar(null);
         Relayout();
     }
 
@@ -291,45 +620,46 @@ internal sealed class FormulaBarResults
         public int Generation { get; set; }
     }
 
-    private void PinCurrent(ResultCard card)
+    private void PinCard(ResultCard card)
     {
-        if (card != _current || card.Tag is not Pin pin || _overlay.Source is not { } source)
+        if (card.Tag is not Pin pin || _overlay.Source is not { } source)
             return;
-        _current = null;
-        _highlighter.ClearEvaluated();
+        if (_current?.Card == card)
+        {
+            _current = null;
+            _ladder = null;
+            _highlighter.ClearEvaluated();
+        }
+
         card.MarkPinned();
         if (!_pins.TryGetValue(source, out var list))
             _pins[source] = list = new List<Pin>();
         list.Insert(0, pin);
+        Relayout();
         AfterButton();
     }
 
-    /// <summary>Unpin: the card stays, as the current (unpinned) one, replacing the current card.</summary>
-    private void UnpinToCurrent(ResultCard card)
+    /// <summary>Unpinned, a card stays until the next result takes its place.</summary>
+    private void UnpinCard(ResultCard card)
     {
         foreach (var list in _pins.Values)
             list.RemoveAll(p => p.Card == card);
-        if (_current is not null && _current != card)
-            _cards.Children.Remove(_current);
-        _current = card;
+        if (_place != "side" && _current is not null)
+            _cards.Children.Remove(_current.Card);
+        else
+            RetireCurrent();
         card.MarkUnpinned();
         _cards.Children.Remove(card);
         _cards.Children.Insert(0, card);
+        _current = new Shown(card, null, card.Shown, (card.Tag as Pin)?.Expression ?? "", Auto: false);
         Relayout();
     }
 
-    private void Unpin(ResultCard card)
-    {
-        foreach (var list in _pins.Values)
-            list.RemoveAll(p => p.Card == card);
-        _cards.Children.Remove(card);
-        Relayout();
-    }
-
+    /// <summary>The shown cell's pins; none in the one-line place, which has no room for them.</summary>
     private List<Pin> CurrentPins() =>
-        _overlay.Source is { } source && _pins.TryGetValue(source, out var list) ? list : new List<Pin>();
+        _place != "line" && _overlay.Source is { } source && _pins.TryGetValue(source, out var list) ? list : new List<Pin>();
 
-    /// <summary>Re-finds every pin of the shown cell in the text and evaluates it again.</summary>
+    /// <summary>Finds every pin of the shown cell in the text again and evaluates it.</summary>
     private void RefreshPins()
     {
         _pinTimer.Stop();
@@ -351,15 +681,32 @@ internal sealed class FormulaBarResults
 
             pin.Start = at;
             pin.TextLength = text.Length;
-            var task = EvaluateSpan(text, at, at + pin.Expression.Length, source);
-            var p = pin;
-            OnUi(task, result =>
-            {
-                if (generation != p.Generation || _overlay.Source != source)
-                    return;
-                p.Card.ShowResult(p.Expression, result);
-                Relayout();
-            });
+            if (Gate.IsSlow)
+                pin.Card.MarkOld(PausedText());
+            else
+                Refresh(pin, new EvalTarget(text, at, at + pin.Expression.Length), source, generation);
+        }
+
+        Relayout();
+    }
+
+    private async void Refresh(Pin pin, EvalTarget target, SourceCell source, int generation)
+    {
+        try
+        {
+            var (result, dates, step) = await EvaluateAsync(target, source, EvalAsk.Automatic);
+            if (generation != pin.Generation || _overlay.Source != source)
+                return;
+            if (result.Refusal is { } why && pin.Card.Shown is not null
+                && (EvalGate.NeedsConfirm(result) || why == EvalGate.NeverSentence))
+                pin.Card.MarkOld("not read again: it would clear undo");
+            else
+                pin.Card.ShowResult(pin.Expression, result, dates, step);
+            Relayout();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/pin", ex);
         }
     }
 
@@ -380,13 +727,13 @@ internal sealed class FormulaBarResults
         CancelErrorSearch();
         var search = _errorSearch = new CancellationTokenSource();
         var text = _overlay.Text;
+        if (_errorAskedFor == text)
+            Gate.Agree();
+        _errorAskedFor = null;
         var generation = ++_generation;
-        var card = ReplaceCurrent(pinnable: false);
-        card.ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
+        ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
 
-        var task = ErrorOriginFinder.FindAsync(text, (s, e) =>
-                FormulaEvaluator.EvaluateAsync(text, s, e, source.Sheet, null, source.Address, source.Workbook),
-            cancel: search.Token);
+        var task = ErrorOriginFinder.FindAsync(text, (s, e) => Gate.SpanAsync(text, s, e, source, EvalAsk.Asked), cancel: search.Token);
         OnUi(task, report =>
         {
             if (_errorSearch == search)
@@ -395,11 +742,15 @@ internal sealed class FormulaBarResults
                 search.Dispose();
             }
 
-            if (generation != _generation || card != _current || _overlay.Source != source)
+            if (generation != _generation || _overlay.Source != source)
                 return;
             var lines = new List<(string, bool)>();
             if (report.Refusal is not null)
-                lines.Add((report.Refusal, true));
+            {
+                if (report.Refusal == EvalGate.AskSentence)
+                    _errorAskedFor = text;
+                lines.Add((report.Refusal.Replace("press F9", "press Ctrl+Shift+E"), true));
+            }
             else if (report.Error is null)
                 lines.Add(("The formula's result isn't an error.", true));
             else
@@ -414,55 +765,58 @@ internal sealed class FormulaBarResults
                 if (report.Origins.Count == 0)
                     lines.Add(("No single expression gives it.", true));
                 if (report.InsideLambda)
-                    lines.Add(("Inside a LAMBDA: use the stepper.", true));
+                    lines.Add(("Inside a LAMBDA: step it (Ctrl+Shift+G, First error).", true));
                 if (report.MayIncludeUntaken)
                     lines.Add(("May include a branch that doesn't run (an IF, IFS, CHOOSE or SWITCH whose choice couldn't be told).", true));
                 if (report.Capped)
                     lines.Add(($"Stopped after {ErrorOriginFinder.MaxEvaluations} evaluations: an outer expression may be listed.", true));
             }
 
-            var meta = $"{report.Evaluations.ToString(CultureInfo.InvariantCulture)} evaluations";
-            card.ShowLines(report.Error is null ? "Errors" : $"Errors: {report.Error}", meta, lines);
+            ShowLines(report.Error is null ? "Errors" : $"Errors: {report.Error}", "", lines);
             if (_overlay.Text == text)
                 _highlighter.SetErrors(report.Origins.Select(o => (o.Start, o.End)));
-            Relayout();
         });
     }
 
-    /// <summary>Shows "⚠ find error" when the shown cell's value, or a whole-formula result, is an error.</summary>
-    private void UpdateErrorBar(EvalResult? whole = null, int start = -1, int end = -1)
+    private void ShowLines(string title, string meta, IReadOnlyList<(string Text, bool Muted)> lines)
     {
-        string? error = null;
-        if (!_overlay.IsEditing && _errorCell is not null && _overlay.Source == _errorCell)
-            error = _errorCellText;
-        if (whole is { IsError: true } && IsWholeFormula(start, end))
-            error = whole.ErrorText;
+        var card = _current is { Target: null, Result: null } c ? c.Card : NewCard();
+        card.CanPin = false;
+        card.ShowLines(title, meta, lines);
+        _highlighter.ClearEvaluated();
+        SetErrorBar(null);
+        _current = new Shown(card, null, null, "", Auto: false);
+        _line.Text = lines.Count == 0 ? title + ": " + meta : string.Join("   ", lines.Select(l => l.Text));
+        _line.ToolTip = null;
+        Relayout();
+    }
 
-        if (error is null)
-        {
-            _errorBar.Content = null;
-            _errorBar.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            _errorBar.Content = ResultCard.Link($"⚠ {error}: find where it starts (Ctrl+Shift+E)",
+    /// <summary>A whole-formula value that is an error offers to find where it starts.</summary>
+    private void OfferErrorOrigin(EvalResult result, EvalTarget target)
+    {
+        SetErrorBar(result.IsError && IsWholeFormula(target) ? result.ErrorText : null);
+        Relayout();
+    }
+
+    private void SetErrorBar(string? error)
+    {
+        _errorBar.Content = error is null
+            ? null
+            : ResultCard.Link($"⚠ {error}: find where it starts (Ctrl+Shift+E)",
                 "Evaluate the formula's parts to find the innermost ones giving this error", "Find error", () =>
                 {
                     FindErrorOrigin();
                     AfterButton();
                 });
-            _errorBar.Visibility = Visibility.Visible;
-        }
-
-        Relayout();
+        _errorBar.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private bool IsWholeFormula(int start, int end)
+    private static bool IsWholeFormula(EvalTarget target)
     {
         try
         {
-            var root = FormulaParser.Parse(_overlay.Text).Root;
-            return root.Start == start && root.End == end;
+            var root = FormulaParser.Parse(target.Formula).Root;
+            return root.Start == target.Start && root.End == target.End;
         }
         catch (FormatException)
         {
@@ -478,6 +832,25 @@ internal sealed class FormulaBarResults
         _autoTimer.Stop();
         _autoTarget = null;
         _highlighter.ClearErrors();
+        if (_overlay.IsEditing)
+        {
+            _caretTimer.Stop();
+            if (AutoMode == "caret")
+                _caretTimer.Start();
+            if (_place == "side")
+            {
+                // The list stays, but it is about the text before.
+                foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned))
+                    card.MarkOld("before the last edit");
+                _highlighter.ClearEvaluated();
+            }
+            else if (_current is { Auto: false } || _place == "near")
+            {
+                _generation++; // one on its way is about the old text
+                ClearUnpinned();
+            }
+        }
+
         if (CurrentPins().Count > 0)
         {
             _pinTimer.Stop();
@@ -487,35 +860,147 @@ internal sealed class FormulaBarResults
 
     private void OnSourceChanged()
     {
-        // Another cell (or the same one re-read after a change): its pins, not the last cell's card.
+        // Another cell (or the same one read again after a change): its pins, not the last cell's values.
         _autoTimer.Stop();
         _autoTarget = null;
+        _caretTimer.Stop();
         _pinTimer.Stop();
+        Gate.Forget();
         CancelErrorSearch();
         _generation++;
-        if (_current is not null)
-        {
-            _cards.Children.Remove(_current);
-            _current = null;
-        }
+        ClearUnpinned();
+        ShowPins();
+    }
 
-        _highlighter.ClearEvaluated();
-        _highlighter.ClearErrors();
-        _cards.Children.Clear();
+    private void ShowPins()
+    {
+        foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => c.IsPinned).ToList())
+            _cards.Children.Remove(card);
         foreach (var pin in CurrentPins())
             _cards.Children.Add(pin.Card);
-        UpdateErrorBar();
+        Relayout();
         if (CurrentPins().Count > 0)
             RefreshPins();
     }
 
-    // ------------------------------------------------------------ helpers
+    private void OnOptionsChanged() => _overlay.Dispatcher.BeginInvoke(new Action(() =>
+    {
+        _autoTimer.Stop();
+        _caretTimer.Stop();
+        if (_place == FormulaBarOptions.Get(FormulaBarOptions.ResultsPlace))
+            return;
+        Relayout();
+        ShowPins();
+    }));
 
+    // ------------------------------------------------------------ the place
+
+    /// <summary>Puts the cards (or the line) where the option says, and shows or hides them.</summary>
     private void Relayout()
     {
-        _scroll.Visibility = _cards.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var place = FormulaBarOptions.Get(FormulaBarOptions.ResultsPlace);
+        if (place != _place)
+        {
+            _place = place;
+            CloseWindow();
+            _overlay.ExtrasPanel.Children.Remove(_host);
+            if (place is "near" or "side")
+                _window = new ResultWindow(_host) { Owner = _overlay };
+            else
+                _overlay.ExtrasPanel.Children.Insert(0, _host);
+            _scroll.MaxHeight = place == "side" ? double.PositiveInfinity : ScrollMaxHeight;
+        }
+
+        var any = place != "line" && _cards.Children.Count > 0;
+        _host.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        _line.Visibility = place == "line" && _current is not null ? Visibility.Visible : Visibility.Collapsed;
+        PlaceWindow();
         _overlay.RequestLayout();
     }
+
+    private void CloseWindow()
+    {
+        _window?.Release();
+        _window?.Close();
+        _window = null;
+    }
+
+    /// <summary>The overlay, its caret or its scroll moved: the results' window goes with it, once it's laid out.</summary>
+    private void FollowOverlay()
+    {
+        if (_window is null || _placing || (!_window.IsVisible && _host.Visibility != Visibility.Visible))
+            return;
+        _placing = true;
+        _overlay.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _placing = false;
+            PlaceWindow();
+        }), DispatcherPriority.Loaded);
+    }
+
+    private void PlaceWindow()
+    {
+        if (_window is not { } window)
+            return;
+        try
+        {
+            // By the caret, pins show only while editing: over the sheet they would be in the way.
+            var show = _host.Visibility == Visibility.Visible && _overlay.IsVisible
+                                                              && (_place == "side" || _overlay.IsEditing || _current is not null);
+            if (!show || FormulaBarNative.RectOf(new System.Windows.Interop.WindowInteropHelper(_overlay).Handle) is not { } overlay)
+            {
+                if (window.IsVisible)
+                    window.Hide();
+                return;
+            }
+
+            var screen = FormulaBarNative.WorkArea(new System.Windows.Interop.WindowInteropHelper(_overlay).Handle);
+            if (_place == "near")
+                window.ShowNear(LineRect(), screen);
+            else
+                window.ShowSide(SideArea(overlay, screen));
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/results place", ex);
+        }
+    }
+
+    /// <summary>The caret's line (read-only: the value's) from the caret on, in screen pixels.</summary>
+    private PixelRect LineRect()
+    {
+        var view = _overlay.Editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        var document = _overlay.Editor.Document;
+        var offset = _overlay.IsEditing ? _overlay.CaretOffset : _current?.Target?.Start ?? 0;
+        var position = new TextViewPosition(document.GetLocation(Math.Min(offset, document.TextLength)));
+        var top = view.PointToScreen(view.GetVisualPosition(position, VisualYPosition.LineTop) - view.ScrollOffset);
+        var bottom = view.PointToScreen(view.GetVisualPosition(position, VisualYPosition.LineBottom) - view.ScrollOffset);
+        return new PixelRect((int)top.X, (int)top.Y, 1, Math.Max(1, (int)(bottom.Y - top.Y)));
+    }
+
+    /// <summary>
+    ///     Docked: from under the overlay down the right edge of Excel's window, short of its scroll bar
+    ///     and status bar. Floating: beside the window, on the side with room.
+    /// </summary>
+    private PixelRect SideArea(PixelRect overlay, PixelRect screen)
+    {
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(_overlay).DpiScaleY;
+        if (!_overlay.IsFloating && FormulaBarNative.RectOf(_overlay.ExcelWindow) is { } excel)
+        {
+            var right = Math.Min(excel.Right, screen.Right) - OverlayGeometry.ToPixels(22, scale);
+            var bottom = Math.Min(excel.Bottom, screen.Bottom) - OverlayGeometry.ToPixels(50, scale);
+            return new PixelRect(Math.Max(excel.Left, screen.Left), overlay.Bottom + 2,
+                right - Math.Max(excel.Left, screen.Left), Math.Max(60, bottom - overlay.Bottom));
+        }
+
+        var width = OverlayGeometry.ToPixels(FormulaBarTheme.SideWidth, scale);
+        var left = overlay.Right + width <= screen.Right ? overlay.Right : Math.Max(screen.Left, overlay.Left - width);
+        // ShowSide takes half the area at most: give it twice the width, ending where the panel ends.
+        return new PixelRect(left - width, overlay.Top, 2 * width, Math.Max(60, screen.Bottom - overlay.Top));
+    }
+
+    // ------------------------------------------------------------ helpers
 
     /// <summary>After a click on a card in the read-only view, Excel gets the keyboard back.</summary>
     private void AfterButton()
@@ -539,9 +1024,6 @@ internal sealed class FormulaBarResults
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
-
-    private static string? SafeSubstring(string s, int start, int end) =>
-        start >= 0 && end <= s.Length && end >= start ? s.Substring(start, end - start) : null;
 
     /// <summary>Runs <paramref name="then" /> with the task's result on the overlay's thread.</summary>
     private void OnUi<T>(Task<T> task, Action<T> then)

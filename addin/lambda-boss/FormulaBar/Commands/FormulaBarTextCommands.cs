@@ -181,7 +181,7 @@ internal sealed class FormulaBarTextCommands
 
             if (!_overlay.IsEditing)
             {
-                if (key == Key.F9 && mods == ModifierKeys.None && EvaluateLinkAt(SelectionEndOrCaret()))
+                if (key == Key.F9 && mods == ModifierKeys.None && !FormulaBarResults.F9Replaces && EvaluateLinkAt(SelectionEndOrCaret()))
                     e.Handled = true;
                 return;
             }
@@ -227,7 +227,7 @@ internal sealed class FormulaBarTextCommands
                     e.Handled = true;
                     Expand();
                     break;
-                case Key.F9 when mods == ModifierKeys.None:
+                case Key.F9 when mods == ModifierKeys.None && !FormulaBarResults.F9Replaces:
                     if (EvaluateLinkAt(SelectionEndOrCaret()))
                         e.Handled = true; // else the results' F9
                     break;
