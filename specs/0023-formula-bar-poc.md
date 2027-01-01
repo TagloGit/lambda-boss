@@ -175,3 +175,35 @@ Ctrl/Alt shortcuts stay Excel's (see Doubts).
   double a slow "+" new-sheet click; dropped.
 - Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
   stays live and acts on the selected cell.
+
+## Second pass: good enough to leave on (from 1 Jan 2027)
+
+The bet: make the basics so good that Tim leaves the bar on all day. **It must never be worse than
+Excel's own bar.** Order: undo, the basics, results on demand, then steppers and debugger. Where
+taste decides, both ways exist behind an option.
+
+### Measured in the VM (1 Jan, Excel 16.0.20827.20000 Beta, ARM64)
+
+| What | Excel's undo list | Marks the workbook changed |
+|---|---|---|
+| `Range.Formula2 =` anywhere, also a hidden sheet or a hidden add-in workbook | cleared | yes (the evaluator puts `Saved` back) |
+| `Worksheet.Evaluate` | kept | sometimes: put `Saved` back |
+| `Names.Add` | cleared | yes |
+| `Application.OnUndo` after a write | one entry of ours | – |
+| F2, paste, Enter with real keys (Excel's own edit) | kept, plus "Typing … in H1" | as any edit |
+
+- **`Worksheet.Evaluate` takes at most 255 characters** (`#VALUE!` above it), returns a Range for a
+  reference and arrays for spills, runs fold LAMBDAs, and gives `ROW()` the sheet's active cell. It
+  gives `#REF!` for `INDIRECT`, and `#VALUE!` for a bare LAMBDA, a nested array and a syntax error
+  (a cell gives `#CALC!` for the first two). `xlfEvaluate` has the same limit and reads `F1` as `#REF!`.
+- **Through Excel's edit, paste, don't type.** F2 + Ctrl+V + Enter wrote 293 characters in 71 ms and
+  1,093 in 95 ms. The same keys typed one by one took 1.3 s and 10.7 s. An unbalanced formula opens
+  Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
+- The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
+
+### Options
+
+`FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three
+presets: **Minimal** (Excel's own bar, with colours), **Standard** and **Everything**. The options
+window is built from that list. `settings.json` keeps the preset and only what differs from it. A
+change applies at once.

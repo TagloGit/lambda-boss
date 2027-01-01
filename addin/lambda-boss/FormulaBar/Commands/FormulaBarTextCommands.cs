@@ -285,7 +285,7 @@ internal sealed class FormulaBarTextCommands
     {
         try
         {
-            if (!_overlay.IsEditing || !Settings.Current.FormulaBarFormatOnEdit || _editor.Text != startText)
+            if (!_overlay.IsEditing || !LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.FormatOnEdit) || _editor.Text != startText)
                 return;
             if (startText.Length <= FormatOnEditMinLength || startText.IndexOf('\n') >= 0 || startText.IndexOf('\r') >= 0)
                 return;
@@ -315,7 +315,7 @@ internal sealed class FormulaBarTextCommands
                 return _formattedFrom;
 
             var arrived = _namesGivenUp || _namesGeneration == _generation;
-            var decision = ChainCommit.Decide(text, Settings.Current.FormulaBarChaining, arrived,
+            var decision = ChainCommit.Decide(text, LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Chaining), arrived,
                 _namesGivenUp ? null : _names);
             switch (decision.Kind)
             {

@@ -178,49 +178,10 @@ public sealed class Settings
     public string ExampleCheckMode { get; set; } = "toast";
 
     /// <summary>
-    ///     The formula bar POC (spec 0023, Labs switch <c>formulabar</c>): typing <c>=</c> on the sheet
-    ///     in Ready mode opens the formula bar overlay with a new formula, instead of Excel's own cell
-    ///     edit. On by default; read at each press. No effect while the switch is off.
+    ///     The formula bar (spec 0023, Labs switch <c>formulabar</c>): its preset and the options changed
+    ///     from it. Read through <see cref="FormulaBar.Options.FormulaBarOptions"/>.
     /// </summary>
-    public bool FormulaBarEqualsStartsEdit { get; set; } = true;
-
-    /// <summary>
-    ///     The formula bar POC (spec 0023, #4): while editing in the overlay, typing the <c>)</c> that
-    ///     closes a call shows that call's value in a result card after a short pause. On by default;
-    ///     read at each keystroke. No effect while the switch is off.
-    /// </summary>
-    public bool FormulaBarAutoEvaluate { get; set; } = true;
-
-    /// <summary>
-    ///     The formula bar POC (#3, #12): greyed parameter names after the arguments typed in every
-    ///     open call, and red markers for missing or extra arguments. On by default; file-only.
-    /// </summary>
-    public bool FormulaBarGhostArguments { get; set; } = true;
-
-    /// <summary>
-    ///     The formula bar POC (#24): typing two letters of a name opens the completion list (LET
-    ///     names and LAMBDA parameters first). Ctrl+Space opens it either way. On by default; file-only.
-    /// </summary>
-    public bool FormulaBarAutocomplete { get; set; } = true;
-
-    /// <summary>
-    ///     The formula bar POC: after Enter writes the cell, the selection moves on as Excel's own
-    ///     Enter does (Excel's "After pressing Enter, move selection" option and direction; Shift+Enter
-    ///     the other way). Off: Enter writes and stays. On by default; file-only.
-    /// </summary>
-    public bool FormulaBarEnterMovesDown { get; set; } = true;
-
-    /// <summary>
-    ///     The formula bar POC (spec 0023, #2): starting to edit a one-line formula longer than 60
-    ///     characters shows it laid out (one LET binding per line). Off by default; file-only.
-    /// </summary>
-    public bool FormulaBarFormatOnEdit { get; set; }
-
-    /// <summary>
-    ///     The formula bar POC (spec 0023, #23, #27): Enter on dot-chained text
-    ///     (<c>A1:A9.UNIQUE.SORT</c>) writes the ordinary nested formula. On by default; file-only.
-    /// </summary>
-    public bool FormulaBarChaining { get; set; } = true;
+    public FormulaBar.Options.FormulaBarSettings? FormulaBar { get; set; } = new();
 
     /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.

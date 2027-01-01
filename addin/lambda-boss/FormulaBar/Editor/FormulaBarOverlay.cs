@@ -535,8 +535,7 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Enter's move: on (Shift: back) when <c>FormulaBarEnterMovesDown</c> is on, else stay.</summary>
     private static CommitMove EnterMove(bool shift) =>
-        !Settings.Current.FormulaBarEnterMovesDown ? CommitMove.Stay
-        : shift ? CommitMove.Previous
+        shift ? CommitMove.Previous
         : CommitMove.Next;
 
     private void Commit(CommitMove move)

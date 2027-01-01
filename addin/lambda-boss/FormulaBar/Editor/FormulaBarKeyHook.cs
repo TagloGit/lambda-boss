@@ -197,7 +197,7 @@ internal static class FormulaBarKeyHook
             else if (code == 0 && (lParam.ToInt64() & 0xC0000000L) == 0 && _handler is { } handler)
             {
                 var key = OverlayKeys.Classify((int)wParam.ToInt64(), IsDown(VkControl), IsDown(VkShift), IsDown(VkMenu),
-                    FormulaBarNative.VkKeyScan('='), Settings.Current.FormulaBarEqualsStartsEdit);
+                    FormulaBarNative.VkKeyScan('='), Options.FormulaBarOptions.Is(Options.FormulaBarOptions.OpenWith, "f2-equals"));
                 if (key != OverlayKey.None && IsReadyOnGrid() && handler(key))
                     return new IntPtr(1); // swallow: Excel doesn't start its own edit
             }

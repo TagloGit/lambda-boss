@@ -123,9 +123,9 @@ internal sealed class FormulaBarAssist
     /// <summary>Adds the assistance to an overlay. Window thread.</summary>
     public static FormulaBarAssist Attach(FormulaBarOverlay overlay) => new(overlay);
 
-    private static bool GhostsOn => Settings.Current.FormulaBarGhostArguments;
+    private static bool GhostsOn => Options.FormulaBarOptions.Get(Options.FormulaBarOptions.Hints) is "ghost" or "both";
 
-    private static bool AutocompleteOn => Settings.Current.FormulaBarAutocomplete;
+    private static bool AutocompleteOn => Options.FormulaBarOptions.Get(Options.FormulaBarOptions.Autocomplete) is "instant" or "pause";
 
     private AssistCatalog Catalog() =>
         new(_names, LambdaHints.Catalog.TryGetDoc, () => LambdaHints.Catalog.Names());
