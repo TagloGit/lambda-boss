@@ -66,9 +66,22 @@ internal sealed class LookFrame
         window.Loaded += (_, _) => frame.PlaceAgain();
         window.ContentRendered += (_, _) => frame.Settle();
         window.MouseLeftButtonDown += frame.Drag;
-        if (Theme.Options.On)
+        if (!Theme.Options.On)
+            return;
+        try
+        {
             frame.Apply();
+        }
+        catch (Exception ex)
+        {
+            // A look must never be the reason a window can't open.
+            Logger.Error("LookFrame", ex);
+        }
     }
+
+    /// <summary>Whether this window opens at a size the user gave it.</summary>
+    public static bool Remembers(string id) =>
+        Options.On && Settings.Current.Windows.ContainsKey(Options.Look.Id + ":" + id);
 
     /// <summary>The look's controls, font and title bar only, for the small windows that place and size themselves.</summary>
     public static void Dress(Window window)
@@ -171,7 +184,7 @@ internal sealed class LookFrame
         _window.ResizeMode = dressed ? ResizeMode.CanResize : _resize;
 
         _arrange?.Invoke(Layout);
-        if (!(_stays && _window.IsVisible))
+        if (!options.On || !(_stays && _window.IsVisible))
             SetSize();
         PaintTitleBar(_window);
         // WPF puts its icon back after a change of frame, so once more when it has settled.
@@ -232,8 +245,18 @@ internal sealed class LookFrame
     private void Drag(object sender, MouseButtonEventArgs e)
     {
         // No title bar to hold, so the background is the handle.
-        if (Options.Look.Borderless && e.ButtonState == MouseButtonState.Pressed)
+        if (Options.Look.Borderless && e.ButtonState == MouseButtonState.Pressed && _window.IsVisible
+            && !InDragList(e.OriginalSource as DependencyObject))
             _window.DragMove();
+    }
+
+    /// <summary>In a list whose rows are dragged into order, a drag is the row's.</summary>
+    private static bool InDragList(DependencyObject? at)
+    {
+        for (; at != null; at = at is Visual ? VisualTreeHelper.GetParent(at) : LogicalTreeHelper.GetParent(at))
+            if (at is UIElement element && GongSolutions.Wpf.DragDrop.DragDrop.GetIsDragSource(element))
+                return true;
+        return false;
     }
 
     // ------------------------------------------------------------ the frame Windows draws
@@ -290,8 +313,17 @@ internal sealed class LookFrame
         Set(hwnd, 35, classic ? -1 : ColorRef(ThemeKeys.Window));
         Set(hwnd, 36, classic ? -1 : ColorRef(ThemeKeys.Text));
         Set(hwnd, 34, classic ? -1 : ColorRef(ThemeKeys.Edge));
+        const string framed = "Lb.DialogFrame";
+        if (classic && window.Resources.Contains(framed))
+        {
+            window.Resources.Remove(framed);
+            _ = NativeMethods.SetWindowLong(hwnd, NativeMethods.GwlExStyle,
+                NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle) & ~0x0001);
+        }
+
         if (classic || window.WindowStyle != WindowStyle.SingleBorderWindow)
             return;
+        window.Resources[framed] = true;
 
         // A dialog's title bar: no icon, nothing to minimise to, just the close button.
         const int gwlStyle = -16, minimizeAndMaximize = 0x00030000, dialogFrame = 0x0001;
@@ -373,8 +405,17 @@ internal sealed class LookFrame
             _placing = false;
         }
 
-        if (!NativeMethods.GetWindowRect(hwnd, out var me))
+        if (!NativeMethods.GetWindowRect(hwnd, out var me) || !MoveTo(hwnd, me, place, excel, sheet, work, scale))
             return false;
+        // Moving to a screen with other scaling changes its size in pixels: place it by the new one.
+        if (NativeMethods.GetWindowRect(hwnd, out var now) && (now.Width != me.Width || now.Height != me.Height))
+            MoveTo(hwnd, now, place, excel, sheet, work, scale);
+        return true;
+    }
+
+    private bool MoveTo(IntPtr hwnd, NativeMethods.Rect me, LookPlace place, NativeMethods.Rect excel,
+        NativeMethods.Rect sheet, NativeMethods.Rect work, double scale)
+    {
         int left, top;
         switch (place)
         {

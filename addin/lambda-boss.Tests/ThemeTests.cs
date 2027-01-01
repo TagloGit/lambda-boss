@@ -91,6 +91,31 @@ public class ThemeTests
         return 0.2126 * Part(colour.R) + 0.7152 * Part(colour.G) + 0.0722 * Part(colour.B);
     }
 
+    [Theory]
+    [InlineData("""{ "Look": 5, "CodeFont": null, "TextSize": {}, "WindowPlace": [1], "Windows": null, "PopupShortcut": "^+K" }""")]
+    [InlineData("""{ "Windows": { "a": null, "b": [-5, 300, 0, 0], "c": [600, 0, 0, 0], "d": ["NaN", 1, 1, 1], "e": [1, 2] }, "PopupShortcut": "^+K" }""")]
+    [InlineData("""{ "Windows": 7, "Density": true, "PopupShortcut": "^+K" }""")]
+    public void BadLookSettingsReadAsTheDefaultAndKeepTheRest(string json)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, json);
+            var settings = Settings.Load(path);
+            settings.LabsSwitchesOn.Add(Labs.LookAndFeel.Id);
+            var options = LookOptions.From(settings);
+
+            Assert.Equal("^+K", settings.PopupShortcut);
+            Assert.Empty(settings.Windows);
+            Assert.True(options.Look.IsClassic);
+            Assert.Equal(LookOptions.DefaultCodeFont, options.CodeFont);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void SwitchOffIsTheClassicLookWhateverTheSettingsSay()
     {

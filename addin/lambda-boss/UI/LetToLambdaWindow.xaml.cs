@@ -245,7 +245,8 @@ public partial class LetToLambdaWindow
 
     private void ShowFold(ParsedLet parsed, StateStep step)
     {
-        Height += 110;
+        if (!LookFrame.Remembers("let-to-lambda"))
+            Height += 110;
         FoldPanel.Visibility = Visibility.Visible;
         FoldBox.Text = StateFold.Build(StateFold.Seed(parsed, step), "");
 

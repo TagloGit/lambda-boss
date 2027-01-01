@@ -298,15 +298,20 @@ public partial class LambdaPopup
         settings.Save();
         Theme.Refresh();
         StatusText.Text = $"{Theme.Options.Look.Name}: {Theme.Options.Look.Purpose}";
+        // The window's new frame can take the keyboard with it.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => SearchBox.Focus()));
     }
 
-    /// <summary>Alt+1 to Alt+9 run that row, in the looks' popup only.</summary>
+    /// <summary>
+    ///     Alt+1 to Alt+9 run that row, with look and feel on. Not the number pad: Alt and its digits
+    ///     type a character by its code.
+    /// </summary>
     private bool RunRow(KeyEventArgs e)
     {
         if (!Theme.Options.On || Keyboard.Modifiers != ModifierKeys.Alt)
             return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 : -1;
+        var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : -1;
         if (row < 0 || row >= ActiveList.Items.Count)
             return false;
         ActiveList.SelectedIndex = row;
@@ -320,7 +325,7 @@ public partial class LambdaPopup
     /// <summary>Typing after moving into the list goes on filtering, in the looks' popup only.</summary>
     private void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (!Theme.Options.On || _prefixPromptActive || SearchBox.IsFocused || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0]))
+        if (!Theme.Options.On || _prefixPromptActive || SearchBox.IsKeyboardFocused || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0]))
             return;
         SearchBox.Focus();
         SearchBox.CaretIndex = SearchBox.Text.Length;
