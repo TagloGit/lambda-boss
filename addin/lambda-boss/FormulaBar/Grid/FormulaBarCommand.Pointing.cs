@@ -389,6 +389,10 @@ internal static partial class FormulaBarCommand
             book = (object)((dynamic)sheet).Parent;
             string bookName = ((dynamic)book).Name;
             string sheetName = ((dynamic)sheet).Name;
+            // Another workbook's window comes to the front first: Excel finds no cell in one that isn't.
+            // Its own first click does only that; here the same click points too.
+            if (!string.Equals(ActiveBookName(), bookName, StringComparison.OrdinalIgnoreCase))
+                ActivateBook(bookName);
             using var view = new SheetView(sheet, window);
 
             _dragRows = _dragColumns = false;
@@ -399,9 +403,6 @@ internal static partial class FormulaBarCommand
                 block = header;
             if (block is null)
                 return false;
-
-            if (!string.Equals(ActiveBookName(), bookName, StringComparison.OrdinalIgnoreCase))
-                ExcelAsyncUtil.QueueAsMacro(() => ActivateBook(bookName));
 
             var shift = IsKeyDown(0x10);
             var ctrl = IsKeyDown(0x11);
@@ -623,7 +624,6 @@ internal static partial class FormulaBarCommand
         {
             _ownSelection = own;
             HiddenSheetEvaluator.Release(book);
-            Post(o => o.FinishPointing());
         }
     }
 
