@@ -7,9 +7,9 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e">
+        Background="{DynamicResource Lb.Window}">
 
-    <Grid Margin="8">
+    <Grid Margin="{DynamicResource Lb.Pad.Popup}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -25,66 +25,48 @@
         <!-- Header -->
         <TextBlock Grid.Row="0"
                    Text="Repository Sources"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
+                   Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,0,0,8" />
 
         <!-- Add repo input -->
         <Border Grid.Row="1" Margin="0,0,0,6"
-                Padding="6,4"
-                Background="#2d2d2d"
-                BorderBrush="#3e3e3e"
+                Padding="{DynamicResource Lb.Pad.Field}"
+                Background="{DynamicResource Lb.Field}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
-                CornerRadius="2">
+                CornerRadius="{DynamicResource Lb.Radius}">
             <DockPanel>
                 <Button x:Name="AddRepoButton"
                         DockPanel.Dock="Right"
                         Content="Add"
-                        Padding="12,2"
+                        Padding="{DynamicResource Lb.Pad.ButtonInline}"
                         Margin="6,0,0,0"
-                        Background="#0e639c"
-                        Foreground="#ffffff"
+                        Background="{DynamicResource Lb.Accent}"
+                        Foreground="{DynamicResource Lb.OnAccent}"
                         BorderThickness="0"
                         Click="AddRepoButton_Click" />
                 <TextBox x:Name="RepoUrlBox"
-                         Padding="4,2"
-                         FontSize="13"
-                         Background="#1e1e1e"
-                         Foreground="#cccccc"
-                         CaretBrush="#cccccc"
+                         Padding="{DynamicResource Lb.Pad.FieldRow}"
+                         FontSize="{DynamicResource Lb.Size.Body}"
+                         Background="{DynamicResource Lb.FieldInset}"
+                         Foreground="{DynamicResource Lb.Text}"
+                         CaretBrush="{DynamicResource Lb.Text}"
                          BorderThickness="0"
-                         KeyDown="RepoUrlBox_KeyDown">
-                    <TextBox.Style>
-                        <Style TargetType="TextBox">
-                            <Style.Resources>
-                                <VisualBrush x:Key="PlaceholderBrush" AlignmentX="Left" AlignmentY="Center" Stretch="None">
-                                    <VisualBrush.Visual>
-                                        <TextBlock Text="https://github.com/owner/repo" FontSize="13"
-                                                   Foreground="#555555" Margin="5,0,0,0" />
-                                    </VisualBrush.Visual>
-                                </VisualBrush>
-                            </Style.Resources>
-                            <Style.Triggers>
-                                <Trigger Property="Text" Value="">
-                                    <Setter Property="Background" Value="{StaticResource PlaceholderBrush}" />
-                                </Trigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBox.Style>
-                </TextBox>
+                         KeyDown="RepoUrlBox_KeyDown" />
             </DockPanel>
         </Border>
 
         <!-- Repo list -->
         <ListBox x:Name="RepoList"
                  Grid.Row="2"
-                 Background="#252526"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Background="{DynamicResource Lb.Surface}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="Consolas"
-                 FontSize="13"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  HorizontalContentAlignment="Stretch">
             <ListBox.ItemContainerStyle>
@@ -96,17 +78,17 @@
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <DockPanel Margin="4,3">
+                    <DockPanel Margin="{DynamicResource Lb.Pad.Row}">
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                         <Button DockPanel.Dock="Right"
                                 Content="Remove"
                                 Padding="8,2"
                                 Margin="8,0,0,0"
                                 Background="Transparent"
-                                Foreground="#e74856"
-                                BorderBrush="#3e3e3e"
+                                Foreground="{DynamicResource Lb.Error}"
+                                BorderBrush="{DynamicResource Lb.Border}"
                                 BorderThickness="1"
-                                FontSize="11"
+                                FontSize="{DynamicResource Lb.Size.Small}"
                                 Cursor="Hand"
                                 Click="RemoveRepoButton_Click"
                                 Tag="{Binding Url}" />
@@ -116,8 +98,8 @@
                                   VerticalAlignment="Center"
                                   Click="RepoEnabledCheckbox_Click" />
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="#dcdcaa" />
-                            <TextBlock Text="{Binding LastFetchedLabel}" Foreground="#808080" FontSize="10" />
+                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding LastFetchedLabel}" Foreground="{DynamicResource Lb.Muted}" FontSize="{DynamicResource Lb.Size.Tiny}" />
                         </StackPanel>
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                     </DockPanel>
@@ -128,75 +110,57 @@
         <!-- Local Sources Header -->
         <TextBlock Grid.Row="3"
                    Text="Local Directory Sources"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
+                   Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,12,0,8" />
 
         <!-- Add local source input -->
         <Border Grid.Row="4" Margin="0,0,0,6"
-                Padding="6,4"
-                Background="#2d2d2d"
-                BorderBrush="#3e3e3e"
+                Padding="{DynamicResource Lb.Pad.Field}"
+                Background="{DynamicResource Lb.Field}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
-                CornerRadius="2">
+                CornerRadius="{DynamicResource Lb.Radius}">
             <DockPanel>
                 <Button x:Name="BrowseLocalButton"
                         DockPanel.Dock="Right"
                         Content="Browse"
-                        Padding="12,2"
+                        Padding="{DynamicResource Lb.Pad.ButtonInline}"
                         Margin="6,0,0,0"
-                        Background="#0e639c"
-                        Foreground="#ffffff"
+                        Background="{DynamicResource Lb.Accent}"
+                        Foreground="{DynamicResource Lb.OnAccent}"
                         BorderThickness="0"
                         Click="BrowseLocalButton_Click" />
                 <Button x:Name="AddLocalButton"
                         DockPanel.Dock="Right"
                         Content="Add"
-                        Padding="12,2"
+                        Padding="{DynamicResource Lb.Pad.ButtonInline}"
                         Margin="6,0,0,0"
-                        Background="#0e639c"
-                        Foreground="#ffffff"
+                        Background="{DynamicResource Lb.Accent}"
+                        Foreground="{DynamicResource Lb.OnAccent}"
                         BorderThickness="0"
                         Click="AddLocalButton_Click" />
                 <TextBox x:Name="LocalPathBox"
-                         Padding="4,2"
-                         FontSize="13"
-                         Background="#1e1e1e"
-                         Foreground="#cccccc"
-                         CaretBrush="#cccccc"
+                         Padding="{DynamicResource Lb.Pad.FieldRow}"
+                         FontSize="{DynamicResource Lb.Size.Body}"
+                         Background="{DynamicResource Lb.FieldInset}"
+                         Foreground="{DynamicResource Lb.Text}"
+                         CaretBrush="{DynamicResource Lb.Text}"
                          BorderThickness="0"
-                         KeyDown="LocalPathBox_KeyDown">
-                    <TextBox.Style>
-                        <Style TargetType="TextBox">
-                            <Style.Resources>
-                                <VisualBrush x:Key="LocalPlaceholderBrush" AlignmentX="Left" AlignmentY="Center" Stretch="None">
-                                    <VisualBrush.Visual>
-                                        <TextBlock Text="C:\repo\lambdas (folder containing library sub-folders)" FontSize="13"
-                                                   Foreground="#555555" Margin="5,0,0,0" />
-                                    </VisualBrush.Visual>
-                                </VisualBrush>
-                            </Style.Resources>
-                            <Style.Triggers>
-                                <Trigger Property="Text" Value="">
-                                    <Setter Property="Background" Value="{StaticResource LocalPlaceholderBrush}" />
-                                </Trigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBox.Style>
-                </TextBox>
+                         KeyDown="LocalPathBox_KeyDown" />
             </DockPanel>
         </Border>
 
         <!-- Local sources list -->
         <ListBox x:Name="LocalSourceList"
                  Grid.Row="5"
-                 Background="#252526"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Background="{DynamicResource Lb.Surface}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="Consolas"
-                 FontSize="13"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  HorizontalContentAlignment="Stretch"
                  MaxHeight="120">
@@ -209,17 +173,17 @@
             </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <DockPanel Margin="4,3">
+                    <DockPanel Margin="{DynamicResource Lb.Pad.Row}">
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                         <Button DockPanel.Dock="Right"
                                 Content="Remove"
                                 Padding="8,2"
                                 Margin="8,0,0,0"
                                 Background="Transparent"
-                                Foreground="#e74856"
-                                BorderBrush="#3e3e3e"
+                                Foreground="{DynamicResource Lb.Error}"
+                                BorderBrush="{DynamicResource Lb.Border}"
                                 BorderThickness="1"
-                                FontSize="11"
+                                FontSize="{DynamicResource Lb.Size.Small}"
                                 Cursor="Hand"
                                 Click="RemoveLocalButton_Click"
                                 Tag="{Binding Path}" />
@@ -229,8 +193,8 @@
                                   VerticalAlignment="Center"
                                   Click="LocalEnabledCheckbox_Click" />
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="#dcdcaa" />
-                            <TextBlock Text="{Binding PathLabel}" Foreground="#808080" FontSize="10" />
+                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding PathLabel}" Foreground="{DynamicResource Lb.Muted}" FontSize="{DynamicResource Lb.Size.Tiny}" />
                         </StackPanel>
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                     </DockPanel>
@@ -239,29 +203,29 @@
         </ListBox>
 
         <!-- Library channel -->
-        <StackPanel Grid.Row="6" Margin="0,12,0,0">
+        <StackPanel Grid.Row="6" Margin="{DynamicResource Lb.Gap.Block}">
             <TextBlock Text="Library Channel"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
+                       Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,0,0,6" />
             <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="ChannelStableRadio"
                              GroupName="LibraryChannel"
                              Content="Stable (main)"
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Margin="0,0,16,0"
                              Click="ChannelRadio_Click" />
                 <RadioButton x:Name="ChannelLabsRadio"
                              GroupName="LibraryChannel"
                              Content="Labs (develop)"
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Click="ChannelRadio_Click" />
             </StackPanel>
             <TextBlock Text="Popup opens on"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
+                       Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,12,0,6" />
             <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="OpensOnCommandsRadio"
@@ -269,7 +233,7 @@
                              Content="Commands"
                              AutomationProperties.AutomationId="opens-on-commands"
                              ToolTip="Type to filter the commands; Enter on a fresh popup imports every library with no prefix. Library opens the library list."
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Margin="0,0,16,0"
                              Click="OpensOnRadio_Click" />
                 <RadioButton x:Name="OpensOnLibrariesRadio"
@@ -277,36 +241,36 @@
                              Content="Libraries"
                              AutomationProperties.AutomationId="opens-on-libraries"
                              ToolTip="The library list, as before: type / for the commands."
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Click="OpensOnRadio_Click" />
             </StackPanel>
             <TextBlock Text="Hints"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
-                       Margin="0,12,0,0" />
+                       Foreground="{DynamicResource Lb.Heading}"
+                       Margin="{DynamicResource Lb.Gap.Block}" />
             <CheckBox x:Name="ArgumentHintsCheckbox"
                       Content="Argument hints for library LAMBDAs"
                       ToolTip="While you type a library LAMBDA, shows its arguments (the current one in bold), what each means and what it returns, like Excel does for its own functions."
                       AutomationProperties.AutomationId="argument-hints"
-                      Foreground="#cccccc"
+                      Foreground="{DynamicResource Lb.Text}"
                       Margin="0,10,0,0"
                       Click="ArgumentHints_Click" />
             <CheckBox x:Name="LambdaSkeletonCheckbox"
                       Content="LAMBDA skeleton: Ctrl+Shift+J on a LAMBDA argument"
                       ToolTip="While you type a formula, with the cursor on an argument that takes a LAMBDA (MAZE's Mazelam, WALK's Walklam, CLUSTERAGG's link_fn, ...), the popup's key types LAMBDA(p1, p2, ..., ) with the parameter names from the function's help, and leaves the cursor where the body goes."
                       AutomationProperties.AutomationId="lambda-skeleton"
-                      Foreground="#cccccc"
+                      Foreground="{DynamicResource Lb.Text}"
                       Margin="0,6,0,0"
                       Click="LambdaSkeleton_Click" />
         </StackPanel>
 
         <!-- Labs switches -->
-        <StackPanel Grid.Row="7" Margin="0,12,0,0">
+        <StackPanel Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
             <TextBlock Text="Labs Switches"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
+                       Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,0,0,6" />
             <ItemsControl x:Name="LabsSwitchList">
                 <ItemsControl.ItemTemplate>
@@ -316,7 +280,7 @@
                                   Content="{Binding Title}"
                                   ToolTip="{Binding Description}"
                                   AutomationProperties.AutomationId="{Binding Id}"
-                                  Foreground="#cccccc"
+                                  Foreground="{DynamicResource Lb.Text}"
                                   Margin="0,0,0,4"
                                   Click="LabsSwitch_Click" />
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
@@ -324,8 +288,8 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
             <TextBlock Text="Example check shows (when its switch is on)"
-                       FontSize="12"
-                       Foreground="#cccccc"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Text}"
                        Margin="0,6,0,4" />
             <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="ExampleStatusRadio"
@@ -333,7 +297,7 @@
                              Content="Status bar + outline"
                              AutomationProperties.AutomationId="example-mode-status"
                              ToolTip="Quietest: Excel's status bar, and a drawn outline around the filled cells and the matching cell for a few seconds. Nothing is written to the sheet."
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Margin="0,0,16,0"
                              Click="ExampleMode_Click" />
                 <RadioButton x:Name="ExampleToastRadio"
@@ -341,7 +305,7 @@
                              Content="Panel (default)"
                              AutomationProperties.AutomationId="example-mode-toast"
                              ToolTip="A panel beside the filled cells naming the value and the cell it matches. It doesn't take focus and closes itself after 20 seconds."
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Margin="0,0,16,0"
                              Click="ExampleMode_Click" />
                 <RadioButton x:Name="ExamplePromptRadio"
@@ -349,7 +313,7 @@
                              Content="Prompt"
                              AutomationProperties.AutomationId="example-mode-prompt"
                              ToolTip="Loudest: a window over Excel that takes focus until Enter or Esc."
-                             Foreground="#cccccc"
+                             Foreground="{DynamicResource Lb.Text}"
                              Click="ExampleMode_Click" />
             </StackPanel>
         </StackPanel>
@@ -358,8 +322,8 @@
         <TextBlock x:Name="StatusText"
                    Grid.Row="8"
                    Margin="0,4,0,0"
-                   Foreground="#808080"
-                   FontSize="11"
+                   Foreground="{DynamicResource Lb.Muted}"
+                   FontSize="{DynamicResource Lb.Size.Small}"
                    Text="Add, remove, or toggle repository sources" />
     </Grid>
 </Window>

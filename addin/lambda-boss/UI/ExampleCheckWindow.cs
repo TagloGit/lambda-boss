@@ -12,6 +12,7 @@ using Excel = Microsoft.Office.Interop.Excel;
 
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -28,21 +29,18 @@ namespace LambdaBoss.UI;
 /// </summary>
 internal static class ExampleCheckWindow
 {
-    private static readonly Brush Amber = Frozen(Color.FromRgb(0xE6, 0x8A, 0x00));
-    private static readonly Brush Blue = Frozen(Color.FromRgb(0x1F, 0x6F, 0xEB));
-    private static readonly Brush Bad = Frozen(Color.FromRgb(0xB0, 0x1E, 0x1E));
-    private static readonly Brush Panel = Frozen(Color.FromRgb(0xFF, 0xF8, 0xE5));
-    private static readonly FontFamily Mono = new("Consolas");
+    private static Brush Amber => Of(ThemeKeys.WarningBorder);
+    private static Brush Blue => Of(ThemeKeys.MatchOutline);
+    private static Brush Bad => Of(ThemeKeys.Error);
+    private static Brush Panel => Of(ThemeKeys.WarningSurface);
+    private static FontFamily Mono => Theme.CodeFont;
+
+    private static Brush Of(string key) => Theme.Brush(key, ThemeSurface.Note);
+
+    private static double Size(string key) => Theme.Size(key, ThemeSurface.Note);
 
     private static readonly List<Window> Open = new();
     private static string? _statusText;
-
-    private static SolidColorBrush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
 
     /// <summary>Main thread (the SheetChange handler).</summary>
     // Held in a field: a local timer can be collected before it fires.
@@ -158,14 +156,14 @@ internal static class ExampleCheckWindow
         {
             Text = char.ToUpperInvariant(Headline(findings)[0]) + Headline(findings)[1..],
             FontWeight = FontWeights.SemiBold,
-            FontSize = compact ? 13 : 15,
+            FontSize = compact ? Size(ThemeKeys.SizeBody) : Size(ThemeKeys.SizeInput) + 1,
             Foreground = Bad,
             TextWrapping = TextWrapping.Wrap
         });
         root.Children.Add(new TextBlock
         {
             Text = $"{where.Sheet} · {where.Label}",
-            Foreground = Brushes.DimGray,
+            Foreground = Of(ThemeKeys.Muted),
             Margin = new Thickness(0, 1, 0, 6)
         });
         foreach (var f in findings.Take(compact ? 3 : 8))
@@ -173,24 +171,24 @@ internal static class ExampleCheckWindow
             var formula = f.Request.Formula;
             var from = Math.Max(0, f.Finding.Start - 25);
             var to = Math.Min(formula.Length, f.Finding.Start + f.Finding.Length + 25);
-            var excerpt = new TextBlock { FontFamily = Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            var excerpt = new TextBlock { FontFamily = Mono, FontSize = Size(ThemeKeys.SizeNote), TextWrapping = TextWrapping.Wrap };
             if (from > 0)
-                excerpt.Inlines.Add(new System.Windows.Documents.Run("…") { Foreground = Brushes.Gray });
+                excerpt.Inlines.Add(new System.Windows.Documents.Run("…") { Foreground = Of(ThemeKeys.Faint) });
             excerpt.Inlines.Add(new System.Windows.Documents.Run(Flat(formula[from..f.Finding.Start])));
             excerpt.Inlines.Add(new System.Windows.Documents.Run(formula.Substring(f.Finding.Start, f.Finding.Length))
             {
-                Background = Frozen(Color.FromRgb(0xFF, 0xC9, 0xC9)),
+                Background = Of(ThemeKeys.MarkError),
                 FontWeight = FontWeights.Bold
             });
             excerpt.Inlines.Add(new System.Windows.Documents.Run(Flat(formula[(f.Finding.Start + f.Finding.Length)..to])));
             if (to < formula.Length)
-                excerpt.Inlines.Add(new System.Windows.Documents.Run("…") { Foreground = Brushes.Gray });
+                excerpt.Inlines.Add(new System.Windows.Documents.Run("…") { Foreground = Of(ThemeKeys.Faint) });
             root.Children.Add(excerpt);
             root.Children.Add(new TextBlock
             {
                 Text = f.Finding.Message,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = 12,
+                FontSize = Size(ThemeKeys.SizeNote),
                 Margin = new Thickness(0, 2, 0, 8)
             });
         }
@@ -198,8 +196,8 @@ internal static class ExampleCheckWindow
         root.Children.Add(new TextBlock
         {
             Text = $"{shortcut} on a filled cell shows it in Check Formula. Mode: Lambda Boss settings.",
-            Foreground = Brushes.Gray,
-            FontSize = 11,
+            Foreground = Of(ThemeKeys.Faint),
+            FontSize = Size(ThemeKeys.SizeSmall),
             TextWrapping = TextWrapping.Wrap
         });
         return root;
@@ -237,10 +235,12 @@ internal static class ExampleCheckWindow
             ShowInTaskbar = false,
             ShowActivated = false,
             Background = Panel,
+            Foreground = Of(ThemeKeys.Text),
             BorderBrush = Amber,
             BorderThickness = new Thickness(2),
             Content = new Border { Padding = new Thickness(10, 8, 10, 8), Child = grid }
         };
+        Theme.Attach(w, ThemeSurface.Note);
         close.Click += (_, _) => w.Close();
         w.Closed += (_, _) => Open.Remove(w);
         var hwnd = new WindowInteropHelper(w).EnsureHandle();
@@ -306,9 +306,11 @@ internal static class ExampleCheckWindow
             Width = 560,
             Topmost = true,
             ShowInTaskbar = false,
-            Background = Brushes.White,
+            Background = Of(ThemeKeys.Window),
+            Foreground = Of(ThemeKeys.Text),
             Content = new Border { Padding = new Thickness(14), Child = root }
         };
+        Theme.Attach(w, ThemeSurface.Note);
         ok.Click += (_, _) => w.Close();
         w.PreviewKeyDown += (_, e) =>
         {

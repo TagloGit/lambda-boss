@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>
@@ -140,6 +142,7 @@ public partial class GatherWindow
         IReadOnlyList<SinkCellInfo>? sinkTargets = null,
         int firstSinkOffset = 1)
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         _result = initial;
         _recompute = recompute;
@@ -268,6 +271,14 @@ public partial class GatherWindow
     private (bool Ok, string? Message, bool IsWarning) EvaluateLambdaName() =>
         GatherLambdaBuilder.ValidateName(
             CurrentLambdaName(), _result.Bindings, _resolveExistingRefersTo);
+
+    // The rows and the messages take their brushes from code, so they are asked for them again.
+    private void OnThemeChanged()
+    {
+        BindingsList.Items.Refresh();
+        OrphansList.Items.Refresh();
+        UpdateSaveButtonEnabled(_rowNameProblem);
+    }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1099,11 +1110,9 @@ public partial class GatherWindow
                     : DefaultStatusText;
     }
 
-    private static readonly Brush ErrorBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush ErrorBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush InfoBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#d7ba7d"));
+    private static Brush InfoBrush => Theme.Brush(ThemeKeys.Warning);
 }
 
 /// <summary>
@@ -1131,26 +1140,19 @@ public class GatherRowVm : INotifyPropertyChanged
     /// </summary>
     internal const double SliceIndentPixels = 14;
 
-    private static readonly Brush ActiveAddressBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9cdcfe"));
+    private static Brush ActiveAddressBrush => Theme.Brush(ThemeKeys.Hint);
 
-    private static readonly Brush ActiveRoleBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#808080"));
+    private static Brush ActiveRoleBrush => Theme.Brush(ThemeKeys.Muted);
 
-    private static readonly Brush ActiveNameBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#dcdcaa"));
+    private static Brush ActiveNameBrush => Theme.Brush(ThemeKeys.Name);
 
-    private static readonly Brush ActiveRhsBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#cccccc"));
+    private static Brush ActiveRhsBrush => Theme.Brush(ThemeKeys.Text);
 
-    private static readonly Brush MutedBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6a6a6a"));
+    private static Brush MutedBrush => Theme.Brush(ThemeKeys.Off);
 
-    private static readonly Brush InvalidNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush InvalidNameBorderBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush DefaultNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3e3e3e"));
+    private static Brush DefaultNameBorderBrush => Theme.Brush(ThemeKeys.FieldBorder);
 
     private bool _include;
     private bool _isNameValid = true;

@@ -7,10 +7,10 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e"
+        Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="12">
+    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -34,75 +34,75 @@
                 <DockPanel>
                     <TextBlock Text="Lambda name"
                                DockPanel.Dock="Left"
-                               FontSize="13"
+                               FontSize="{DynamicResource Lb.Size.Body}"
                                FontWeight="Bold"
-                               Foreground="#dcdcaa"
+                               Foreground="{DynamicResource Lb.Heading}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,0" />
                     <TextBox x:Name="LambdaNameBox"
                              TabIndex="0"
-                             FontFamily="Consolas"
-                             FontSize="13"
-                             Foreground="#dcdcaa"
-                             Background="#1e1e1e"
-                             BorderBrush="#3e3e3e"
+                             FontFamily="{DynamicResource Lb.CodeFont}"
+                             FontSize="{DynamicResource Lb.Size.Body}"
+                             Foreground="{DynamicResource Lb.Name}"
+                             Background="{DynamicResource Lb.FieldInset}"
+                             BorderBrush="{DynamicResource Lb.FieldBorder}"
                              BorderThickness="1"
-                             Padding="4,1"
+                             Padding="{DynamicResource Lb.Pad.FieldTight}"
                              ToolTip="Leave empty to write the LET into the sink. A name registers a LAMBDA and writes a call to it."
                              TextChanged="LambdaNameBox_TextChanged" />
                 </DockPanel>
                 <TextBlock x:Name="LambdaNameStatus"
-                           FontSize="11"
+                           FontSize="{DynamicResource Lb.Size.Small}"
                            Margin="0,2,0,0"
                            Visibility="Collapsed" />
             </StackPanel>
             <TextBlock x:Name="WalkHintText"
-                       FontSize="12"
+                       FontSize="{DynamicResource Lb.Size.Note}"
                        FontStyle="Italic"
-                       Foreground="#9cdcfe"
+                       Foreground="{DynamicResource Lb.Hint}"
                        Margin="0,0,0,8" />
         </StackPanel>
 
         <TextBlock x:Name="SinkLabel"
                    Grid.Row="1"
                    Text="Sink"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,0,0,4" />
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
         <StackPanel Grid.Row="2">
             <TextBlock x:Name="SinkAddressText"
-                       Padding="6,4"
-                       FontSize="13"
-                       FontFamily="Consolas"
-                       Background="#2d2d2d"
-                       Foreground="#cccccc" />
+                       Padding="{DynamicResource Lb.Pad.Field}"
+                       FontSize="{DynamicResource Lb.Size.Body}"
+                       FontFamily="{DynamicResource Lb.CodeFont}"
+                       Background="{DynamicResource Lb.Field}"
+                       Foreground="{DynamicResource Lb.Text}" />
             <!-- Issue #470 (gather-next): what writing to a moved target overwrites, or
                  why it can't be written there. -->
             <TextBlock x:Name="SinkTargetStatus"
-                       FontSize="11"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        Margin="0,2,0,0"
                        Visibility="Collapsed" />
         </StackPanel>
 
         <TextBlock Grid.Row="3"
                    Text="Original formula"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,12,0,4" />
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.Heading}" />
 
         <TextBox x:Name="OriginalFormulaText"
                  Grid.Row="4"
                  IsReadOnly="True"
                  IsReadOnlyCaretVisible="False"
-                 Padding="6,4"
-                 FontSize="12"
-                 FontFamily="Consolas"
-                 Background="#2d2d2d"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Padding="{DynamicResource Lb.Pad.Field}"
+                 FontSize="{DynamicResource Lb.Size.Note}"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 Background="{DynamicResource Lb.Field}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.FieldBorder}"
                  BorderThickness="1"
                  TextWrapping="Wrap"
                  AcceptsReturn="True"
@@ -111,21 +111,21 @@
 
         <TextBlock Grid.Row="5"
                    Text="Bindings"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,12,0,4" />
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.Heading}" />
 
         <StackPanel Grid.Row="6">
-            <Border Background="#252526"
-                    BorderBrush="#3e3e3e"
+            <Border Background="{DynamicResource Lb.Surface}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     MaxHeight="200">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <ItemsControl x:Name="BindingsList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="6,3">
+                                <Grid Margin="{DynamicResource Lb.Pad.RowTable}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="28" />
                                         <!-- Address: 56 for the address itself plus
@@ -155,8 +155,8 @@
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Address}"
                                                Margin="{Binding AddressIndent}"
-                                               FontFamily="Consolas"
-                                               FontSize="12"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding AddressBrush}"
                                                VerticalAlignment="Center" />
                                     <ToggleButton Grid.Column="2"
@@ -164,34 +164,34 @@
                                                   IsChecked="{Binding IsStep, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                   Visibility="{Binding RoleToggleVisibility}"
                                                   Padding="6,1"
-                                                  FontFamily="Consolas"
-                                                  FontSize="11"
+                                                  FontFamily="{DynamicResource Lb.CodeFont}"
+                                                  FontSize="{DynamicResource Lb.Size.Small}"
                                                   MinWidth="44"
                                                   HorizontalAlignment="Left"
                                                   VerticalAlignment="Center"
                                                   Background="Transparent"
                                                   Foreground="{Binding RoleBrush}"
-                                                  BorderBrush="#3e3e3e"
+                                                  BorderBrush="{DynamicResource Lb.Border}"
                                                   BorderThickness="1"
                                                   Cursor="Hand"
                                                   ToolTip="{Binding RoleToolTip}" />
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding Role}"
-                                               FontFamily="Consolas"
-                                               FontSize="11"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Small}"
                                                Foreground="{Binding RoleBrush}"
                                                Visibility="{Binding RoleStaticVisibility}"
                                                VerticalAlignment="Center" />
                                     <TextBox Grid.Column="3"
                                              Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              IsReadOnly="{Binding IsNameReadOnly}"
-                                             FontFamily="Consolas"
-                                             FontSize="13"
+                                             FontFamily="{DynamicResource Lb.CodeFont}"
+                                             FontSize="{DynamicResource Lb.Size.Body}"
                                              Foreground="{Binding NameBrush}"
-                                             Background="#1e1e1e"
+                                             Background="{DynamicResource Lb.FieldInset}"
                                              BorderBrush="{Binding NameBorderBrush}"
                                              BorderThickness="1"
-                                             Padding="4,1"
+                                             Padding="{DynamicResource Lb.Pad.FieldTight}"
                                              Margin="0,0,8,0"
                                              VerticalAlignment="Center"
                                              GotFocus="NameTextBox_GotFocus"
@@ -199,8 +199,8 @@
                                              PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
                                     <TextBlock Grid.Column="4"
                                                Text="{Binding RhsLine}"
-                                               FontFamily="Consolas"
-                                               FontSize="12"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding RhsBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
@@ -211,8 +211,8 @@
                                     <TextBlock Grid.Column="5"
                                                Text="&#x26A0;"
                                                Width="18"
-                                               FontSize="12"
-                                               Foreground="#d7ba7d"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
+                                               Foreground="{DynamicResource Lb.Warning}"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
                                                Visibility="{Binding StraddleWarningVisibility}"
@@ -230,16 +230,16 @@
                  GatherWindow.BuildRowsFromBindings. -->
             <TextBlock x:Name="SliceNoteText"
                        Text="Slice positions are fixed at gather time — if the array later changes shape, the slice offsets don't follow."
-                       FontSize="12"
+                       FontSize="{DynamicResource Lb.Size.Note}"
                        FontStyle="Italic"
-                       Foreground="#9cdcfe"
+                       Foreground="{DynamicResource Lb.Hint}"
                        TextWrapping="Wrap"
                        Margin="0,4,0,0"
                        Visibility="Collapsed" />
             <!-- #579: why a row couldn't be hardcoded. -->
             <TextBlock x:Name="ValueNoteText"
-                       FontSize="12"
-                       Foreground="#d7ba7d"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Warning}"
                        TextWrapping="Wrap"
                        Margin="0,4,0,0"
                        Visibility="Collapsed" />
@@ -247,22 +247,22 @@
 
         <StackPanel x:Name="OrphansSection"
                     Grid.Row="7"
-                    Margin="0,8,0,0"
+                    Margin="{DynamicResource Lb.Gap.BlockSmall}"
                     Visibility="Collapsed">
             <TextBlock Text="Orphaned (re-include or promote a row above to bring them back)"
-                       FontSize="12"
+                       FontSize="{DynamicResource Lb.Size.Note}"
                        FontStyle="Italic"
-                       Foreground="#9cdcfe"
+                       Foreground="{DynamicResource Lb.Hint}"
                        Margin="0,0,0,4" />
-            <Border Background="#252526"
-                    BorderBrush="#3e3e3e"
+            <Border Background="{DynamicResource Lb.Surface}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     MaxHeight="120">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <ItemsControl x:Name="OrphansList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="6,3">
+                                <Grid Margin="{DynamicResource Lb.Pad.RowTable}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="28" />
                                         <!-- Matches the bindings list's widened
@@ -278,36 +278,36 @@
                                     <!-- Empty 28px column to align with bindings list (no checkbox). -->
                                     <TextBlock Grid.Column="1"
                                                Text="{Binding Address}"
-                                               FontFamily="Consolas"
-                                               FontSize="12"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding AddressBrush}"
                                                VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding Role}"
-                                               FontFamily="Consolas"
-                                               FontSize="11"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Small}"
                                                Foreground="{Binding RoleBrush}"
                                                VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="3"
                                                Text="{Binding Name}"
-                                               FontFamily="Consolas"
-                                               FontSize="13"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Body}"
                                                Foreground="{Binding NameBrush}"
                                                VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="4"
                                                Text="{Binding Rhs}"
-                                               FontFamily="Consolas"
-                                               FontSize="12"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding RhsBrush}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
                                                ToolTip="{Binding Rhs}" />
                                     <TextBlock Grid.Column="5"
                                                Text="{Binding OrphanHintText}"
-                                               FontFamily="Consolas"
-                                               FontSize="11"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Small}"
                                                FontStyle="Italic"
-                                               Foreground="#6a6a6a"
+                                               Foreground="{DynamicResource Lb.Off}"
                                                VerticalAlignment="Center"
                                                Margin="8,0,0,0" />
                                     <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
@@ -319,27 +319,27 @@
             </Border>
         </StackPanel>
 
-        <Grid Grid.Row="8" Margin="0,12,0,0">
+        <Grid Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0"
                        Text="Preview"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
-                       Margin="0,0,0,4" />
+                       Foreground="{DynamicResource Lb.Heading}"
+                       Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
             <TextBox Grid.Row="1"
                      x:Name="PreviewText"
                      IsReadOnly="True"
                      IsReadOnlyCaretVisible="False"
-                     Padding="6,4"
-                     FontSize="12"
-                     FontFamily="Consolas"
-                     Background="#252526"
-                     Foreground="#cccccc"
-                     BorderBrush="#3e3e3e"
+                     Padding="{DynamicResource Lb.Pad.Field}"
+                     FontSize="{DynamicResource Lb.Size.Note}"
+                     FontFamily="{DynamicResource Lb.CodeFont}"
+                     Background="{DynamicResource Lb.Surface}"
+                     Foreground="{DynamicResource Lb.Text}"
+                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                      BorderThickness="1"
                      TextWrapping="NoWrap"
                      AcceptsReturn="True"
@@ -347,30 +347,30 @@
                      HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <DockPanel Grid.Row="9" Margin="0,12,0,0">
+        <DockPanel Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Margin="6,0,0,0"
                     Background="Transparent"
-                    Foreground="#cccccc"
-                    BorderBrush="#3e3e3e"
+                    Foreground="{DynamicResource Lb.Text}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     Cursor="Hand"
                     Click="CancelButton_Click" />
             <Button x:Name="SaveButton"
                     DockPanel.Dock="Right"
                     Content="Save"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Cursor="Hand"
-                    Background="#0e639c"
-                    Foreground="#ffffff"
+                    Background="{DynamicResource Lb.Accent}"
+                    Foreground="{DynamicResource Lb.OnAccent}"
                     BorderThickness="0"
                     Click="SaveButton_Click" />
             <TextBlock x:Name="StatusText"
-                       Foreground="#808080"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        VerticalAlignment="Center" />
         </DockPanel>
     </Grid>

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using ExcelDna.Integration;
 
 using LambdaBoss.Commands;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -25,6 +26,7 @@ public partial class LambdaPopup
 
     public LambdaPopup()
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         PreviewKeyDown += OnPreviewKeyDown;
         _allCommands = PopupCommands.InOrder(BuildCommandRegistry());
@@ -228,6 +230,14 @@ public partial class LambdaPopup
         StatusText.Text = note ?? _nav.Hint;
     }
 
+    // The mode bar and the library marks take their brushes from code, so they are set again.
+    private void OnThemeChanged()
+    {
+        ArrangeModeLabels();
+        SwitchMode(_mode);
+        LibraryList.Items.Refresh();
+    }
+
     /// <summary>
     ///     Commands first in the mode bar when the popup opens on them, Libraries first otherwise.
     /// </summary>
@@ -243,8 +253,8 @@ public partial class LambdaPopup
                 ModeBar.Children.Add(new TextBlock
                 {
                     Text = "  ·  ",
-                    FontSize = 12,
-                    Foreground = BrushFromHex("#555555")
+                    FontSize = Theme.Size(ThemeKeys.SizeNote),
+                    Foreground = Theme.Brush(ThemeKeys.Faint)
                 });
             ModeBar.Children.Add(labels[i]);
         }
@@ -435,7 +445,7 @@ public partial class LambdaPopup
     private static void SetLabelActive(TextBlock label, bool active)
     {
         label.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
-        label.Foreground = BrushFromHex(active ? "#dcdcaa" : "#808080");
+        label.Foreground = Theme.Brush(active ? ThemeKeys.Heading : ThemeKeys.Muted);
     }
 
     private void ApplyFilter(string rawQuery)
@@ -770,12 +780,6 @@ public partial class LambdaPopup
 
     internal static string MakeLoadedKey(string repoUrl, string libraryName) =>
         $"{repoUrl.TrimEnd('/').ToLowerInvariant()}|{libraryName.ToLowerInvariant()}";
-
-    private static System.Windows.Media.SolidColorBrush BrushFromHex(string hex)
-    {
-        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-        return new System.Windows.Media.SolidColorBrush(color);
-    }
 }
 
 /// <summary>
@@ -831,7 +835,7 @@ internal class LibraryDisplayItem
     public int Differ { get; init; }
     public int Total { get; init; }
 
-    public string LoadedBrush => Stale ? "#d7ba7d" : "#608b4e";
+    public System.Windows.Media.Brush LoadedBrush => Theme.Brush(Stale ? ThemeKeys.Warning : ThemeKeys.Success);
     public bool IsLocal => LocalSourceConfig != null;
     public string SourceIcon => IsLocal ? "\U0001F4C1" : "";
 }

@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>
@@ -40,6 +42,7 @@ public partial class StateWindow
         string? note,
         string? cell = null)
     {
+        Theme.Attach(this);
         InitializeComponent();
         _cell = cell;
 
@@ -142,10 +145,10 @@ public partial class StateWindow
         {
             IsChecked = answer,
             IsTabStop = false,
-            Foreground = new SolidColorBrush(Color.FromRgb(0xdc, 0xdc, 0xaa)),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "In the answer (Alt+A). Alt+Up/Down sets its place."
         };
+        tick.SetResourceReference(ForegroundProperty, ThemeKeys.Heading);
         tick.Checked += Answer_Changed;
         tick.Unchecked += Answer_Changed;
         grid.Children.Add(tick);
@@ -171,11 +174,11 @@ public partial class StateWindow
                 Content = "✕",
                 Margin = new Thickness(6, 0, 0, 0),
                 Background = Brushes.Transparent,
-                Foreground = Brushes.Gray,
                 BorderThickness = new Thickness(0),
                 IsTabStop = false,
                 ToolTip = $"Remove {row.OriginalKey}"
             };
+            remove.SetResourceReference(ForegroundProperty, ThemeKeys.Muted);
             remove.Click += (_, _) => name.Text = "";
             Grid.SetColumn(remove, 2);
             grid.Children.Add(remove);
@@ -195,14 +198,14 @@ public partial class StateWindow
         var hint = new TextBlock
         {
             Text = "carry: " + string.Join(", ", _candidates),
-            Foreground = new SolidColorBrush(Color.FromRgb(0x80, 0x80, 0x80)),
-            FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
             IsHitTestVisible = false
         };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, ThemeKeys.Muted);
+        hint.SetResourceReference(TextBlock.FontSizeProperty, ThemeKeys.SizeSmall);
         cell.Children.Add(hint);
 
         void Update()
@@ -292,9 +295,7 @@ public partial class StateWindow
             + (dropping ? ". Save drops them." : ".");
 
         MessageText.Text = string.Join(Environment.NewLine, lines);
-        MessageText.Foreground = result.Error != null
-            ? new SolidColorBrush(Color.FromRgb(0xe7, 0x48, 0x56))
-            : new SolidColorBrush(Color.FromRgb(0xd7, 0xba, 0x7d));
+        MessageText.SetResourceReference(TextBlock.ForegroundProperty, result.Error != null ? ThemeKeys.Error : ThemeKeys.Warning);
         MessageText.Visibility = lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 

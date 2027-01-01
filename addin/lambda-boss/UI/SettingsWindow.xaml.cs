@@ -6,12 +6,15 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 public partial class SettingsWindow
 {
     public SettingsWindow()
     {
+        Theme.Attach(this);
         InitializeComponent();
         RefreshRepoList();
         RefreshLocalSourceList();

@@ -8,6 +8,7 @@ using System.Windows.Media;
 
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -19,23 +20,19 @@ namespace LambdaBoss.UI;
 /// </summary>
 internal sealed class CheckFormulaWindow : Window
 {
-    private static readonly Brush ErrorBrush = Frozen(Color.FromRgb(0xFF, 0xC9, 0xC9));
-    private static readonly Brush NoteBrush = Frozen(Color.FromRgb(0xFF, 0xEC, 0xB3));
-    private static readonly Brush RelatedBrush = Frozen(Color.FromRgb(0xC9, 0xDD, 0xFF));
-    private static readonly Brush OkBrush = Frozen(Color.FromRgb(0x1E, 0x7B, 0x34));
-    private static readonly Brush BadBrush = Frozen(Color.FromRgb(0xB0, 0x1E, 0x1E));
-    private static readonly Brush PanelBrush = Frozen(Color.FromRgb(0xFA, 0xFA, 0xFA));
-    private static readonly Brush FixBrush = Frozen(Color.FromRgb(0xB8, 0xF0, 0xC0));
-    private static readonly Brush FixPanelBrush = Frozen(Color.FromRgb(0xF0, 0xFA, 0xF2));
-    private static readonly FontFamily Mono = new("Consolas");
+    private static Brush ErrorBrush => Of(ThemeKeys.MarkError);
+    private static Brush NoteBrush => Of(ThemeKeys.MarkNote);
+    private static Brush RelatedBrush => Of(ThemeKeys.MarkRelated);
+    private static Brush OkBrush => Of(ThemeKeys.Success);
+    private static Brush BadBrush => Of(ThemeKeys.Error);
+    private static Brush PanelBrush => Of(ThemeKeys.Surface);
+    private static Brush FixBrush => Of(ThemeKeys.MarkFix);
+    private static Brush FixPanelBrush => Of(ThemeKeys.FixSurface);
+    private static FontFamily Mono => Theme.CodeFont;
 
-    // Frozen, because the type may first be touched on Excel's thread and used on the window thread.
-    private static SolidColorBrush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
+    private static Brush Of(string key) => Theme.Brush(key, ThemeSurface.Note);
+
+    private static double Size(string key) => Theme.Size(key, ThemeSurface.Note);
 
     private static CheckFormulaWindow? _current;
     private readonly IntPtr _excelHwnd;
@@ -49,6 +46,7 @@ internal sealed class CheckFormulaWindow : Window
         _excelHwnd = excelHwnd;
         _target = target;
         _canRevert = result is not null && FormulaFixer.CanRevert(target, result.Formula);
+        Theme.Attach(this, ThemeSurface.Note);
         Title = "Check Formula";
         Width = 760;
         SizeToContent = SizeToContent.Height;
@@ -57,7 +55,8 @@ internal sealed class CheckFormulaWindow : Window
         WindowStyle = WindowStyle.ToolWindow;
         Topmost = true;
         ShowInTaskbar = false;
-        Background = Brushes.White;
+        Background = Of(ThemeKeys.Window);
+        Foreground = Of(ThemeKeys.Text);
         Content = Build(result, source, namesTakenUtc);
 
         PreviewKeyDown += (_, e) =>
@@ -133,7 +132,7 @@ internal sealed class CheckFormulaWindow : Window
 
         if (result is null)
         {
-            root.Children.Add(new TextBlock { Text = source, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+            root.Children.Add(new TextBlock { Text = source, FontSize = Size(ThemeKeys.SizeInput), TextWrapping = TextWrapping.Wrap });
             root.Children.Add(Footer());
             return root;
         }
@@ -153,14 +152,14 @@ internal sealed class CheckFormulaWindow : Window
         root.Children.Add(new TextBlock
         {
             Text = headline,
-            FontSize = 16,
+            FontSize = Size(ThemeKeys.SizeTitle),
             FontWeight = FontWeights.SemiBold,
             Foreground = errors == 0 ? OkBrush : BadBrush
         });
         var sub = source;
         if (namesTakenUtc is { } taken)
             sub += $" · workbook names as of {taken.ToLocalTime():HH:mm:ss}";
-        root.Children.Add(new TextBlock { Text = sub, Foreground = Brushes.DimGray, Margin = new Thickness(0, 2, 0, 10) });
+        root.Children.Add(new TextBlock { Text = sub, Foreground = Of(ThemeKeys.Muted), Margin = new Thickness(0, 2, 0, 10) });
 
         // Fixes (issue #426): only where there's somewhere to put them back.
         var fixes = _target is null ? null : FormulaFixes.For(result);
@@ -177,7 +176,7 @@ internal sealed class CheckFormulaWindow : Window
                 {
                     Text = Shorten(a.After),
                     FontFamily = Mono,
-                    FontSize = 13,
+                    FontSize = Size(ThemeKeys.SizeBody),
                     Background = FixBrush,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, 8)
@@ -188,7 +187,7 @@ internal sealed class CheckFormulaWindow : Window
         var formulaText = new TextBlock
         {
             FontFamily = Mono,
-            FontSize = 14,
+            FontSize = Size(ThemeKeys.SizeInput),
             TextWrapping = TextWrapping.Wrap,
             Padding = new Thickness(8)
         };
@@ -196,7 +195,7 @@ internal sealed class CheckFormulaWindow : Window
             formulaText.Inlines.Add(inline);
         root.Children.Add(new Border
         {
-            BorderBrush = Brushes.LightGray,
+            BorderBrush = Of(ThemeKeys.Border),
             BorderThickness = new Thickness(1),
             Background = PanelBrush,
             Child = new ScrollViewer
@@ -226,14 +225,14 @@ internal sealed class CheckFormulaWindow : Window
                 {
                     Text = "Caused by this ) — the fix clears them:",
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Brushes.DimGray,
+                    Foreground = Of(ThemeKeys.Muted),
                     Margin = new Thickness(0, 4, 0, 6)
                 });
             }
 
             if (p.Kind == FormulaProblemKind.More)
             {
-                list.Children.Add(new TextBlock { Text = p.Message, Foreground = Brushes.Gray });
+                list.Children.Add(new TextBlock { Text = p.Message, Foreground = Of(ThemeKeys.Faint) });
                 continue;
             }
 
@@ -243,20 +242,20 @@ internal sealed class CheckFormulaWindow : Window
             {
                 Text = $"{n}. {Label(p.Kind)} · character {p.Start + 1}",
                 FontWeight = FontWeights.SemiBold,
-                Foreground = p.IsNote ? Brushes.DarkGoldenrod : p.IsConsequence ? Brushes.DimGray : BadBrush
+                Foreground = p.IsNote ? Of(ThemeKeys.NoteText) : p.IsConsequence ? Of(ThemeKeys.Muted) : BadBrush
             });
-            item.Children.Add(new TextBlock { Text = p.Message, TextWrapping = TextWrapping.Wrap, FontSize = 13 });
+            item.Children.Add(new TextBlock { Text = p.Message, TextWrapping = TextWrapping.Wrap, FontSize = Size(ThemeKeys.SizeBody) });
             if (p.Start < result.Formula.Length)
             {
-                var excerpt = new TextBlock { FontFamily = Mono, FontSize = 14, Margin = new Thickness(0, 3, 0, 0) };
+                var excerpt = new TextBlock { FontFamily = Mono, FontSize = Size(ThemeKeys.SizeInput), Margin = new Thickness(0, 3, 0, 0) };
                 var from = Math.Max(0, p.Start - 30);
                 var to = Math.Min(result.Formula.Length, p.Start + p.Length + 30);
                 if (from > 0)
-                    excerpt.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+                    excerpt.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
                 foreach (var inline in Highlighted(result.Formula, from, to, new[] { p }, p))
                     excerpt.Inlines.Add(inline);
                 if (to < result.Formula.Length)
-                    excerpt.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+                    excerpt.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
                 item.Children.Add(excerpt);
             }
 
@@ -304,7 +303,7 @@ internal sealed class CheckFormulaWindow : Window
             _ => null
         };
         if (intro is not null)
-            panel.Children.Add(new TextBlock { Text = intro, TextWrapping = TextWrapping.Wrap, FontSize = 13 });
+            panel.Children.Add(new TextBlock { Text = intro, TextWrapping = TextWrapping.Wrap, FontSize = Size(ThemeKeys.SizeBody) });
 
         foreach (var r in result.Repairs)
         {
@@ -327,14 +326,14 @@ internal sealed class CheckFormulaWindow : Window
                 item.Children.Add(new TextBlock
                 {
                     Text = "After the edit it reads:",
-                    Foreground = Brushes.DimGray,
+                    Foreground = Of(ThemeKeys.Muted),
                     Margin = new Thickness(0, 4, 0, 0)
                 });
                 item.Children.Add(new TextBlock
                 {
                     Text = Shorten(r.Fixed.Substring(r.CallStart, r.CallLength)),
                     FontFamily = Mono,
-                    FontSize = 14,
+                    FontSize = Size(ThemeKeys.SizeInput),
                     Background = FixBrush,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -354,14 +353,14 @@ internal sealed class CheckFormulaWindow : Window
             panel.Children.Add(new TextBlock
             {
                 Text = note,
-                Foreground = Brushes.Gray,
-                FontSize = 11,
+                Foreground = Of(ThemeKeys.Faint),
+                FontSize = Size(ThemeKeys.SizeSmall),
                 Margin = new Thickness(0, 6, 0, 0)
             });
 
         return new Border
         {
-            BorderBrush = Brushes.LightGray,
+            BorderBrush = Of(ThemeKeys.Border),
             BorderThickness = new Thickness(1),
             Background = FixPanelBrush,
             Padding = new Thickness(8),
@@ -380,17 +379,17 @@ internal sealed class CheckFormulaWindow : Window
     /// <summary>About 30 characters each side of a spot, the spot marked; <paramref name="insertMark"/> shows an insertion.</summary>
     private static TextBlock Excerpt(string text, int start, int length, Brush brush, string? insertMark)
     {
-        var block = new TextBlock { FontFamily = Mono, FontSize = 14, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var block = new TextBlock { FontFamily = Mono, FontSize = Size(ThemeKeys.SizeInput), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
         var from = Math.Max(0, start - 30);
         var to = Math.Min(text.Length, start + length + 30);
         string Flat(string s) => s.Replace("\r", "").Replace('\n', ' ');
         if (from > 0)
-            block.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+            block.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
         block.Inlines.Add(new Run(Flat(text[from..start])));
         block.Inlines.Add(new Run(insertMark ?? Flat(text.Substring(start, length))) { Background = brush, FontWeight = FontWeights.Bold });
         block.Inlines.Add(new Run(Flat(text[(start + length)..to])));
         if (to < text.Length)
-            block.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+            block.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
         return block;
     }
 
@@ -429,14 +428,14 @@ internal sealed class CheckFormulaWindow : Window
         // At most about 40 characters each side of the change.
         var from = Math.Max(start, hs - 40);
         var to = Math.Min(end, he + 40);
-        var preview = new TextBlock { FontFamily = Mono, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var preview = new TextBlock { FontFamily = Mono, FontSize = Size(ThemeKeys.SizeBody), VerticalAlignment = VerticalAlignment.Center };
         if (from > start)
-            preview.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+            preview.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
         preview.Inlines.Add(new Run(fix.After[from..hs]));
         preview.Inlines.Add(new Run(fix.After[hs..he]) { Background = FixBrush, FontWeight = FontWeights.Bold });
         preview.Inlines.Add(new Run(fix.After[he..to]));
         if (to < end)
-            preview.Inlines.Add(new Run("…") { Foreground = Brushes.Gray });
+            preview.Inlines.Add(new Run("…") { Foreground = Of(ThemeKeys.Faint) });
         row.Children.Add(preview);
         return row;
     }
@@ -444,8 +443,8 @@ internal sealed class CheckFormulaWindow : Window
     private static TextBlock Footer() => new()
     {
         Text = $"Esc closes and returns to Excel. {CheckFormulaCommand.ShortcutLabel} checks again, in a cell or while editing.",
-        Foreground = Brushes.Gray,
-        FontSize = 11,
+        Foreground = Of(ThemeKeys.Faint),
+        FontSize = Size(ThemeKeys.SizeSmall),
         Margin = new Thickness(0, 6, 0, 0)
     };
 
