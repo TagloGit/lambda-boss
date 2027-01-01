@@ -63,6 +63,7 @@ internal sealed class FormulaBarResults
 
     private Shown? _current;
     private int _generation;
+    private bool _saidPaused;
     private int _askedGeneration = -1; // the one F9 or a click is waiting for
     private EvalTarget? _autoTarget;
     private CancellationTokenSource? _errorSearch;
@@ -359,10 +360,19 @@ internal sealed class FormulaBarResults
     private bool Paused()
     {
         if (!Gate.IsSlow)
+        {
+            if (_saidPaused)
+                _overlay.SetStatus(null);
+            _saidPaused = false;
             return false;
+        }
+
         _current?.Card.MarkOld(PausedText());
         if (_current is not null)
             _line.Text = PausedText();
+        else if (!_saidPaused)
+            _overlay.SetStatus($"The last value took {(Gate.LastMs / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s, so none show by themselves for now. F9 shows one.");
+        _saidPaused = true;
         return true;
     }
 
