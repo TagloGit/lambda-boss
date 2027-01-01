@@ -241,6 +241,7 @@ internal static class ExampleCheckWindow
             Content = new Border { Padding = new Thickness(10, 8, 10, 8), Child = grid }
         };
         Theme.Attach(w, ThemeSurface.Note);
+        LookFrame.Dress(w);
         close.Click += (_, _) => w.Close();
         w.Closed += (_, _) => Open.Remove(w);
         var hwnd = new WindowInteropHelper(w).EnsureHandle();
@@ -311,6 +312,7 @@ internal static class ExampleCheckWindow
             Content = new Border { Padding = new Thickness(14), Child = root }
         };
         Theme.Attach(w, ThemeSurface.Note);
+        LookFrame.Dress(w);
         ok.Click += (_, _) => w.Close();
         w.PreviewKeyDown += (_, e) =>
         {

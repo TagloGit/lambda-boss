@@ -47,6 +47,7 @@ internal sealed class CheckFormulaWindow : Window
         _target = target;
         _canRevert = result is not null && FormulaFixer.CanRevert(target, result.Formula);
         Theme.Attach(this, ThemeSurface.Note);
+        LookFrame.Dress(this);
         Title = "Check Formula";
         Width = 760;
         SizeToContent = SizeToContent.Height;

@@ -55,6 +55,65 @@ internal sealed class PopupOpensOnConverter : JsonConverter<PopupOpensOn>
 }
 
 /// <summary>
+///     Reads anything that isn't text as empty, which means the default: a slip in a hand-edited
+///     look must not cost the user the rest of the settings.
+/// </summary>
+internal sealed class LooseTextConverter : JsonConverter<string>
+{
+    public override bool HandleNull => true;
+
+    public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+            return reader.GetString() ?? "";
+        reader.Skip();
+        return "";
+    }
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value ?? "");
+}
+
+/// <summary>Remembered windows (width, height, left, top); an entry that can't be a window is dropped.</summary>
+internal sealed class WindowSizesConverter : JsonConverter<Dictionary<string, double[]>>
+{
+    public override bool HandleNull => true;
+
+    public override Dictionary<string, double[]> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var sizes = new Dictionary<string, double[]>();
+        using var json = JsonDocument.ParseValue(ref reader);
+        if (json.RootElement.ValueKind != JsonValueKind.Object)
+            return sizes;
+        foreach (var entry in json.RootElement.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Array || entry.Value.GetArrayLength() != 4
+                || entry.Value.EnumerateArray().Any(n => n.ValueKind != JsonValueKind.Number))
+                continue;
+            var v = entry.Value.EnumerateArray().Select(n => n.TryGetDouble(out var d) ? d : double.NaN).ToArray();
+            if (v[0] is >= 200 and <= 10000 && v[1] is >= 100 and <= 10000 && Math.Abs(v[2]) <= 20000 && Math.Abs(v[3]) <= 20000)
+                sizes[entry.Name] = v;
+        }
+
+        return sizes;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, double[]> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        foreach (var entry in value)
+        {
+            writer.WriteStartArray(entry.Key);
+            foreach (var n in entry.Value)
+                writer.WriteNumberValue(n);
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>
 ///     Persists user settings to %APPDATA%\LambdaBoss\settings.json.
 /// </summary>
 public sealed class Settings
@@ -176,6 +235,40 @@ public sealed class Settings
     ///     "prompt" (a window that takes focus until Enter or Esc).
     /// </summary>
     public string ExampleCheckMode { get; set; } = "toast";
+
+    /// <summary>
+    ///     Look and feel (Labs, #584), each by name; an unknown name reads as the default. Used only
+    ///     while the <c>look-and-feel</c> switch is on. See <c>UI/Theme/LookOptions.cs</c>.
+    /// </summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string Look { get; set; } = "classic";
+
+    /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string LookColours { get; set; } = "own";
+
+    /// <summary>"small", "normal", "large" or "larger".</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string TextSize { get; set; } = "normal";
+
+    /// <summary>"compact", "normal" or "roomy".</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string Density { get; set; } = "normal";
+
+    /// <summary>The font for formulas and names; empty is Consolas.</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CodeFont { get; set; } = "";
+
+    /// <summary>Where windows open: "own" (the look's place), "centre", "cell", "right" or "left" (where it was left).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string WindowPlace { get; set; } = "own";
+
+    /// <summary>
+    ///     The size a window was last dragged to, and where it stood from Excel's corner, by look and
+    ///     window: width, height (WPF units), then left, top (pixels).
+    /// </summary>
+    [JsonConverter(typeof(WindowSizesConverter))]
+    public Dictionary<string, double[]> Windows { get; set; } = new();
 
     /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.

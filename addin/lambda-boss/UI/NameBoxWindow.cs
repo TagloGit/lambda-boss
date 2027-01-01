@@ -52,6 +52,7 @@ internal sealed class NameBoxWindow : Window
         _excelHwnd = excelHwnd;
         _model = model;
         Theme.Attach(this, ThemeSurface.Note);
+        LookFrame.Dress(this);
         Title = "Lambda Boss — " + model.Header;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -260,7 +261,11 @@ internal sealed class NameBoxWindow : Window
 
     private static Style DimStyle()
     {
-        var style = new Style(typeof(ListBoxItem));
+        var style = Theme.Options.Look.IsClassic
+            ? new Style(typeof(ListBoxItem))
+            : new Style(typeof(ListBoxItem), LookFrame.RowStyle);
+        if (!Theme.Options.Look.IsClassic)
+            style.Setters.Add(new Setter(PaddingProperty, new Thickness(8, 2, 4, 2)));
         var dim = new DataTrigger { Binding = new System.Windows.Data.Binding(nameof(NameBoxListItem.Dim)), Value = true };
         dim.Setters.Add(new Setter(ForegroundProperty, Of(ThemeKeys.Faint)));
         style.Triggers.Add(dim);

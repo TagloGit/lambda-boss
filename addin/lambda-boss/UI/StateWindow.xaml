@@ -22,14 +22,14 @@
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="{DynamicResource Lb.Size.Body}" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontSize" Value="{DynamicResource Lb.Size.Heading}" />
+            <Setter Property="FontWeight" Value="{DynamicResource Lb.Weight.Heading}" />
             <Setter Property="Foreground" Value="{DynamicResource Lb.Heading}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
     </Window.Resources>
 
-    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -47,12 +47,12 @@
                    TextWrapping="Wrap"
                    Margin="0,0,0,8" />
 
-        <TextBlock Grid.Row="1" Style="{StaticResource FieldLabel}">
+        <TextBlock x:Name="EditLabel" Grid.Row="1" Style="{StaticResource FieldLabel}">
             <Run Text="Variables" />
             <Run Text="   ticked = the answer, top to bottom" FontWeight="Normal" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{DynamicResource Lb.Muted}" />
         </TextBlock>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+        <ScrollViewer x:Name="EditFrame" Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
             <StackPanel>
                 <StackPanel x:Name="RowsPanel" />
                 <TextBlock x:Name="DebugText"
@@ -64,7 +64,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="3" Margin="0,10,0,0">
+        <Grid x:Name="OptionsPanel" Grid.Row="3" Margin="0,10,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="200" />
@@ -74,13 +74,13 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="Form" Style="{StaticResource FieldLabel}" Margin="0,0,8,0" />
+            <TextBlock x:Name="FormLabel" Grid.Column="0" Text="Form" Style="{StaticResource FieldLabel}" Margin="0,0,8,0" />
             <ComboBox x:Name="FormBox"
                       Grid.Column="1"
                       FontSize="{DynamicResource Lb.Size.Body}"
                       ToolTip="LET step unfolds the engine into the cell; the rest wrap the step in that fold"
                       SelectionChanged="Form_SelectionChanged" />
-            <TextBlock Grid.Column="2" Text="Name" Style="{StaticResource FieldLabel}" Margin="16,0,8,0" />
+            <TextBlock x:Name="NameLabel" Grid.Column="2" Text="Name" Style="{StaticResource FieldLabel}" Margin="16,0,8,0" />
             <TextBox x:Name="NameBox"
                      Grid.Column="3"
                      ToolTip="Blank keeps the step inline. A name stores it as a named LAMBDA"
@@ -136,7 +136,7 @@
                  VerticalScrollBarVisibility="Auto"
                  HorizontalScrollBarVisibility="Auto" />
 
-        <DockPanel Grid.Row="6" Margin="{DynamicResource Lb.Gap.Block}">
+        <DockPanel x:Name="Footer" Grid.Row="6" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
@@ -156,7 +156,8 @@
                     BorderThickness="0"
                     IsEnabled="False"
                     Click="SaveButton_Click" />
-            <TextBlock Foreground="{DynamicResource Lb.Muted}"
+            <TextBlock x:Name="KeysText"
+                       Foreground="{DynamicResource Lb.Muted}"
                        FontSize="{DynamicResource Lb.Size.Small}"
                        TextWrapping="Wrap"
                        VerticalAlignment="Center"

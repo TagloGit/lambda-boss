@@ -144,6 +144,32 @@ public partial class GatherWindow
     {
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Gather",
+            Root = Root,
+            Lead = new FrameworkElement[] { LeadPanel },
+            Context = new (FrameworkElement, FrameworkElement, bool)[]
+            {
+                (SinkLabel, SinkPanel, true), (OriginalLabel, OriginalFormulaText, false)
+            },
+            EditLabel = EditLabel,
+            Edit = EditPanel,
+            Extras = new FrameworkElement[] { OrphansSection },
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame },
+            Capped = new FrameworkElement[] { EditFrame }
+        });
+        LookFrame.Attach(this, "gather", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            ArrangeHints(l);
+        });
         _result = initial;
         _recompute = recompute;
         _gatherNext = gatherNext;
@@ -164,7 +190,7 @@ public partial class GatherWindow
         if (_gatherNext)
         {
             LambdaNamePanel.Visibility = Visibility.Visible;
-            SinkLabel.Text = "Sink  (Alt+\u2192 / Alt+\u2190 writes the result further right)";
+            ArrangeHints(Theme.Options.Look.Layout);
             Loaded += (_, _) => LambdaNameBox.Focus();
         }
     }
@@ -275,9 +301,25 @@ public partial class GatherWindow
     // The rows and the messages take their brushes from code, so they are asked for them again.
     private void OnThemeChanged()
     {
-        BindingsList.Items.Refresh();
-        OrphansList.Items.Refresh();
+        foreach (var row in BindingsList.Items.OfType<GatherRowVm>().Concat(OrphansList.Items.OfType<GatherRowVm>()))
+            row.Restyle();
         UpdateSaveButtonEnabled(_rowNameProblem);
+    }
+
+    /// <summary>
+    ///     The sink's keys sit in its label in the classic look. Elsewhere the label may be beside
+    ///     the sink, so they go on the line above, and the list gets column headings.
+    /// </summary>
+    private void ArrangeHints(LookLayout layout)
+    {
+        var classic = layout == LookLayout.Classic;
+        ColumnHeads.Visibility = layout is LookLayout.Form or LookLayout.Panes ? Visibility.Visible : Visibility.Collapsed;
+        // The frame arranges before the constructor has set the fields, and the constructor asks again.
+        if (_result == null || !_gatherNext)
+            return;
+        const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
+        SinkLabel.Text = classic ? $"Sink  ({keys})" : "Sink";
+        WalkHintText.Text = BuildWalkHint(_result) + (classic ? "" : " \u00B7 " + keys);
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -1448,6 +1490,9 @@ public class GatherRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

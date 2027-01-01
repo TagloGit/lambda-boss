@@ -35,6 +35,7 @@ public static class Theme
     private static readonly List<WeakReference<FrameworkElement>> Attached = new();
     private static readonly ConditionalWeakTable<FrameworkElement, Attachment> Attachments = new();
     private static volatile ThemeValues[] _values = ThemeValues.Classic();
+    private static volatile LookOptions _options = LookOptions.Classic;
 
     private sealed class Attachment
     {
@@ -82,6 +83,46 @@ public static class Theme
     public static FontFamily CodeFont => (FontFamily)_values[0].Resources[ThemeKeys.CodeFont];
 
     public static bool IsDark(ThemeSurface surface = ThemeSurface.Dialog) => _values[(int)surface].IsDark;
+
+    /// <summary>The look in force.</summary>
+    internal static LookOptions Options => _options;
+
+    /// <summary>
+    ///     Reads the look from the settings (and Windows' light or dark) and puts it in force if it
+    ///     changed. Cheap: called each time a window is about to open.
+    /// </summary>
+    internal static void Refresh()
+    {
+        try
+        {
+            var options = LookOptions.From(Settings.Current);
+            if (options != _options)
+                Use(options);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Theme.Refresh", ex);
+        }
+    }
+
+    internal static void Use(LookOptions options)
+    {
+        _options = options;
+        Use(ThemeValues.For(options));
+    }
+
+    /// <summary>Adds work to do after <paramref name="root" /> restyles, before its own onChanged.</summary>
+    internal static void OnRestyle(FrameworkElement root, Action first)
+    {
+        if (!Attachments.TryGetValue(root, out var attachment))
+            throw new InvalidOperationException("Attach first");
+        var own = attachment.Changed;
+        attachment.Changed = own == null ? first : () =>
+        {
+            first();
+            own();
+        };
+    }
 
     private static void Apply(FrameworkElement root, Attachment attachment)
     {

@@ -2,5 +2,6 @@ namespace LambdaBoss.UI;
 
 /// <summary>
 ///     A command in the popup's Commands mode, filtered by typing its name (a leading "/" is optional).
+///     <c>Keys</c> is the shortcut that runs it without the popup, when it has one.
 /// </summary>
-internal sealed record SlashCommand(string Name, string Description, Action Invoke, Func<bool>? IsAvailable = null);
+internal sealed record SlashCommand(string Name, string Description, Action Invoke, Func<bool>? IsAvailable = null, string Keys = "");

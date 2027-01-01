@@ -11,7 +11,7 @@
         Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -25,10 +25,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
+        <TextBlock x:Name="OriginalLabel" Grid.Row="0"
                    Text="Original formula"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
@@ -48,14 +48,14 @@
                  VerticalScrollBarVisibility="Auto"
                  MaxHeight="80" />
 
-        <TextBlock Grid.Row="2"
+        <TextBlock x:Name="EditLabel" Grid.Row="2"
                    Text="Inputs"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.Heading}" />
 
-        <Border Grid.Row="3"
+        <Border x:Name="EditFrame" Grid.Row="3"
                 Background="{DynamicResource Lb.Surface}"
                 BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
@@ -134,8 +134,8 @@
         <TextBlock x:Name="PromotablesHeader"
                    Grid.Row="4"
                    Text="Promote to input"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.Heading}"
                    Visibility="Collapsed" />
@@ -193,8 +193,8 @@
         <TextBlock x:Name="CalcBindingsHeader"
                    Grid.Row="6"
                    Text="Calculation bindings"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.Heading}"
                    Visibility="Collapsed" />
@@ -235,15 +235,15 @@
             </ScrollViewer>
         </Border>
 
-        <Grid Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
+        <Grid x:Name="ResultPanel" Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0"
                        Text="Preview"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
             <TextBox x:Name="PreviewText"
@@ -263,7 +263,7 @@
                      HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <DockPanel Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
+        <DockPanel x:Name="Footer" Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"

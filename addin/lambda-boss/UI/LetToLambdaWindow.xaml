@@ -15,7 +15,7 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </Window.Resources>
 
-    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -27,10 +27,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
+        <TextBlock x:Name="LeadLabel" Grid.Row="0"
                    Text="Lambda name"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
@@ -53,14 +53,14 @@
                    FontSize="{DynamicResource Lb.Size.Small}"
                    Visibility="Collapsed" />
 
-        <TextBlock Grid.Row="3"
+        <TextBlock x:Name="EditLabel" Grid.Row="3"
                    Text="Inputs"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,16,0,4" />
 
-        <ScrollViewer Grid.Row="4"
+        <ScrollViewer x:Name="EditFrame" Grid.Row="4"
                       VerticalScrollBarVisibility="Auto"
                       Background="{DynamicResource Lb.Surface}"
                       BorderBrush="{DynamicResource Lb.Border}"
@@ -145,7 +145,7 @@
                                      dd:DragDrop.DragSourceIgnore="True"
                                      Visibility="{Binding IsOptional, Converter={StaticResource BoolToVis}}"
                                      Text="{Binding DefaultExpression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                     Width="170"
+                                     Width="{DynamicResource Lb.Width.Default}"
                                      Padding="{DynamicResource Lb.Pad.FieldRow}"
                                      FontFamily="{DynamicResource Lb.CodeFont}"
                                      FontSize="{DynamicResource Lb.Size.Note}"
@@ -191,8 +191,8 @@
             <Label Content="_Fold"
                    Target="{Binding ElementName=FoldBox}"
                    Padding="0"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,0,0,4" />
             <TextBox x:Name="FoldBox"
@@ -233,7 +233,7 @@
             </DockPanel>
         </StackPanel>
 
-        <DockPanel Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
+        <DockPanel x:Name="Footer" Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
