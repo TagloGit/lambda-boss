@@ -18,9 +18,9 @@ namespace LambdaBoss.FormulaBar.Results;
 internal sealed class ResultCard : Border
 {
     /// <summary>Rows and columns built into the grid; the header still gives the true size.</summary>
-    private const int BuildRows = 200;
+    private const int BuildRows = 60;
 
-    private const int BuildCols = 40;
+    private const int BuildCols = 15;
     private const int VisibleRows = 12;
     private const int VisibleCols = 8;
     private readonly TextBlock _title;

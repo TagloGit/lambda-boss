@@ -116,6 +116,9 @@ internal sealed class DebuggerPanel : Border
             tab.Focusable = false;
             tab.PreviewMouseLeftButtonDown += (_, e) =>
             {
+                // Clicks in the tab's content come through here too: it is the tab's logical child.
+                if (e.OriginalSource is not System.Windows.Media.Visual v || !tab.IsAncestorOf(v))
+                    return;
                 tab.IsSelected = true;
                 e.Handled = true;
             };
@@ -315,6 +318,8 @@ internal sealed class DebuggerPanel : Border
 
         var run = SmallButton("Go", "Jump to the first step where the condition holds (Enter)", () => RunBreakpoint(false));
         var firstError = SmallButton("First error", "Jump to the first step whose result is an error", () => RunBreakpoint(true));
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_condition, "StepCondition");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_watchInput, "NewWatch");
         _condition.Width = 170;
         OnEnter(_condition, () => RunBreakpoint(false));
         var label = Line(muted: true);
