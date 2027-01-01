@@ -22,21 +22,20 @@ internal enum EvalAsk
 }
 
 /// <summary>
-///     Lets an evaluation clear Excel's undo list only when it may (option <c>eval-undo</c>). Once the
-///     user agreed, the list is empty, and nothing adds to it until the edit ends: the agreement holds
-///     until then (<see cref="Forget" />). The only place the results and the debugger evaluate from.
-///     Window thread.
+///     What the results and the debugger evaluate through: it tells the evaluator how the value was
+///     asked for, which decides whether it may clear Excel's undo list (option <c>eval-undo</c>), and
+///     notes when evaluations are slow. Window thread.
 /// </summary>
 internal sealed class EvalGate
 {
     /// <summary>An evaluation slower than this pauses the automatic ones: Excel can't do anything else meanwhile.</summary>
     public const double SlowMs = 300;
 
-    public const string AskSentence = "This value would clear Excel's undo list: press F9 again to go ahead.";
-    public const string NeverSentence = "Not evaluated: it would clear Excel's undo list (option \"When a value would cost Excel's undo list\").";
+    // A yes covers what follows from it at once (count the steps, then the table); by then the undo
+    // list is empty, so nothing more needs one.
+    private static readonly TimeSpan YesLasts = TimeSpan.FromSeconds(5);
 
-    /// <summary>The user agreed to lose the undo list, in this edit.</summary>
-    public bool Agreed { get; private set; }
+    private DateTime _agreedAt;
 
     /// <summary>How long the last evaluation took, in ms.</summary>
     public double LastMs { get; private set; }
@@ -44,49 +43,43 @@ internal sealed class EvalGate
     /// <summary>The last one was slow: skip the automatic ones until one that was asked for is quick.</summary>
     public bool IsSlow => LastMs > SlowMs;
 
-    public void Agree()
-    {
-        if (!FormulaBarOptions.Is(FormulaBarOptions.EvalUndo, "never"))
-            Agreed = true;
-    }
+    /// <summary>The user said yes to losing the undo list.</summary>
+    public void Agree() => _agreedAt = DateTime.UtcNow;
 
     /// <summary>The edit ended, or another cell is shown.</summary>
     public void Forget()
     {
-        Agreed = false;
+        _agreedAt = default;
         LastMs = 0;
     }
 
-    /// <summary>May an evaluation asked for like this clear the undo list, under <paramref name="option" />?</summary>
-    public static bool MayClearUndo(string option, bool agreed, EvalAsk ask) => option switch
-    {
-        "never" => false,
-        "always" => ask != EvalAsk.Free,
-        _ => agreed || ask == EvalAsk.Confirmed
-    };
-
-    /// <summary>The result says: this would clear the undo list, and wasn't done.</summary>
-    public static bool NeedsConfirm(EvalResult result) => result.Refusal == AskSentence;
+    /// <summary>
+    ///     May this clear the undo list: no, yes, or null to leave it to the option (and to whether the
+    ///     list is empty).
+    /// </summary>
+    public static bool? MayClearUndo(string option, EvalAsk ask, bool agreed) =>
+        ask == EvalAsk.Free ? false
+        : option != "never" && (agreed || ask == EvalAsk.Confirmed) ? true
+        : null;
 
     /// <summary>Evaluates a span of a cell's formula.</summary>
     public Task<EvalResult> SpanAsync(string formula, int start, int end, SourceCell source, EvalAsk ask) =>
-        Run(ask, () => FormulaEvaluator.EvaluateAsync(formula, start, end, source.Sheet, null, source.Address, source.Workbook));
+        Run(ask, may => FormulaEvaluator.EvaluateAsync(formula, start, end, source.Sheet, null, source.Address,
+            source.Workbook, ask >= EvalAsk.Asked, may));
 
     /// <summary>Evaluates a ready formula.</summary>
     public Task<EvalResult> FormulaAsync(string formula, string? address, string? workbook, EvalAsk ask) =>
-        Run(ask, () => FormulaEvaluator.EvaluateFormulaAsync(formula, address, workbook));
+        Run(ask, may => FormulaEvaluator.EvaluateFormulaAsync(formula, address, workbook, ask >= EvalAsk.Asked, may));
 
     /// <summary>A fold stepper whose evaluations are asked for like this.</summary>
     public FoldStepper Stepper(EvalAsk ask) => new((formula, address, workbook) => FormulaAsync(formula, address, workbook, ask));
 
-    private async Task<EvalResult> Run(EvalAsk ask, Func<Task<EvalResult>> evaluate)
+    private async Task<EvalResult> Run(EvalAsk ask, Func<bool?, Task<EvalResult>> evaluate)
     {
         if (ask == EvalAsk.Confirmed)
             Agree();
-        var option = FormulaBarOptions.Get(FormulaBarOptions.EvalUndo);
-        if (!MayClearUndo(option, Agreed, ask))
-            return EvalResult.Refused(option == "never" ? NeverSentence : AskSentence);
-        var result = await evaluate();
+        var result = await evaluate(MayClearUndo(FormulaBarOptions.Get(FormulaBarOptions.EvalUndo), ask,
+            DateTime.UtcNow - _agreedAt < YesLasts));
         if (!result.IsRefused && !result.IsFunction)
             LastMs = result.ElapsedMs;
         return result;

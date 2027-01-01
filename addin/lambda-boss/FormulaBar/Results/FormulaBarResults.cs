@@ -226,7 +226,7 @@ internal sealed class FormulaBarResults
         var offset = _overlay.Editor.Document.GetOffset(pos.Value.Location);
         var again = _confirm is { Replace: false } c && c.At == Now() && c.Target.Start <= offset && offset <= c.Target.End;
         var formula = ResultTargets.Readable(_overlay.Text, offset) ?? _overlay.Text;
-        Evaluate(new EvalTarget(formula, offset, offset), again ? EvalAsk.Confirmed : EvalAsk.Asked, "Ctrl+Click");
+        Evaluate(new EvalTarget(formula, offset, offset), again ? EvalAsk.Confirmed : EvalAsk.Asked);
         if (!_overlay.IsEditing)
             _overlay.ReturnFocusToExcel();
     }
@@ -372,8 +372,6 @@ internal sealed class FormulaBarResults
     /// <summary>Evaluates a target, at the folds' steps when it is in a stepped body.</summary>
     private async Task<Outcome> EvaluateAsync(EvalTarget target, SourceCell source, EvalAsk ask)
     {
-        if (ask == EvalAsk.Confirmed)
-            Gate.Agree();
         var at = StepFor is { } stepFor ? await stepFor(target, ask) : null;
         if (at?.Refused is { } refused)
             return new Outcome(refused, null, null);
@@ -408,7 +406,7 @@ internal sealed class FormulaBarResults
     ///     Evaluates <paramref name="target" /> and shows it. One nobody asked for that gives nothing to
     ///     show is dropped.
     /// </summary>
-    private async void Evaluate(EvalTarget target, EvalAsk ask, string key = "F9")
+    private async void Evaluate(EvalTarget target, EvalAsk ask)
     {
         if (_overlay.Source is not { } source)
             return;
@@ -430,10 +428,9 @@ internal sealed class FormulaBarResults
             int end = result.NodeEnd >= 0 ? result.NodeEnd : target.End;
             var found = target with { Start = start, End = end };
             var expression = end > start ? found.Expression : "";
-            if (EvalGate.NeedsConfirm(result))
+            if (result.NeedsConfirm)
             {
                 _confirm = (Now(), end > start ? found : target with { Start = 0, End = target.Formula.Length }, false);
-                result = EvalResult.Refused(result.Refusal!.Replace("F9", key));
             }
 
             Show(found, expression, result, dates, step, auto);
@@ -489,7 +486,7 @@ internal sealed class FormulaBarResults
             var (result, _, _) = await EvaluateAsync(target, source, ask);
             if (generation != _generation || Now() != at || !_overlay.IsEditing)
                 return; // typed on meanwhile: the value no longer belongs there
-            if (EvalGate.NeedsConfirm(result))
+            if (result.NeedsConfirm)
             {
                 _confirm = (at, target, true);
                 Show(null, target.Expression, result, null, null, auto: false);
@@ -511,10 +508,8 @@ internal sealed class FormulaBarResults
             ClearUnpinned();
             var editor = _overlay.Editor;
             editor.Document.Replace(start, end - start, literal);
-            if (at.SelectionLength > 0)
-                editor.Select(start, literal.Length);
-            else
-                editor.CaretOffset = start + literal.Length;
+            editor.CaretOffset = start + literal.Length;
+            editor.Select(start, literal.Length); // as Excel leaves it
         }
         catch (Exception ex)
         {
@@ -698,7 +693,7 @@ internal sealed class FormulaBarResults
             if (generation != pin.Generation || _overlay.Source != source)
                 return;
             if (result.Refusal is { } why && pin.Card.Shown is not null
-                && (EvalGate.NeedsConfirm(result) || why == EvalGate.NeverSentence))
+                && (result.NeedsConfirm || why == FormulaEvaluator.NeverSentence))
                 pin.Card.MarkOld("not read again: it would clear undo");
             else
                 pin.Card.ShowResult(pin.Expression, result, dates, step);
@@ -728,7 +723,7 @@ internal sealed class FormulaBarResults
         var search = _errorSearch = new CancellationTokenSource();
         var text = _overlay.Text;
         if (_errorAskedFor == text)
-            Gate.Agree();
+            Gate.Agree(); // asked again
         _errorAskedFor = null;
         var generation = ++_generation;
         ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
@@ -747,9 +742,9 @@ internal sealed class FormulaBarResults
             var lines = new List<(string, bool)>();
             if (report.Refusal is not null)
             {
-                if (report.Refusal == EvalGate.AskSentence)
+                if (report.Refusal == FormulaEvaluator.AskSentence)
                     _errorAskedFor = text;
-                lines.Add((report.Refusal.Replace("press F9", "press Ctrl+Shift+E"), true));
+                lines.Add((report.Refusal, true));
             }
             else if (report.Error is null)
                 lines.Add(("The formula's result isn't an error.", true));
@@ -905,7 +900,7 @@ internal sealed class FormulaBarResults
             CloseWindow();
             _overlay.ExtrasPanel.Children.Remove(_host);
             if (place is "near" or "side")
-                _window = new ResultWindow(_host) { Owner = _overlay };
+                _window = new ResultWindow(_host);
             else
                 _overlay.ExtrasPanel.Children.Insert(0, _host);
             _scroll.MaxHeight = place == "side" ? double.PositiveInfinity : ScrollMaxHeight;
@@ -954,6 +949,7 @@ internal sealed class FormulaBarResults
                 return;
             }
 
+            window.Owner ??= _overlay; // not before: WPF refuses an owner that was never shown
             var screen = FormulaBarNative.WorkArea(new System.Windows.Interop.WindowInteropHelper(_overlay).Handle);
             if (_place == "near")
                 window.ShowNear(LineRect(), screen);
@@ -976,7 +972,11 @@ internal sealed class FormulaBarResults
         var position = new TextViewPosition(document.GetLocation(Math.Min(offset, document.TextLength)));
         var top = view.PointToScreen(view.GetVisualPosition(position, VisualYPosition.LineTop) - view.ScrollOffset);
         var bottom = view.PointToScreen(view.GetVisualPosition(position, VisualYPosition.LineBottom) - view.ScrollOffset);
-        return new PixelRect((int)top.X, (int)top.Y, 1, Math.Max(1, (int)(bottom.Y - top.Y)));
+        var height = Math.Max(1, (int)(bottom.Y - top.Y));
+        // The argument tip sits under this line too: leave it its row.
+        if (_overlay.IsEditing && FormulaBarOptions.Get(FormulaBarOptions.Hints) is ("tip" or "both"))
+            height += height * 3 / 2;
+        return new PixelRect((int)top.X, (int)top.Y, 1, height);
     }
 
     /// <summary>

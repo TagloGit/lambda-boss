@@ -332,7 +332,7 @@ internal sealed class FormulaBarDebugger
             var n = FoldStepper.AsInt(result);
             if (generation != _countGeneration || State.Formula != text || !IsLive)
                 return null;
-            if (EvalGate.NeedsConfirm(result))
+            if (result.NeedsConfirm)
             {
                 // Left uncounted, so it is counted once the user agrees.
                 NeedsConfirm = result;
@@ -398,7 +398,7 @@ internal sealed class FormulaBarDebugger
     private string ToolTipFor(Fold fold)
     {
         if (!State.IsCounted(fold))
-            return NeedsConfirm is not null ? "Counting the steps would clear Excel's undo list: press Alt+Right twice to go ahead."
+            return NeedsConfirm is not null ? "Counting the steps would clear Excel's undo list: press Alt+Right twice."
                 : Gate.IsSlow ? "Not counted again: the last evaluation was slow. Alt+Right counts."
                 : "Counting the steps…";
         if (!State.IsSteppable(fold))
@@ -476,7 +476,7 @@ internal sealed class FormulaBarDebugger
                 await CountMissing(++_countGeneration, ask);
                 if (NeedsConfirm is not null)
                 {
-                    _overlay.SetStatus(EvalGate.AskSentence.Replace("press F9 again", "press the same key again"));
+                    _overlay.SetStatus(NeedsConfirm.Refusal);
                     return;
                 }
 

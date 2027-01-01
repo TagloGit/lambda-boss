@@ -164,7 +164,7 @@ internal sealed class DebuggerPanel : Border
     /// <summary>A result that wasn't read because it would clear the undo list: the banner asks. True then.</summary>
     private bool Asks(EvalResult result)
     {
-        if (!EvalGate.NeedsConfirm(result))
+        if (!result.NeedsConfirm)
             return false;
         _asking = result.Refusal;
         UpdateBanner();
@@ -757,7 +757,7 @@ internal sealed class DebuggerPanel : Border
                 return;
             _originSearch = null;
             search.Dispose();
-            if (report.Refusal is not null && Asks(EvalResult.Refused(report.Refusal)))
+            if (report.Refusal is not null && report.Refusal == FormulaEvaluator.AskSentence && Asks(EvalResult.Confirm(report.Refusal, null)))
                 _originStatus.Text = "Go ahead above, then search again.";
             else if (report.Refusal is not null)
                 _originStatus.Text = report.Refusal;

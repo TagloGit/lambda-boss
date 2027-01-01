@@ -1,5 +1,6 @@
 using LambdaBoss.Commands;
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Undo;
 
 using Xunit;
 
@@ -323,17 +324,19 @@ public class FormulaBarCellTextTests
 public class FormulaBarEnterMoveTests
 {
     [Theory]
-    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlDown, 1, 0)]
-    [InlineData((int)CommitMove.Previous, true, FormulaBarCommand.XlDown, -1, 0)] // Shift+Enter: up
-    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlToRight, 0, 1)]
-    [InlineData((int)CommitMove.Previous, true, FormulaBarCommand.XlToRight, 0, -1)]
-    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlUp, -1, 0)]
-    [InlineData((int)CommitMove.Next, true, FormulaBarCommand.XlToLeft, 0, -1)]
-    [InlineData((int)CommitMove.Next, false, FormulaBarCommand.XlDown, 0, 0)] // Excel's option off
-    [InlineData((int)CommitMove.Stay, true, FormulaBarCommand.XlDown, 0, 0)]
+    [InlineData((int)FinishKey.Enter, true, FormulaBarCommand.XlDown, 1, 0)]
+    [InlineData((int)FinishKey.ShiftEnter, true, FormulaBarCommand.XlDown, -1, 0)] // Shift+Enter: up
+    [InlineData((int)FinishKey.Enter, true, FormulaBarCommand.XlToRight, 0, 1)]
+    [InlineData((int)FinishKey.ShiftEnter, true, FormulaBarCommand.XlToRight, 0, -1)]
+    [InlineData((int)FinishKey.Enter, true, FormulaBarCommand.XlUp, -1, 0)]
+    [InlineData((int)FinishKey.Enter, true, FormulaBarCommand.XlToLeft, 0, -1)]
+    [InlineData((int)FinishKey.Enter, false, FormulaBarCommand.XlDown, 0, 0)] // Excel's option off
+    [InlineData((int)FinishKey.Tab, false, FormulaBarCommand.XlDown, 0, 1)] // whatever Enter does
+    [InlineData((int)FinishKey.ShiftTab, true, FormulaBarCommand.XlDown, 0, -1)]
+    [InlineData((int)FinishKey.CtrlEnter, true, FormulaBarCommand.XlDown, 0, 0)]
     public void Enter_moves_as_Excels_own_Enter(int move, bool excelMoves, int direction, int rows, int columns)
     {
-        Assert.Equal((rows, columns), FormulaBarCommand.EnterStep((CommitMove)move, excelMoves, direction));
+        Assert.Equal((rows, columns), FormulaBarCommand.EnterStep((FinishKey)move, excelMoves, direction));
     }
 }
 

@@ -1,0 +1,156 @@
+namespace LambdaBoss.FormulaBar.Undo;
+
+/// <summary>The key that ended an edit: Excel finishes its own edit with the same one.</summary>
+internal enum FinishKey
+{
+    /// <summary>The edit was dropped (Esc): nothing is written or moved.</summary>
+    None,
+    Enter,
+    ShiftEnter,
+    Tab,
+    ShiftTab,
+
+    /// <summary>Write into every selected cell.</summary>
+    CtrlEnter,
+
+    /// <summary>A legacy array formula over the selection.</summary>
+    CtrlShiftEnter
+}
+
+/// <summary>One key going down or up.</summary>
+internal readonly record struct KeyStroke(ushort Vk, bool Up);
+
+/// <summary>The keys that write a cell through Excel's own edit, and the order held keys are played back in. Pure.</summary>
+internal static class CommitKeys
+{
+    public const ushort VkBack = 0x08;
+    public const ushort VkTab = 0x09;
+    public const ushort VkReturn = 0x0D;
+    public const ushort VkShift = 0x10;
+    public const ushort VkControl = 0x11;
+    public const ushort VkMenu = 0x12;
+    public const ushort VkEscape = 0x1B;
+    public const ushort VkEnd = 0x23;
+    public const ushort VkHome = 0x24;
+    public const ushort VkDelete = 0x2E;
+    public const ushort VkV = 0x56;
+    public const ushort VkF2 = 0x71;
+    public const ushort VkLShift = 0xA0;
+    public const ushort VkRShift = 0xA1;
+    public const ushort VkLControl = 0xA2;
+    public const ushort VkRControl = 0xA3;
+    public const ushort VkLMenu = 0xA4;
+    public const ushort VkRMenu = 0xA5;
+    public const ushort VkLWin = 0x5B;
+    public const ushort VkRWin = 0x5C;
+
+    /// <summary>Each physical modifier key, to see which are held.</summary>
+    public static readonly ushort[] Modifiers =
+        { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
+
+    public static bool IsModifier(ushort vk) =>
+        vk is VkShift or VkControl or VkMenu || Array.IndexOf(Modifiers, vk) >= 0;
+
+    /// <summary>What goes into the cell.</summary>
+    public enum Content
+    {
+        /// <summary>The text wasn't changed: F2 and the finishing key, as the user would in Excel's bar.</summary>
+        Unchanged,
+
+        /// <summary>The clipboard's text replaces the cell's.</summary>
+        Paste,
+
+        /// <summary>The text was deleted: the cell is emptied.</summary>
+        Empty
+    }
+
+    /// <summary>
+    ///     The whole batch: held modifiers up, F2, select all the text, paste, the finishing key.
+    ///     Ctrl+End then Ctrl+Shift+Home selects; Ctrl+A would open the Function Arguments dialog.
+    /// </summary>
+    public static List<KeyStroke> Batch(IEnumerable<ushort> heldModifiers, Content content, FinishKey finish)
+    {
+        var keys = heldModifiers.Select(m => new KeyStroke(m, true)).ToList();
+        Press(keys, VkF2);
+        if (content != Content.Unchanged)
+        {
+            Press(keys, VkEnd, VkControl);
+            Press(keys, VkHome, VkControl, VkShift);
+            if (content == Content.Paste)
+                Press(keys, VkV, VkControl);
+            else
+                Press(keys, VkDelete);
+        }
+
+        switch (finish)
+        {
+            case FinishKey.ShiftEnter:
+                Press(keys, VkReturn, VkShift);
+                break;
+            case FinishKey.Tab:
+                // The caret at the start: Tab after a half-typed name would take Excel's suggestion.
+                Press(keys, VkHome, VkControl);
+                Press(keys, VkTab);
+                break;
+            case FinishKey.ShiftTab:
+                Press(keys, VkHome, VkControl);
+                Press(keys, VkTab, VkShift);
+                break;
+            case FinishKey.CtrlEnter:
+                Press(keys, VkReturn, VkControl);
+                break;
+            case FinishKey.CtrlShiftEnter:
+                Press(keys, VkReturn, VkControl, VkShift);
+                break;
+            default:
+                Press(keys, VkReturn);
+                break;
+        }
+
+        return keys;
+    }
+
+    private static void Press(List<KeyStroke> keys, ushort vk, params ushort[] modifiers)
+    {
+        foreach (var m in modifiers)
+            keys.Add(new KeyStroke(m, false));
+        keys.Add(new KeyStroke(vk, false));
+        keys.Add(new KeyStroke(vk, true));
+        for (var i = modifiers.Length - 1; i >= 0; i--)
+            keys.Add(new KeyStroke(modifiers[i], true));
+    }
+
+    /// <summary>
+    ///     What to play back of the keys held during a commit. <paramref name="released" /> are the
+    ///     modifiers the batch let go while the user still held them: they go down again first, so
+    ///     Shift kept down after Shift+Enter still shifts. A key whose press went elsewhere (the
+    ///     Enter coming up) is dropped, and so is a modifier that came up before any other key.
+    /// </summary>
+    public static List<KeyStroke> PlayBack(IEnumerable<ushort> released, IReadOnlyList<KeyStroke> held)
+    {
+        var keys = released.Distinct().Select(m => new KeyStroke(m, false)).ToList();
+        foreach (var k in held)
+        {
+            var last = keys.FindLastIndex(x => x.Vk == k.Vk);
+            var isDown = last >= 0 && !keys[last].Up;
+            if (!k.Up)
+            {
+                // A modifier held down repeats: one press is enough.
+                if (!isDown || !IsModifier(k.Vk))
+                    keys.Add(k);
+                continue;
+            }
+
+            if (!isDown)
+                continue;
+            // A modifier pressed and let go with nothing in between does nothing (Alt alone would
+            // open the ribbon's key tips).
+            if (IsModifier(k.Vk) && !keys.Skip(last + 1).Any(x => !x.Up && !IsModifier(x.Vk)))
+                keys.RemoveAt(last);
+            else
+                keys.Add(k);
+        }
+
+        return keys;
+    }
+}

@@ -95,7 +95,8 @@ internal static class HiddenSheetEvaluator
         {
             try
             {
-                cell?.ClearContents();
+                // The formats too: =A2 takes A2's text format, and the next formula would be stored as text.
+                cell?.Clear();
             }
             catch (Exception ex)
             {

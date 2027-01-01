@@ -79,7 +79,9 @@ public class ValueTextTests
     [InlineData(99999999999.9, "1E+11")]
     [InlineData(0.0001, "0.0001")]
     [InlineData(0.00001, "0.00001")]
-    [InlineData(0.00001234, "1.234E-05")]
+    [InlineData(0.00001234, "0.00001234")]
+    [InlineData(0.000099999999999, "1E-04")]
+    [InlineData(1.5E-9, "1.5E-09")]
     [InlineData(0.00012345678, "0.000123457")]
     [InlineData(1234567.891234, "1234567.891")]
     [InlineData(-1.0 / 3, "-0.333333333")]
@@ -166,16 +168,15 @@ public class DateSourcesTests
 public class EvalGateTests
 {
     [Theory]
-    [InlineData("ask", false, "Free", false)]
-    [InlineData("ask", false, "Automatic", false)]
-    [InlineData("ask", false, "Asked", false)]
-    [InlineData("ask", false, "Confirmed", true)]
-    [InlineData("ask", true, "Automatic", true)] // agreed in this edit: the list is empty already
-    [InlineData("never", false, "Confirmed", false)]
-    [InlineData("always", false, "Automatic", true)]
-    [InlineData("always", false, "Free", false)]
-    public void OnlyClearsUndoWhenItMay(string option, bool agreed, string ask, bool expected) =>
-        Assert.Equal(expected, EvalGate.MayClearUndo(option, agreed, (EvalAsk)Enum.Parse(typeof(EvalAsk), ask)));
+    [InlineData("ask", "Free", false, false)]
+    [InlineData("always", "Free", true, false)] // the value at the caret never costs undo
+    [InlineData("ask", "Automatic", false, null)]
+    [InlineData("ask", "Asked", false, null)]
+    [InlineData("ask", "Confirmed", false, true)]
+    [InlineData("ask", "Automatic", true, true)] // follows from a yes
+    [InlineData("never", "Confirmed", true, null)]
+    public void OnlyAYesSettlesIt(string option, string ask, bool agreed, bool? expected) =>
+        Assert.Equal(expected, EvalGate.MayClearUndo(option, (EvalAsk)Enum.Parse(typeof(EvalAsk), ask), agreed));
 }
 
 public class NearPlacementTests

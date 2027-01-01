@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Options;
 
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -18,6 +19,10 @@ internal static class FormulaEvaluator
     /// <summary>The refusal when Excel hasn't run the evaluation within <see cref="Timeout" />.</summary>
     public const string BusyRefusal =
         "Excel didn't answer within 10 s (a cell or dialog is being edited, or a calculation is still running).";
+
+    public const string AskSentence = "This would clear Excel's undo list. Ask again to go ahead.";
+
+    public const string NeverSentence = "Not shown: it would clear Excel's undo list (see the option for that).";
 
     private const string ShuttingDown = "Excel is closing.";
 
@@ -44,6 +49,14 @@ internal static class FormulaEvaluator
     ///     was read, so a switch of workbook before Excel runs the evaluation doesn't matter. The
     ///     active workbook at that moment when null.
     /// </param>
+    /// <param name="asked">
+    ///     The user asked for this value just now (F9, a click), so it can be the yes to
+    ///     <see cref="EvalResult.NeedsConfirm" />. False for a value that appears or refreshes by itself.
+    /// </param>
+    /// <param name="mayClearUndo">
+    ///     Settles whether this one may clear Excel's undo list; null leaves it to the option
+    ///     <c>eval-undo</c>.
+    /// </param>
     public static Task<EvalResult> EvaluateAsync(
         string formula,
         int start,
@@ -51,7 +64,9 @@ internal static class FormulaEvaluator
         string sheetName,
         IReadOnlyDictionary<string, string>? extraBindings = null,
         string? sourceAddress = null,
-        string? workbookName = null)
+        string? workbookName = null,
+        bool asked = false,
+        bool? mayClearUndo = null)
     {
         try
         {
@@ -61,7 +76,7 @@ internal static class FormulaEvaluator
             if (sub.IsFunctionValued)
                 return Task.FromResult(EvalResult.Function(sub.Formula, sub.NodeStart, sub.NodeEnd));
 
-            return Continue(QueueEvaluation(sub.Formula!, sourceAddress, workbookName, BareName(sub.Expression)), sub);
+            return Continue(QueueEvaluation(sub.Formula!, sheetName, sourceAddress, workbookName, asked, mayClearUndo, BareName(sub.Expression)), sub);
         }
         catch (Exception ex)
         {
@@ -79,13 +94,13 @@ internal static class FormulaEvaluator
     ///     <paramref name="workbookName" /> as for <see cref="EvaluateAsync" />.
     /// </summary>
     public static Task<EvalResult> EvaluateFormulaAsync(string evaluableFormula, string? sourceAddress = null,
-        string? workbookName = null)
+        string? workbookName = null, bool asked = true, bool? mayClearUndo = null)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(evaluableFormula))
                 return Task.FromResult(EvalResult.Refused("There is no formula to evaluate."));
-            return QueueEvaluation(evaluableFormula, sourceAddress, workbookName);
+            return QueueEvaluation(evaluableFormula, null, sourceAddress, workbookName, asked, mayClearUndo);
         }
         catch (Exception ex)
         {
@@ -100,8 +115,8 @@ internal static class FormulaEvaluator
     /// </summary>
     // Kept out of line so the pure paths above never need ExcelDna's runtime (unit tests).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Task<EvalResult> QueueEvaluation(string formula, string? sourceAddress, string? workbookName,
-        string? bareName = null)
+    private static Task<EvalResult> QueueEvaluation(string formula, string? sheetName, string? sourceAddress,
+        string? workbookName, bool asked, bool? mayClearUndo, string? bareName = null)
     {
         if (ExcelGate.IsClosed)
             return Task.FromResult(EvalResult.Refused(ShuttingDown, formula));
@@ -128,11 +143,10 @@ internal static class FormulaEvaluator
 
                 try
                 {
-                    var result = HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
                     // A bare reference to a workbook LAMBDA (#21) is a function, not the #CALC! Excel shows.
-                    if (bareName is not null && result.ErrorText == "#CALC!" && IsNamedLambda(wb, bareName))
-                        result = EvalResult.Function(formula) with { ElapsedMs = result.ElapsedMs };
-                    tcs.TrySetResult(result);
+                    tcs.TrySetResult(bareName is not null && IsNamedLambda(wb, bareName)
+                        ? EvalResult.Function(formula)
+                        : Evaluate(app, wb, formula, sheetName, sourceAddress, asked, mayClearUndo));
                 }
                 finally
                 {
@@ -150,6 +164,47 @@ internal static class FormulaEvaluator
             _ => tcs.TrySetResult(EvalResult.Refused(BusyRefusal, formula)),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return tcs.Task;
+    }
+
+    private static readonly UndoConfirm Confirm = new(); // Excel's thread only
+
+    /// <summary>
+    ///     Without touching Excel's undo list when that gives the cell's value; else on the hidden
+    ///     sheet, as far as the option <c>eval-undo</c> lets it. Macro context.
+    /// </summary>
+    internal static EvalResult Evaluate(Excel.Application app, Excel.Workbook wb, string formula, string? sheetName,
+        string? sourceAddress, bool asked, bool? mayClearUndo = null)
+    {
+        if (SheetEvaluator.TryEvaluate(wb, formula, sheetName, sourceAddress, out var why) is { } result)
+            return result;
+        var option = FormulaBarOptions.Get(FormulaBarOptions.EvalUndo);
+        if (mayClearUndo != true && (mayClearUndo == false || option != "always") && !UndoListIsEmpty(app))
+        {
+            if (option == "never")
+                return EvalResult.Refused(NeverSentence, formula);
+            if (mayClearUndo == false || !Confirm.GoesAhead(wb.Name, asked, DateTime.UtcNow))
+                return EvalResult.Confirm(AskSentence, formula);
+        }
+
+        Logger.Info($"FormulaBar: evaluated on the hidden sheet: {why}");
+        return HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
+    }
+
+    /// <summary>Excel has nothing to undo, so a write costs nothing. False when that can't be told.</summary>
+    private static bool UndoListIsEmpty(Excel.Application app)
+    {
+        const int undoButton = 128;
+        try
+        {
+            dynamic bars = app.CommandBars;
+            dynamic? undo = bars.FindControl(Type.Missing, undoButton);
+            return undo is not null && (!(bool)undo.Enabled || (int)undo.ListCount == 0);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/undo list", ex);
+            return false;
+        }
     }
 
     /// <summary>
