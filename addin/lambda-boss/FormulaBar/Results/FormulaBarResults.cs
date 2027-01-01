@@ -1048,8 +1048,7 @@ internal sealed class FormulaBarResults
             if (t.Status != TaskStatus.RanToCompletion)
             {
                 if (t.Exception is { } ex)
-                    _askedGeneration = -1;
-            Logger.Error("FormulaBar/results", ex);
+                    Logger.Error("FormulaBar/results", ex);
                 return;
             }
 
@@ -1061,8 +1060,7 @@ internal sealed class FormulaBarResults
                 }
                 catch (Exception ex)
                 {
-                    _askedGeneration = -1;
-            Logger.Error("FormulaBar/results", ex);
+                    Logger.Error("FormulaBar/results", ex);
                 }
             }));
         }, TaskScheduler.Default);
