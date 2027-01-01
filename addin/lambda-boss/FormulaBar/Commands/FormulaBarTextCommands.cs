@@ -456,6 +456,9 @@ internal sealed class FormulaBarTextCommands
         var section = fold
             ? around.Where(f => !f.IsFolded).OrderBy(f => f.Length).FirstOrDefault()
             : around.Where(f => f.IsFolded).OrderByDescending(f => f.Length).FirstOrDefault();
+        // Beside the brackets, not between them: the one that starts on the caret's line.
+        var line = _editor.Document.GetLineByOffset(caret);
+        section ??= _folding.AllFoldings.FirstOrDefault(f => f.IsFolded != fold && f.StartOffset >= line.Offset && f.StartOffset <= line.EndOffset);
         if (section is null)
             return;
         section.IsFolded = fold;
