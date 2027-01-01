@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 using LambdaBoss.UI.Theming;
@@ -33,7 +34,12 @@ internal sealed class LookSettings : StackPanel
             var radio = new RadioButton { GroupName = "Look", Content = words, Margin = new Thickness(0, 3, 0, 3) };
             AutomationProperties.SetAutomationId(radio, "look-" + look.Id);
             AutomationProperties.SetName(radio, look.Name);
-            radio.Checked += (_, _) => Change(s => s.Look = look.Id);
+            radio.Checked += (_, _) =>
+            {
+                OneTabStop();
+                Change(s => s.Look = look.Id);
+            };
+            radio.PreviewKeyDown += OnLookKey;
             _looks.Add((radio, look));
             Children.Add(radio);
         }
@@ -72,6 +78,7 @@ internal sealed class LookSettings : StackPanel
             var current = Looks.Find(Settings.Current.Look);
             foreach (var (radio, look) in _looks)
                 radio.IsChecked = ReferenceEquals(look, current);
+            OneTabStop();
             foreach (var show in _show)
                 show();
         }
@@ -79,6 +86,27 @@ internal sealed class LookSettings : StackPanel
         {
             _showing = false;
         }
+    }
+
+    /// <summary>Puts the keyboard on the look in use, where the arrow keys choose another.</summary>
+    public void FocusLook() => _looks.Find(l => l.Radio.IsChecked == true).Radio?.Focus();
+
+    // As radio buttons work everywhere else in Windows: one Tab stop, and the arrows choose.
+    private void OneTabStop()
+    {
+        foreach (var (radio, _) in _looks)
+            radio.IsTabStop = radio.IsChecked == true;
+    }
+
+    private void OnLookKey(object sender, KeyEventArgs e)
+    {
+        var step = e.Key switch { Key.Down or Key.Right => 1, Key.Up or Key.Left => -1, _ => 0 };
+        if (step == 0 || Keyboard.Modifiers != ModifierKeys.None)
+            return;
+        var next = _looks[(_looks.FindIndex(l => l.Radio == sender) + step + _looks.Count) % _looks.Count].Radio;
+        next.IsChecked = true;
+        next.Focus();
+        e.Handled = true;
     }
 
     private void Change(Action<Settings> change)

@@ -322,7 +322,10 @@ public partial class SettingsWindow
         StatusText.Text = $"{item.Title}: {(item.IsOn ? "on" : "off")}";
         // The look section arrives at the top of the page, and this switch is at the bottom.
         if (item.Id == Labs.LookAndFeel.Id && item.IsOn && Root.Children[0] is ScrollViewer page)
+        {
             page.ScrollToTop();
+            _look?.FocusLook();
+        }
     }
 
     // --- Local directory sources ---

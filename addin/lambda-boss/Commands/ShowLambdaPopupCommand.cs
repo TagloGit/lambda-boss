@@ -21,6 +21,7 @@ public static class ShowLambdaPopupCommand
     private static Dispatcher? _windowDispatcher;
     private static Thread? _windowThread;
     private static bool _hasBeenPositioned;
+    private static bool _placedByLook;
     private static LibraryProvider? _provider;
     private static bool _dataLoaded;
 
@@ -75,11 +76,13 @@ public static class ShowLambdaPopupCommand
                 else
                 {
                     // A look has its own place for the popup, so it goes there each time (#584).
-                    if (!_hasBeenPositioned || Theme.Options.On)
+                    // With the looks switched off again it goes back to the middle once.
+                    if (!_hasBeenPositioned || Theme.Options.On || _placedByLook)
                     {
                         var wpfHwnd = new WindowInteropHelper(_window).EnsureHandle();
                         WindowPositioner.CenterOnExcel(excelHwnd, wpfHwnd);
                         _hasBeenPositioned = true;
+                        _placedByLook = Theme.Options.On;
                     }
 
                     // Always refresh loaded state from Name Manager
