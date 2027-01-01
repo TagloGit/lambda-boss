@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Windows;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -19,15 +18,13 @@ internal sealed class CompletionPopup
 {
     private readonly Rows _rows = new();
 
-    public CompletionPopup(PopupSurface surface)
+    public CompletionPopup()
     {
-        Popup = surface.NewPopup(PopupSurface.Frame(_rows, FormulaBarTheme.Background));
+        Panel = new FloatingPanel(PopupSurface.Frame(_rows, FormulaBarTheme.Background));
         _rows.Clicked += item => Clicked?.Invoke(item);
     }
 
-    public Popup Popup { get; }
-
-    public bool IsOpen => Popup.IsOpen;
+    public FloatingPanel Panel { get; }
 
     public CompletionItem? Selected => _rows.Selected;
 
@@ -47,16 +44,10 @@ internal sealed class CompletionPopup
         _rows.Set(items, index);
     }
 
-    public void Open() => Popup.IsOpen = true;
-
     /// <summary>Moves the selection by <paramref name="delta"/> rows, stopping at the ends.</summary>
     public void Move(int delta) => _rows.Select(_rows.SelectedIndex + delta);
 
-    public void Close()
-    {
-        Popup.IsOpen = false;
-        _rows.Set(Array.Empty<CompletionItem>(), 0);
-    }
+    public void Close() => Panel.Close();
 
     /// <summary>The rows in view, drawn as text: name, what it is, and one line about it.</summary>
     private sealed class Rows : FrameworkElement

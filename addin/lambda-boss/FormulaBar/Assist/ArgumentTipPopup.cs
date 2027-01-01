@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 
@@ -26,10 +25,9 @@ internal sealed class ArgumentTipPopup
 
     private string _key = "";
 
-    public ArgumentTipPopup(PopupSurface surface) =>
-        Popup = surface.NewPopup(PopupSurface.Frame(_text, FormulaBarTheme.TipBackground));
+    public ArgumentTipPopup() => Panel = new FloatingPanel(PopupSurface.Frame(_text, FormulaBarTheme.TipBackground));
 
-    public Popup Popup { get; }
+    public FloatingPanel Panel { get; }
 
     /// <summary>A written argument was clicked (its index in the call).</summary>
     public event Action<int>? ArgumentClicked;
@@ -64,7 +62,5 @@ internal sealed class ArgumentTipPopup
         }
     }
 
-    public void Open() => Popup.IsOpen = true;
-
-    public void Close() => Popup.IsOpen = false;
+    public void Close() => Panel.Close();
 }

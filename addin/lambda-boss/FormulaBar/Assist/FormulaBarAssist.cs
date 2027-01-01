@@ -24,7 +24,7 @@ namespace LambdaBoss.FormulaBar.Assist;
 ///         <b>Typing always wins.</b> A key only changes the text; the list, the tip and the markers are
 ///         worked out in one pass once it's drawn (<see cref="SchedulePass"/>), and nothing typed is
 ///         ever held back or replaced: only Tab (and Enter, option <c>accept</c>) accepts from the list.
-///         The list and the tip are popups that never take the keyboard. Tab, Enter and the arrows first
+///         The list and the tip are windows that never take the keyboard (<see cref="FloatingPanel" />). Tab, Enter and the arrows first
 ///         run a pass that's waiting, so they act on what was typed, not on an older list.
 ///     </para>
 /// </summary>
@@ -87,15 +87,27 @@ internal sealed class FormulaBarAssist
         _dispatcher = overlay.Dispatcher;
         _source = new CompletionSource(_catalog);
         _surface = new PopupSurface(_editor.TextArea);
-        _list = new CompletionPopup(_surface);
+        _list = new CompletionPopup();
         _list.Clicked += item =>
         {
             Accept(item);
             Keyboard.Focus(_editor.TextArea);
         };
-        _tip = new ArgumentTipPopup(_surface);
+        _tip = new ArgumentTipPopup();
         _tip.ArgumentClicked += SelectArgument;
         _trace = KeyTrace.Attach(overlay);
+
+        void CreatePanels()
+        {
+            var owner = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+            if (owner == IntPtr.Zero)
+                return;
+            _list.Panel.Create(owner);
+            _tip.Panel.Create(owner);
+        }
+
+        CreatePanels();
+        overlay.SourceInitialized += (_, _) => CreatePanels();
 
         _openTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = OpenDelay };
         _openTimer.Tick += (_, _) =>
@@ -152,7 +164,8 @@ internal sealed class FormulaBarAssist
         overlay.Closed += (_, _) =>
         {
             FormulaBarOptions.Changed -= optionsChanged;
-            HidePopups();
+            _list.Panel.Destroy();
+            _tip.Panel.Destroy();
         };
     }
 
@@ -272,7 +285,7 @@ internal sealed class FormulaBarAssist
             return;
         }
 
-        var open = _list.IsOpen;
+        var open = _spot is not null;
         // The caret moved without typing: the list belongs to the word that was being typed.
         if (open && !_typed && !_openNow && (text != _spotText || _spot is null || caret != _spot.End))
         {
@@ -324,8 +337,7 @@ internal sealed class FormulaBarAssist
         _openTimer.Stop();
         _moved = false;
         _spot = null;
-        if (_list.IsOpen)
-            _list.Close();
+        _list.Close();
     }
 
     /// <summary>Puts <paramref name="item" /> in place of the word the list is for.</summary>
@@ -391,11 +403,7 @@ internal sealed class FormulaBarAssist
         var list = _spot is not null;
         if (!tip && !list)
             return;
-        _surface.Place(tip ? _tip.Popup : null, _tipCall?.NameStart ?? 0, list ? _list.Popup : null, _spot?.Start ?? 0);
-        if (tip)
-            _tip.Open();
-        if (list)
-            _list.Open();
+        _surface.Place(tip ? _tip.Panel : null, _tipCall?.NameStart ?? 0, list ? _list.Panel : null, _spot?.Start ?? 0);
     }
 
     // ------------------------------------------------------------ grey names and red markers (#3, #12)
@@ -571,13 +579,13 @@ internal sealed class FormulaBarAssist
             return;
         }
 
-        if (key == Key.Tab && !_list.IsOpen && TabOpens())
+        if (key == Key.Tab && _spot is null && TabOpens())
         {
             _openNow = true;
             Pass();
         }
 
-        if (!_list.IsOpen || _list.Selected is not { } item || _spot is not { } spot)
+        if (_spot is not { } spot || _list.Selected is not { } item)
             return;
         switch (key)
         {
