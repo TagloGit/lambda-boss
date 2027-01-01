@@ -63,6 +63,8 @@ internal sealed class FloatingPanel
     /// <summary>The content's size in the editor's units.</summary>
     public Size Measure()
     {
+        // A change deeper in doesn't reach the top until the next layout: ask again.
+        Child.InvalidateMeasure();
         Child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return Child.DesiredSize;
     }
