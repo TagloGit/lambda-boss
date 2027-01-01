@@ -454,7 +454,8 @@ internal sealed class FoldStepper
                 .Append("_fbOne,IF(ROWS(_fbFirst)*COLUMNS(_fbFirst)=1,")
                 .Append($"NOT(ISERROR(REDUCE({init},SEQUENCE(_fbN),LAMBDA(_fbAcc,_fbI,IF(ISERROR(_fbAcc),_fbAcc,")
                 .Append("LET(_fbW,VSTACK(_fbFn(_fbAcc,_fbAt(_fbI))),IF(ROWS(_fbW)*COLUMNS(_fbW)=1,INDEX(_fbW,1,1),NA()))))))),FALSE),")
-                .Append($"IF(_fbOne,LET(_fbScan,TAKE(TOCOL(SCAN({init},_fbArr,_fbFn)),_fbN),HSTACK(TAKE(VSTACK({shown},_fbScan),_fbN),MAP(SEQUENCE(_fbN),LAMBDA(_fbK,_fbCell(_fbAt(_fbK)))),_fbScan)),")
+                .Append($"_fbScan,IF(_fbOne,TAKE(TOCOL(SCAN({init},_fbArr,_fbFn)),_fbN),0),")
+                .Append($"IF(_fbOne,HSTACK(TAKE(VSTACK({shown},_fbScan),_fbN),MAP(SEQUENCE(_fbN),LAMBDA(_fbK,_fbCell(_fbAt(_fbK)))),_fbScan),")
                 .Append("MAKEARRAY(_fbN,3,LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,")
                 .Append($"IF(_fbK=1,{shown},_fbRun(_fbK-1)),_fbAt(_fbK),_fbRun(_fbK)))))))");
             return sb.ToString();

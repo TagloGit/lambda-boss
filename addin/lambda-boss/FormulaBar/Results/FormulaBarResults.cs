@@ -952,7 +952,7 @@ internal sealed class FormulaBarResults
             window.Owner ??= _overlay; // not before: WPF refuses an owner that was never shown
             var screen = FormulaBarNative.WorkArea(new System.Windows.Interop.WindowInteropHelper(_overlay).Handle);
             if (_place == "near")
-                window.ShowNear(LineRect(), screen);
+                window.ShowNear(LineRect(overlay), screen);
             else
                 window.ShowSide(SideArea(overlay, screen));
         }
@@ -963,7 +963,7 @@ internal sealed class FormulaBarResults
     }
 
     /// <summary>The caret's line (read-only: the value's) from the caret on, in screen pixels.</summary>
-    private PixelRect LineRect()
+    private PixelRect LineRect(PixelRect overlay)
     {
         var view = _overlay.Editor.TextArea.TextView;
         view.EnsureVisualLines();
@@ -976,6 +976,9 @@ internal sealed class FormulaBarResults
         // The argument tip sits under this line too: leave it its row.
         if (_overlay.IsEditing && FormulaBarOptions.Get(FormulaBarOptions.Hints) is ("tip" or "both"))
             height += height * 3 / 2;
+        // Something open under the text (the debugger): below all of it, not over its buttons.
+        if (_overlay.ExtrasPanel.ActualHeight > 0)
+            height = Math.Max(height, overlay.Bottom - (int)top.Y);
         return new PixelRect((int)top.X, (int)top.Y, 1, height);
     }
 
