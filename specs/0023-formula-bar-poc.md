@@ -124,7 +124,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Enter, Alt+Enter | new line |
 | Editing | Tab | two spaces; straight after a name, complete it (`FormulaBarAutocomplete`) |
 | Editing | Esc | discard the edit and the unpinned card |
-| Editing | click / drag on cells | pointing: type the reference |
+| Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
+| Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -155,13 +156,11 @@ on the workbook's names (≤300 ms) it commits once they arrive, with the move t
 **Not bound:** Ctrl+Shift+U stays Excel's (grow the bar) when the grid has focus and does nothing in
 the overlay; F1 on the grid stays Excel's help. AvalonEdit's own Ctrl+D (delete line) is never
 reached while editing (the text commands take Ctrl+D first) and is inert read-only. Mid-edit keys
-that reach the grid: text, Backspace, Delete, Enter, Shift+Enter, Esc and Tab go to the overlay;
-Ctrl/Alt shortcuts stay Excel's (see Doubts).
+that reach the grid all go to the overlay, shortcuts too; only Alt (the ribbon's keys) stays Excel's.
 
 ## Doubts
 
 - EXCEL.EXE sometimes stayed alive after a scripted Quit. With the polish round's shutdown releases, 3/3 Quit cycles after an evaluation exited when the test script also released its own Range/Pane RCWs; runs where the script held them lingered. Most likely the harness, not the add-in, but not proven on a real PC.
-- Mid-edit, the first click on a sheet tab is eaten by Excel (click again, or Ctrl+PgDn).
 
 - Undo: every evaluation is a COM write and clears Excel's undo stack.
 - Volatile functions recalculate on each evaluation; a protected workbook can't take the sheet.
@@ -170,11 +169,7 @@ Ctrl/Alt shortcuts stay Excel's (see Doubts).
 - The evaluation runs at the source cell's address on `__lbeval`, so ROW()/COLUMN()/`@` match the
   source cell, but `INDIRECT`/`OFFSET` with text addresses resolve on the hidden sheet.
 - A LAMBDA reached through an alias, IF or a defined name shows `#CALC!`, not "function".
-- Mid-edit, the first click on a sheet tab is sometimes eaten by Excel: click again. Replaying it
-  (`PostMessage` after 250 ms without SheetActivate, #556) didn't reach the tab in the VM, and could
-  double a slow "+" new-sheet click; dropped.
-- Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
-  stays live and acts on the selected cell.
+- Mid-edit, the ribbon stays live and acts on the selected cell.
 
 ## Second pass: good enough to leave on (from 1 Jan 2027)
 
@@ -200,6 +195,32 @@ taste decides, both ways exist behind an option.
   1,093 in 95 ms. The same keys typed one by one took 1.3 s and 10.7 s. An unbalanced formula opens
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
+
+### Pointing (`FormulaBar/Grid/`, measured in Excel with real keys and clicks, 1 Jan)
+
+Excel stays in Ready mode, so its Enter, Edit and Point modes are rebuilt. What Excel does, and so
+what the editor does:
+
+- **Where a reference can go:** after an operator, a comma, `(`, `;`, `{`, `:`, `@` or a space. After
+  anything finished (`=A1`, `=SUM(B2:B5`, `=1`) an arrow or a click on the sheet **enters the formula**
+  and moves on. F2 twice, Backspace or Delete fix the pointed reference, so the next arrow enters it too.
+- Typing `=` starts in Enter mode; F2 or a click in the text goes to Edit. Pointing with the mouse
+  from Edit mode leaves it in Enter mode.
+- Plain arrows move from the anchor, Shift moves the other corner. `=B11:` then an arrow makes a range.
+- On another sheet the arrows start from its active cell. After any change of sheet Excel names the
+  sheet for the rest of the edit, also the formula's own (`=Sheet1!C3`). A tab click writes `Sheet2!`
+  at once; Ctrl+PgDn doesn't.
+- **Tables** (Excel's `GenerateTableRefs` option): `Tbl[Qty]`, `Tbl[@Qty]`, and `[@Qty]` or `[Qty]` from
+  a cell in the table or just right of it. Two areas with Ctrl are always plain addresses. A block that is
+  exactly one spill is `K2#`.
+- **F4** changes the cell at the caret (one end of a range), or all in the selection to the state after the
+  first one's. Excel then selects it, except at the end of the text.
+- Another workbook is absolute: `[Book3]Sheet1!$D$4`.
+- **Sheet tabs** answer Active Accessibility as page tabs (role 37) under "Sheet Tabs", inside `EXCEL7`.
+  The hook asks for the name, swallows the click and shows the sheet through COM.
+
+The editor asks Excel's thread for each pointing key and doesn't wait, unless another key is typed before
+the answer: then up to 250 ms.
 
 ### Options
 

@@ -393,6 +393,7 @@ internal sealed class FormulaBarOverlay : Window
             Editor.Document.UndoStack.ClearAll();
         }
 
+        Editor.TextArea.ClearSelection();
         Editor.CaretOffset = 0;
         Editor.ScrollToHome();
         UpdateFlags();
@@ -427,6 +428,9 @@ internal sealed class FormulaBarOverlay : Window
         if (initialText is not null)
         {
             Editor.Document.Text = initialText;
+            // A selection left from before shrinks to nothing but still counts as one, and the next
+            // character typed would go in behind the caret.
+            Editor.TextArea.ClearSelection();
             Pointing?.BeginTyped();
         }
 

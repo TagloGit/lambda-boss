@@ -45,6 +45,19 @@ internal static class PointSpots
         return char.IsWhiteSpace(previous) || Before.IndexOf(previous) >= 0 ? PointSpot.Open : PointSpot.Finished;
     }
 
+    /// <summary>
+    ///     A name is being typed at the caret (<c>=SU</c>), where Excel's list would be open and keep
+    ///     Up and Down. Not a cell, a number, or a name already closed.
+    /// </summary>
+    public static bool NameIsOpen(string text, int caret)
+    {
+        var start = caret;
+        while (start > 0 && ReferenceScan.IsNameChar(text[start - 1]))
+            start--;
+        return start < caret && (char.IsLetter(text[start]) || text[start] == '_')
+                             && !(ReferenceScan.CellAt(text, start) is { } length && start + length == caret);
+    }
+
     private static bool Closed(string text, int start, int end) =>
         end - start > 1 && text[end - 1] == (text[start] == '[' ? ']' : text[start]);
 }

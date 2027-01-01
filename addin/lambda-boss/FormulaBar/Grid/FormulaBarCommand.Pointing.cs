@@ -255,14 +255,16 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        if (GridPointing.SpotAnyThread == PointSpot.Finished)
+        var open = GridPointing.LiveAnyThread || GridPointing.SpotAnyThread == PointSpot.Open;
+        if (!open && GridPointing.SpotAnyThread == PointSpot.Finished)
+        {
             CommitThen(_ => Show(pointing: false));
-        else
-            ExcelAsyncUtil.QueueAsMacro(() =>
-            {
-                Show(pointing: GridPointing.SpotAnyThread == PointSpot.Open);
-                Post(o => o.FinishPointing());
-            });
+            return;
+        }
+
+        // At once, not as a queued macro: the next press may already be on its way to this sheet.
+        Show(pointing: open);
+        Post(o => o.FinishPointing());
     }
 
     // ------------------------------------------------------------ entering the formula by moving on

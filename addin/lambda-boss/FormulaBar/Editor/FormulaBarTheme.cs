@@ -30,6 +30,16 @@ internal static class FormulaBarTheme
 
     public const double ModeFontSize = 10;
 
+    /// <summary>Excel's own colours for the ranges a formula uses, in its order (read off the screen).</summary>
+    public static readonly Brush[] Ranges =
+    {
+        Frozen(0x32, 0x6A, 0xC7), Frozen(0xC0, 0x35, 0x3E), Frozen(0x81, 0x57, 0xB7), Frozen(0x00, 0x7C, 0x20),
+        Frozen(0xB0, 0x3E, 0x84), Frozen(0xB6, 0x49, 0x00), Frozen(0x26, 0x73, 0x92)
+    };
+
+    /// <summary>How strongly a range is tinted inside its outline.</summary>
+    public const double RangeTint = 0.1;
+
     private static readonly Brush Function = Frozen(0x00, 0x33, 0xB3);
     private static readonly Brush Reference = Frozen(0xB3, 0x5C, 0x00);
     private static readonly Brush DefinedName = Frozen(0x00, 0x7A, 0x7A);

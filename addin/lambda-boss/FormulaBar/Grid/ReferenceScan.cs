@@ -13,7 +13,10 @@ internal enum SheetRefKind
     Columns,
 
     /// <summary>Whole rows: <c>2:5</c>.</summary>
-    Rows
+    Rows,
+
+    /// <summary>Part of a table (<c>Tbl[Qty]</c>, <c>[@Qty]</c>) or a name that may be a range. Only from <see cref="ReferenceScan.FindNamed" />.</summary>
+    Named
 }
 
 /// <summary>
@@ -35,7 +38,12 @@ internal static class ReferenceScan
     private static readonly Regex Columns = new(@"\G\$?([A-Z]{1,3}):\$?([A-Z]{1,3})" + NotAfter, Options);
     private static readonly Regex Rows = new(@"\G\$?([1-9]\d{0,6}):\$?([1-9]\d{0,6})" + NotAfter, Options);
 
-    public static IReadOnlyList<SheetRef> Find(string text)
+    public static IReadOnlyList<SheetRef> Find(string text) => Find(text, named: false);
+
+    /// <summary>The A1 references, and the table parts and names besides them: what may be a range on a sheet.</summary>
+    public static IReadOnlyList<SheetRef> FindNamed(string text) => Find(text, named: true);
+
+    private static IReadOnlyList<SheetRef> Find(string text, bool named)
     {
         var found = new List<SheetRef>();
         var i = 0;
@@ -76,6 +84,10 @@ internal static class ReferenceScan
                     prefixStart = start;
                     i = sheetEnd + 1;
                 }
+                else if (named)
+                {
+                    found.Add(Named(text, start, start, i));
+                }
 
                 continue;
             }
@@ -100,16 +112,22 @@ internal static class ReferenceScan
             {
                 prefixStart = i;
                 i = end + 1;
+                continue;
             }
-            else
-            {
-                i = end;
-                prefixStart = -1;
-            }
+
+            if (end < text.Length && text[end] == '[')
+                end = SkipBrackets(text, end);
+            if (named && (char.IsLetter(c) || c is '_' or '\\') && !(end < text.Length && text[end] == '('))
+                found.Add(Named(text, prefixStart >= 0 ? prefixStart : i, i, end));
+            i = end;
+            prefixStart = -1;
         }
 
         return found;
     }
+
+    private static SheetRef Named(string text, int start, int nameStart, int end) =>
+        new(start, nameStart, end, text.Substring(start, nameStart - start), text.Substring(nameStart, end - nameStart), SheetRefKind.Named, false);
 
     private static bool TryReference(string text, int i, int prefixStart, out SheetRef? reference)
     {

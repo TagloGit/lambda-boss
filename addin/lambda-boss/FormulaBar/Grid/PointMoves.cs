@@ -37,8 +37,11 @@ internal interface ISheetView
     /// <summary>Where Ctrl+arrow goes from a cell.</summary>
     (int Row, int Column) Edge(int row, int column, int dr, int dc);
 
-    /// <summary>Full rows and columns in the scrolling pane.</summary>
-    (int Rows, int Columns) Page { get; }
+    /// <summary>Scrolls a page down (1) or up (-1) and says how many rows that is.</summary>
+    int PageRows(int direction);
+
+    /// <summary>Scrolls a page right (1) or left (-1) and says how many columns that is.</summary>
+    int PageColumns(int direction);
 
     /// <summary>The first cell that isn't frozen: where Ctrl+Home goes.</summary>
     (int Row, int Column) FirstFree { get; }
@@ -80,17 +83,16 @@ internal static class PointMoves
         // Plain moves start from the anchor, Shift moves the other corner.
         var row = extend ? at.CursorRow : at.AnchorRow;
         var column = extend ? at.CursorColumn : at.AnchorColumn;
-        var page = sheet.Page;
         var (r, c) = key switch
         {
             PointKey.Left => Arrow(at, row, column, 0, -1, ctrl, extend, sheet),
             PointKey.Right => Arrow(at, row, column, 0, 1, ctrl, extend, sheet),
             PointKey.Up => Arrow(at, row, column, -1, 0, ctrl, extend, sheet),
             PointKey.Down => Arrow(at, row, column, 1, 0, ctrl, extend, sheet),
-            PointKey.PageUp => (Landing(row - page.Rows, EnterSteps.SheetRows, sheet.RowHidden), column),
-            PointKey.PageDown => (Landing(row + page.Rows, EnterSteps.SheetRows, sheet.RowHidden), column),
-            PointKey.PageLeft => (row, Landing(column - page.Columns, EnterSteps.SheetColumns, sheet.ColumnHidden)),
-            PointKey.PageRight => (row, Landing(column + page.Columns, EnterSteps.SheetColumns, sheet.ColumnHidden)),
+            PointKey.PageUp => (Landing(row - sheet.PageRows(-1), EnterSteps.SheetRows, sheet.RowHidden), column),
+            PointKey.PageDown => (Landing(row + sheet.PageRows(1), EnterSteps.SheetRows, sheet.RowHidden), column),
+            PointKey.PageLeft => (row, Landing(column - sheet.PageColumns(-1), EnterSteps.SheetColumns, sheet.ColumnHidden)),
+            PointKey.PageRight => (row, Landing(column + sheet.PageColumns(1), EnterSteps.SheetColumns, sheet.ColumnHidden)),
             PointKey.Home => ctrl ? sheet.FirstFree : (row, sheet.FirstFree.Column),
             PointKey.End when ctrl => sheet.LastUsed,
             _ => (row, column)

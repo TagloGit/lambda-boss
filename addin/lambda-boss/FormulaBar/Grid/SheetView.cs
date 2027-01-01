@@ -58,13 +58,30 @@ internal sealed class SheetView : ISheetView, IDisposable
         return ((int)edge.Row, (int)edge.Column);
     }
 
-    public (int Rows, int Columns) Page
+    // Excel's own page: what its scroll makes of it. At the sheet's edge it scrolls less than a
+    // page, so there the pane's full rows or columns count.
+    public int PageRows(int direction)
     {
-        get
-        {
-            var v = Visible(ScrollPane());
-            return (Math.Max(1, v.Rows - 1), Math.Max(1, v.Columns - 1));
-        }
+        var full = Math.Max(1, Visible(ScrollPane()).Rows - 1);
+        var before = (int)_window.ScrollRow;
+        if (direction > 0)
+            _window.LargeScroll(Down: 1);
+        else
+            _window.LargeScroll(Up: 1);
+        var after = (int)_window.ScrollRow;
+        return direction > 0 || after > FirstFree.Row ? Math.Max(1, Math.Abs(after - before)) : full;
+    }
+
+    public int PageColumns(int direction)
+    {
+        var full = Math.Max(1, Visible(ScrollPane()).Columns - 1);
+        var before = (int)_window.ScrollColumn;
+        if (direction > 0)
+            _window.LargeScroll(ToRight: 1);
+        else
+            _window.LargeScroll(ToLeft: 1);
+        var after = (int)_window.ScrollColumn;
+        return direction > 0 || after > FirstFree.Column ? Math.Max(1, Math.Abs(after - before)) : full;
     }
 
     public (int Row, int Column) FirstFree

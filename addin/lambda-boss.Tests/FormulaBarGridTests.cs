@@ -90,6 +90,19 @@ public class PointSpotTests
         Assert.Equal(expected, PointSpots.At(marked.Replace("|", ""), marked.IndexOf('|')).ToString());
 }
 
+public class OpenNameTests
+{
+    [Theory]
+    [InlineData("=SUM|", true)]
+    [InlineData("=A|", true)]
+    [InlineData("=LET(total,1,tot|", true)]
+    [InlineData("=A1|", false)]
+    [InlineData("=12|", false)]
+    [InlineData("=SUM(A1)|", false)]
+    public void Knows_a_name_being_typed(string marked, bool expected) =>
+        Assert.Equal(expected, PointSpots.NameIsOpen(marked.Replace("|", ""), marked.IndexOf('|')));
+}
+
 public class ReferenceScanTests
 {
     [Theory]
@@ -105,6 +118,29 @@ public class ReferenceScanTests
     [InlineData("=\"open B2", "")]
     public void Finds_references(string text, string expected) =>
         Assert.Equal(expected, string.Join(";", ReferenceScan.Find(text).Select(r => text.Substring(r.Start, r.End - r.Start))));
+}
+
+public class NamedReferenceScanTests
+{
+    [Theory]
+    [InlineData("=SUM(Tbl[Qty],rate)*B2", "Tbl[Qty];rate;B2")]
+    [InlineData("=[@Qty]*Tbl[@[Unit Price]]", "[@Qty];Tbl[@[Unit Price]]")]
+    [InlineData("=Sheet2!total+1.5E3", "Sheet2!total")]
+    [InlineData("=[Book2.xlsx]Sheet1!A1", "[Book2.xlsx]Sheet1!A1")]
+    public void Finds_tables_and_names_too(string text, string expected) =>
+        Assert.Equal(expected, string.Join(";", ReferenceScan.FindNamed(text).Select(r => text.Substring(r.Start, r.End - r.Start))));
+}
+
+public class RangeColoursTests
+{
+    // Read off Excel's screen: =B2+C3+D4:E5+B2+... with $B$2 again in B2's colour, and Sheet2!A1 in none.
+    [Theory]
+    [InlineData("=B2+C3+D4:E5+B2+$B$2+Sheet2!A1+A1", "B2 0;C3 1;D4:E5 2;B2 0;$B$2 0;A1 3")]
+    [InlineData("=A1+A2+A3+A4+A5+A6+A7+A8", "A1 0;A2 1;A3 2;A4 3;A5 4;A6 5;A7 6;A8 0")]
+    [InlineData("A1 is text", "")]
+    public void Gives_colours_in_excels_order(string text, string expected) =>
+        Assert.Equal(expected, string.Join(";", RangeColours.Assign(text, r => r.Prefix == "", 7)
+            .Select(c => $"{c.Reference.Address} {c.Colour}")));
 }
 
 public class TableReferenceTests
@@ -166,7 +202,8 @@ public class PointMovesTests
         public (int Row, int Column) Edge(int row, int column, int dr, int dc) =>
             dr < 0 ? (row > 10 ? 10 : 7, column) : dr > 0 ? (EnterSteps.SheetRows, column) : dc > 0 ? (row, EnterSteps.SheetColumns) : (row, 1);
 
-        public (int Rows, int Columns) Page => (38, 24);
+        public int PageRows(int direction) => 38;
+        public int PageColumns(int direction) => 24;
         public (int Row, int Column) FirstFree => (1, 1);
         public (int Row, int Column) LastUsed => (16, 12);
     }

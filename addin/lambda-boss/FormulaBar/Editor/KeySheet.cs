@@ -25,7 +25,15 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Enter, Alt+Enter", "New line"),
         new KeyEntry("Editing", "Tab", "Two spaces (straight after a name: complete it)"),
         new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
-        new KeyEntry("Editing", "Click or drag on cells", "Type the reference (pointing)"),
+        new KeyEntry("Editing", "F2", "Arrow keys: point at cells (Enter mode), or move in the text (Edit mode)"),
+        new KeyEntry("Editing", "F4", "Turn $ on and off: A1, $A$1, A$1, $A1"),
+
+        new KeyEntry("Pointing", "Arrows", "Point at a cell; after a finished value, enter the formula and move"),
+        new KeyEntry("Pointing", "Shift, Ctrl, PgUp, PgDn, Home", "Extend, jump to the edge, move by a page, as on the sheet"),
+        new KeyEntry("Pointing", "Ctrl+Space, Shift+Space", "The whole column, the whole row"),
+        new KeyEntry("Pointing", "Click or drag on cells or headers", "Point at them; Shift extends, Ctrl adds another"),
+        new KeyEntry("Pointing", "Ctrl+PgUp, Ctrl+PgDn, sheet tabs", "Another sheet"),
+
         new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
         new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
 

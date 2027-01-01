@@ -264,6 +264,8 @@ internal sealed class GridPointing
             {
                 case PointSpot.Inside:
                     return sheetStep;
+                case PointSpot.Finished when (key is PointKey.Up or PointKey.Down) && !ctrl && ListKeepsArrows():
+                    return true;
                 case PointSpot.Finished:
                     // Excel's way: the formula is entered and the selection makes the move.
                     FormulaBarCommand.SetMoveAfterCommit(key, ctrl, shift);
@@ -278,6 +280,13 @@ internal sealed class GridPointing
 
         return Send(key, ctrl, shift || _extendKey, live);
     }
+
+    /// <summary>
+    ///     A name typed a moment ago, its list not open yet: Up and Down were meant for the list, and
+    ///     must not enter half a name as the formula.
+    /// </summary>
+    private bool ListKeepsArrows() =>
+        !FormulaBarOptions.Is(FormulaBarOptions.Autocomplete, "off") && PointSpots.NameIsOpen(_editor.Text, _editor.CaretOffset);
 
     /// <summary>Up on the first line goes to the start of the text, Down on the last to its end, as Excel's bar does.</summary>
     private bool ToEndOfText(PointKey key)
