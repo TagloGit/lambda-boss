@@ -63,6 +63,7 @@ internal sealed class FormulaBarResults
 
     private Shown? _current;
     private int _generation;
+    private int _askedGeneration = -1; // the one F9 or a click is waiting for
     private EvalTarget? _autoTarget;
     private CancellationTokenSource? _errorSearch;
     private string? _errorAskedFor;
@@ -316,7 +317,7 @@ internal sealed class FormulaBarResults
         _autoTimer.Stop();
         var target = _autoTarget;
         _autoTarget = null;
-        if (target is not null && _overlay.IsEditing && !Paused())
+        if (target is not null && _overlay.IsEditing && !AwaitsAsked && !Paused())
             Evaluate(target, EvalAsk.Automatic);
     }
 
@@ -328,11 +329,14 @@ internal sealed class FormulaBarResults
             _caretTimer.Start();
     }
 
+    /// <summary>A value asked for is still being worked out: one that comes by itself would push it aside.</summary>
+    private bool AwaitsAsked => _askedGeneration == _generation;
+
     /// <summary>The call at the caret, after a pause (<c>auto-results</c> = caret).</summary>
     private void EvaluateAtCaret()
     {
         _caretTimer.Stop();
-        if (!_overlay.IsEditing || AutoMode != "caret" || _overlay.SelectionLength > 0)
+        if (!_overlay.IsEditing || AutoMode != "caret" || _overlay.SelectionLength > 0 || AwaitsAsked)
             return;
         // A value asked for stays; only one that came by itself is replaced.
         if (_current is { Auto: false } && _ladderAt == Now())
@@ -411,9 +415,13 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var generation = ++_generation;
+        if (ask >= EvalAsk.Asked)
+            _askedGeneration = generation;
         try
         {
             var (result, dates, step) = await EvaluateAsync(target, source, ask);
+            if (_askedGeneration == generation)
+                _askedGeneration = -1;
             if (generation != _generation || _overlay.Source != source)
                 return; // a newer evaluation, or another cell
             var auto = ask is EvalAsk.Free or EvalAsk.Automatic;
@@ -442,6 +450,7 @@ internal sealed class FormulaBarResults
         }
         catch (Exception ex)
         {
+            _askedGeneration = -1;
             Logger.Error("FormulaBar/results", ex);
         }
     }
@@ -480,10 +489,12 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var at = Now();
-        var generation = ++_generation;
+        var generation = _askedGeneration = ++_generation;
         try
         {
             var (result, _, _) = await EvaluateAsync(target, source, ask);
+            if (_askedGeneration == generation)
+                _askedGeneration = -1;
             if (generation != _generation || Now() != at || !_overlay.IsEditing)
                 return; // typed on meanwhile: the value no longer belongs there
             if (result.NeedsConfirm)
@@ -513,6 +524,7 @@ internal sealed class FormulaBarResults
         }
         catch (Exception ex)
         {
+            _askedGeneration = -1;
             Logger.Error("FormulaBar/replace", ex);
         }
     }
@@ -1036,7 +1048,8 @@ internal sealed class FormulaBarResults
             if (t.Status != TaskStatus.RanToCompletion)
             {
                 if (t.Exception is { } ex)
-                    Logger.Error("FormulaBar/results", ex);
+                    _askedGeneration = -1;
+            Logger.Error("FormulaBar/results", ex);
                 return;
             }
 
@@ -1048,7 +1061,8 @@ internal sealed class FormulaBarResults
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error("FormulaBar/results", ex);
+                    _askedGeneration = -1;
+            Logger.Error("FormulaBar/results", ex);
                 }
             }));
         }, TaskScheduler.Default);
