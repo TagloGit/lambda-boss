@@ -677,7 +677,7 @@ internal static class FormulaBarCommand
     }
 
     /// <summary>
-    ///     After Enter (spec 0023, setting <c>FormulaBarEnterMovesDown</c>): selects the next cell as
+    ///     After Enter (spec 0023): selects the next cell as
     ///     Excel's Enter would, and shows it. Nothing at the sheet's edge. Macro context, inside
     ///     <c>_ownSelection</c>.
     /// </summary>

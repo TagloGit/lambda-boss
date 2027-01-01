@@ -17,7 +17,7 @@ namespace LambdaBoss.FormulaBar.Commands;
 /// <summary>
 ///     Text features in the formula bar overlay (spec 0023, #543). Keys while editing:
 ///     <list type="bullet">
-///         <item>Ctrl+Shift+F format, Ctrl+Shift+M minify (#2); setting <c>FormulaBarFormatOnEdit</c>
+///         <item>Ctrl+Shift+F format, Ctrl+Shift+M minify (#2); option <c>format-on-edit</c>
 ///         lays out a long one-line formula when editing starts</item>
 ///         <item>Ctrl+Shift+R rename the LET name or LAMBDA parameter at the caret in its scope (#13)</item>
 ///         <item>Ctrl+D select the token, then its next occurrences; typing or pointing changes them all (#14)</item>
@@ -25,7 +25,7 @@ namespace LambdaBoss.FormulaBar.Commands;
 ///         <item>a minimap at the right when the text has more than 8 lines (#18)</item>
 ///         <item>Ctrl+Shift+Up chain the call at the caret, Ctrl+Shift+Down expand the chain (#28);
 ///         F9 or Ctrl+Click on a link shows the chain's value up to it (#25); Enter writes chained
-///         text as the nested formula (#23, #27; setting <c>FormulaBarChaining</c>)</item>
+///         text as the nested formula (#23, #27; option <c>chaining</c>)</item>
 ///     </list>
 ///     Window thread; the workbook's names are read on Excel's thread when editing starts.
 /// </summary>
@@ -285,7 +285,7 @@ internal sealed class FormulaBarTextCommands
     {
         try
         {
-            if (!_overlay.IsEditing || !Settings.Current.FormulaBarFormatOnEdit || _editor.Text != startText)
+            if (!_overlay.IsEditing || !LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.FormatOnEdit) || _editor.Text != startText)
                 return;
             if (startText.Length <= FormatOnEditMinLength || startText.IndexOf('\n') >= 0 || startText.IndexOf('\r') >= 0)
                 return;
@@ -315,7 +315,7 @@ internal sealed class FormulaBarTextCommands
                 return _formattedFrom;
 
             var arrived = _namesGivenUp || _namesGeneration == _generation;
-            var decision = ChainCommit.Decide(text, Settings.Current.FormulaBarChaining, arrived,
+            var decision = ChainCommit.Decide(text, LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Chaining), arrived,
                 _namesGivenUp ? null : _names);
             switch (decision.Kind)
             {

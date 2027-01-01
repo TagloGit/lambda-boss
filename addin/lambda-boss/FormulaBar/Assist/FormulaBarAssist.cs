@@ -123,9 +123,11 @@ internal sealed class FormulaBarAssist
     /// <summary>Adds the assistance to an overlay. Window thread.</summary>
     public static FormulaBarAssist Attach(FormulaBarOverlay overlay) => new(overlay);
 
-    private static bool GhostsOn => Settings.Current.FormulaBarGhostArguments;
+    private static bool ProblemsOn => !Options.FormulaBarOptions.Is(Options.FormulaBarOptions.Problems, "off");
 
-    private static bool AutocompleteOn => Settings.Current.FormulaBarAutocomplete;
+    private static bool GhostsOn => Options.FormulaBarOptions.Get(Options.FormulaBarOptions.Hints) is "ghost" or "both";
+
+    private static bool AutocompleteOn => Options.FormulaBarOptions.Get(Options.FormulaBarOptions.Autocomplete) is "instant" or "pause";
 
     private AssistCatalog Catalog() =>
         new(_names, LambdaHints.Catalog.TryGetDoc, () => LambdaHints.Catalog.Names());
@@ -145,13 +147,15 @@ internal sealed class FormulaBarAssist
         {
             IReadOnlyList<InlineHint> ghosts = Array.Empty<InlineHint>();
             IReadOnlyList<InlineHint> problems = Array.Empty<InlineHint>();
-            if (_overlay.IsEditing && GhostsOn)
+            if (_overlay.IsEditing && (GhostsOn || ProblemsOn))
             {
                 var scan = FormulaScan.Scan(_editor.Text);
                 var catalog = Catalog();
                 var caret = _editor.CaretOffset;
-                ghosts = ArgumentHints.Ghosts(scan, caret, catalog);
-                problems = ArgumentHints.Problems(scan, caret, catalog, _checkAll);
+                if (GhostsOn)
+                    ghosts = ArgumentHints.Ghosts(scan, caret, catalog);
+                if (ProblemsOn)
+                    problems = ArgumentHints.Problems(scan, caret, catalog, _checkAll);
             }
 
             var changed = _ghosts.SetHints(ghosts);

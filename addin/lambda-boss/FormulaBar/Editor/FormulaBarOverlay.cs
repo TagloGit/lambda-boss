@@ -533,10 +533,9 @@ internal sealed class FormulaBarOverlay : Window
             Commit(_commitMove);
     }
 
-    /// <summary>Enter's move: on (Shift: back) when <c>FormulaBarEnterMovesDown</c> is on, else stay.</summary>
+    /// <summary>Enter's move: on, or back with Shift. Excel's own move option decides whether it moves.</summary>
     private static CommitMove EnterMove(bool shift) =>
-        !Settings.Current.FormulaBarEnterMovesDown ? CommitMove.Stay
-        : shift ? CommitMove.Previous
+        shift ? CommitMove.Previous
         : CommitMove.Next;
 
     private void Commit(CommitMove move)
