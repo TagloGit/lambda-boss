@@ -25,6 +25,11 @@ internal static class FormulaBarTheme
     public static readonly Brush BracketLone = Frozen(0xF8, 0xC4, 0xC4);
     public static readonly Brush ButtonForeground = Frozen(0x80, 0x80, 0x80);
 
+    /// <summary>The quiet Enter, Edit or Point at the right of the text.</summary>
+    public static readonly Brush ModeForeground = Frozen(0x9A, 0x9A, 0x9A);
+
+    public const double ModeFontSize = 10;
+
     private static readonly Brush Function = Frozen(0x00, 0x33, 0xB3);
     private static readonly Brush Reference = Frozen(0xB3, 0x5C, 0x00);
     private static readonly Brush DefinedName = Frozen(0x00, 0x7A, 0x7A);

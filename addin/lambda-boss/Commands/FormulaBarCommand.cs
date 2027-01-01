@@ -25,7 +25,7 @@ namespace LambdaBoss.Commands;
 ///         by <c>XLMAIN</c>, so the two threads' input is linked and a synchronous call could deadlock.
 ///     </para>
 /// </summary>
-internal static class FormulaBarCommand
+internal static partial class FormulaBarCommand
 {
     private static Excel.Application? _app;
     private static bool _started;
@@ -34,21 +34,11 @@ internal static class FormulaBarCommand
     /// <summary>True while our own macro moves Excel's selection, so it isn't read as pointing.</summary>
     private static bool _ownSelection;
 
-    /// <summary>The cell a pointing drag started on, and the last reference it typed (main thread).</summary>
-    private static object? _anchor;
-
-    private static string? _lastPointed;
-
-    /// <summary>The Excel window a pointing drag started in (main thread).</summary>
-    private static object? _anchorWindow;
-
     /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
     private static bool _everStarted;
 
     /// <summary>For the shutdown log: what <see cref="Stop"/> released.</summary>
     private static int _sinksRemoved;
-
-    private static int _releasedAnchors;
 
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
@@ -103,6 +93,7 @@ internal static class FormulaBarCommand
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
+                        overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
@@ -152,13 +143,7 @@ internal static class FormulaBarCommand
         }
 
         _app = null;
-        // The pointing gesture's range and window, if one was cut short: released now, not left
-        // in a static for the rest of the session.
-        _releasedAnchors = (_anchor is not null ? 1 : 0) + (_anchorWindow is not null ? 1 : 0);
-        HiddenSheetEvaluator.Release(_anchor);
-        HiddenSheetEvaluator.Release(_anchorWindow);
-        _anchor = null;
-        _anchorWindow = null;
+        EndDrag();
 
         // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
         // be destroyed with its owner, and Excel is about to destroy XLMAIN.
@@ -225,7 +210,7 @@ internal static class FormulaBarCommand
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Logger.Info($"FormulaBar: released Excel objects at shutdown: {_sinksRemoved} Application event sinks removed, "
-                        + $"{_releasedAnchors} pointing RCW(s) released, Excel gate closed "
+                        + "Excel gate closed "
                         + $"({ExcelGate.Skipped} queued call(s) skipped so far), 2 GC passes for the event "
                         + "arguments' and reads' RCWs");
         }
@@ -292,8 +277,10 @@ internal static class FormulaBarCommand
     {
         if (FormulaBarOverlay.EditingAnyThread && !_ownSelection)
         {
-            // A sheet tab clicked mid-edit (the mouse hook let it through): the overlay is still
-            // editing and takes the keyboard back, so the next cell click points on this sheet.
+            // Another sheet came up mid-edit some other way than a tab click (which never reaches
+            // Excel): the overlay is still editing and takes the keyboard back.
+            FreshPointing();
+            _sheetSwitched = true;
             try
             {
                 Logger.Info($"FormulaBar: sheet {(string)((dynamic)sh).Name} activated mid-edit: overlay takes the keyboard back");
@@ -438,79 +425,13 @@ internal static class FormulaBarCommand
     }
 
     /// <summary>An editing key reached the grid mid-edit: the hook swallowed it; the overlay applies it.</summary>
-    private static void OnForwardedKey(ForwardedKey key, string? text) => Post(o => o.ForwardKey(key, text));
-
-    /// <summary>
-    ///     Pointing with the mouse (spec 0023, P3): the hook hands over a click or drag on a sheet grid;
-    ///     the cell under the pointer (from <c>RangeFromPoint</c> of the window clicked, screen pixels)
-    ///     becomes a reference typed in the overlay, qualified with its sheet or workbook when it isn't
-    ///     the edited cell's. A drag types the range from where it started, replacing the reference
-    ///     as it grows. Excel's selection doesn't move. Returns whether a cell was pointed at: only
-    ///     then does the hook swallow the click.
-    /// </summary>
-    private static bool OnPointer(PointerPhase phase, int x, int y, IntPtr grid)
+    private static void OnForwardedKey(ForwardedKey key, string? text, int vk) => Post(o =>
     {
-        try
-        {
-            if (phase == PointerPhase.Up)
-            {
-                _anchor = null;
-                _anchorWindow = null;
-                _lastPointed = null;
-                Post(o => o.FinishPointing());
-                return true;
-            }
-
-            if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
-                return false;
-
-            if (phase == PointerPhase.Down || _anchorWindow is null)
-                _anchorWindow = WindowOf(grid);
-            if (_anchorWindow is null)
-                return false;
-
-            dynamic window = _anchorWindow;
-            object? hit = window.RangeFromPoint(x, y);
-            if (hit is null || !IsRange(hit))
-            {
-                if (phase == PointerPhase.Down)
-                    Logger.Info($"FormulaBar/pointer: down at ({x},{y}): no cell under it");
-                return false;
-            }
-
-            // A click on the tab strip or a scroll bar can hit-test to a cell hidden under it.
-            if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
-            {
-                Logger.Info($"FormulaBar/pointer: down at ({x},{y}) hit {((dynamic)hit).Address(false, false)} outside the visible cells (tab strip or scroll bar)");
-                return false;
-            }
-
-            if (phase == PointerPhase.Down || _anchor is null)
-            {
-                _anchor = hit;
-                _lastPointed = null;
-            }
-
-            dynamic anchor = _anchor;
-            dynamic ws = anchor.Worksheet;
-            dynamic range = phase == PointerPhase.Down ? anchor : ws.Range[anchor, hit];
-            string address = range.Address(false, false);
-            var reference = PointingText.FormatReference(address, (string)ws.Parent.Name, (string)ws.Name,
-                source.Workbook, source.Sheet);
-            if (reference != _lastPointed)
-            {
-                _lastPointed = reference;
-                Post(o => o.InsertPointedReference(reference));
-            }
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/pointer", ex);
-            return false;
-        }
-    }
+        if (key == ForwardedKey.Press)
+            o.ForwardPress(vk);
+        else
+            o.ForwardKey(key, text);
+    });
 
     /// <summary>
     ///     The Excel window a grid window belongs to: the one whose <c>Hwnd</c> (its <c>XLMAIN</c>) is
@@ -538,47 +459,6 @@ internal static class FormulaBarCommand
         }
 
         return app.ActiveWindow;
-    }
-
-    /// <summary>The cell is in a pane's visible range; true when that can't be told.</summary>
-    private static bool InVisibleCells(dynamic window, object hit)
-    {
-        try
-        {
-            // By index: foreach over Panes through dynamic fails (InvalidCastException to IEnumerable).
-            dynamic app = _app!;
-            dynamic panes = window.Panes;
-            int count = panes.Count;
-            for (var i = 1; i <= count; i++)
-            {
-                dynamic pane = panes.Item(i);
-                object? visible = pane.VisibleRange;
-                if (visible is not null && app.Intersect(visible, hit) is not null)
-                    return true;
-            }
-
-            return false;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/visible cells", ex);
-            return true;
-        }
-    }
-
-    /// <summary>RangeFromPoint gives a Shape over a picture or chart: only a Range points.</summary>
-    private static bool IsRange(object hit)
-    {
-        try
-        {
-            dynamic d = hit;
-            _ = (string)d.Address(false, false);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
@@ -685,6 +565,12 @@ internal static class FormulaBarCommand
     {
         if (move == CommitMove.Stay)
             return;
+        if (move == CommitMove.Pointed)
+        {
+            MoveAfterPointedCommit((object)cell);
+            return;
+        }
+
         var fetched = new List<object?>(); // every COM object fetched here, released at the end
         T Keep<T>(T o)
         {

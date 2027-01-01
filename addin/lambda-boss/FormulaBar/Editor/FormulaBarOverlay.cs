@@ -24,7 +24,10 @@ internal enum CommitMove
 {
     Stay,
     Next,
-    Previous
+    Previous,
+
+    /// <summary>Where the arrow or the click that entered the formula goes.</summary>
+    Pointed
 }
 
 /// <summary>
@@ -422,7 +425,11 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         if (initialText is not null)
+        {
             Editor.Document.Text = initialText;
+            Pointing?.BeginTyped();
+        }
+
         if (!IsVisible)
             ShowOverlay();
         Activate();
@@ -472,14 +479,78 @@ internal sealed class FormulaBarOverlay : Window
             return;
         }
 
-        var result = PointingText.Insert(Editor.Text, Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength,
-            _pointed, reference);
-        Editor.Document.Text = result.Text;
+        // An edit of the reference only, so undo, folds and the scroll position survive. Moving on
+        // from a pointed reference is one undo step with it.
+        var text = Editor.Text;
+        var result = PointingText.Insert(text, Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength, _pointed, reference);
+        var replaced = text.Length + reference.Length - result.Text.Length;
+        var undo = Editor.Document.UndoStack;
+        var again = PointedIsLive;
+        if (again)
+            undo.StartContinuedUndoGroup();
+        else
+            undo.StartUndoGroup();
+        try
+        {
+            Editor.Document.Replace(result.Inserted.Start, replaced, reference);
+        }
+        finally
+        {
+            undo.EndUndoGroup();
+        }
+
+        _pointed = result.Inserted;
         Editor.Select(result.Caret, 0);
         Editor.CaretOffset = result.Caret;
-        _pointed = result.Inserted;
+        Editor.TextArea.Caret.BringCaretToView();
+        Pointing?.OnPointed();
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
+    }
+
+    /// <summary>Arrow keys, F2 and F4 (<see cref="OnSheet.GridPointing" />).</summary>
+    internal OnSheet.GridPointing? Pointing { get; set; }
+
+    /// <summary>The caret is right after the reference last pointed at: the next one replaces it.</summary>
+    internal bool PointedIsLive =>
+        _pointed is { } p && Editor.SelectionLength == 0 && Editor.CaretOffset == p.End && p.End <= Editor.Document.TextLength
+        && Editor.Document.GetText(p.Start, p.Text.Length) == p.Text;
+
+    internal string? PointedText => _pointed?.Text;
+
+    /// <summary>The reference last pointed at is text like any other from now on.</summary>
+    internal void ForgetPointed() => _pointed = null;
+
+    /// <summary>
+    ///     A colon was typed right after a pointed cell: the next pointing makes a range from that cell,
+    ///     replacing both. False when that isn't so.
+    /// </summary>
+    internal bool TakeColon()
+    {
+        if (_pointed is not { } p || Editor.SelectionLength > 0 || Editor.CaretOffset != p.End + 1
+            || Editor.Document.GetText(p.Start, p.Text.Length + 1) != p.Text + ":"
+            || p.Text.IndexOfAny(new[] { ':', ',', '#', '[' }) >= 0)
+            return false;
+        _pointed = p with { Text = p.Text + ":" };
+        return true;
+    }
+
+    /// <summary>Enters the formula, then makes the move that asked for it.</summary>
+    internal void CommitThenMove() => Commit(CommitMove.Pointed);
+
+    /// <summary>
+    ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut
+    ///     acts on the formula and never on the cells.
+    /// </summary>
+    public void ForwardPress(int virtualKey)
+    {
+        if (!IsEditing)
+            return;
+        Activate();
+        Keyboard.Focus(Editor.TextArea);
+        if (PresentationSource.FromVisual(Editor.TextArea) is { } source)
+            InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount,
+                KeyInterop.KeyFromVirtualKey(virtualKey)) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
     }
 
     /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>

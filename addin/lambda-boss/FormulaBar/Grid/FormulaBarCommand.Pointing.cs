@@ -1,0 +1,677 @@
+using System.Runtime.InteropServices;
+
+using ExcelDna.Integration;
+
+using LambdaBoss.Common;
+using LambdaBoss.FormulaBar;
+using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.OnSheet;
+
+namespace LambdaBoss.Commands;
+
+/// <summary>
+///     Pointing at cells while the editor is open, by key and by mouse, as Excel's own Point mode does
+///     it (spec 0023). Everything here runs on Excel's thread; the text is the editor's
+///     (<see cref="GridPointing" />).
+/// </summary>
+internal static partial class FormulaBarCommand
+{
+    private const int XlSheetVisible = -1;
+    private const int XlGenerateTableRefStruct = 1;
+
+    /// <summary>What is being pointed at now: blocks on one sheet, the last of them moving.</summary>
+    private sealed record Pointed(string Book, string Sheet, IReadOnlyList<CellBox> Fixed, PointBlock Block);
+
+    private static Pointed? _point;
+    private static int _pointEdit;
+
+    /// <summary>The sheet was switched in this edit: Excel names the sheet from then on, also the edited cell's own.</summary>
+    private static bool _sheetSwitched;
+
+    private static bool _dragging;
+    private static bool _dragRows;
+    private static bool _dragColumns;
+    private static IntPtr _dragGrid;
+    private static UIntPtr _dragTimer;
+    private static PointTimerProc? _dragTimerProc; // kept alive while the timer runs
+    private static (int Row, int Column)? _dragCell;
+
+    /// <summary>What to do after the commit an arrow or a click on the sheet asked for.</summary>
+    private static volatile Action<object>? _afterPointedCommit;
+
+    private static string? _lastPointed;
+
+    /// <summary>Forgets the last edit's pointing when a new edit has begun.</summary>
+    private static void FreshPointing()
+    {
+        if (_pointEdit == GridPointing.EditNumberAnyThread)
+            return;
+        _pointEdit = GridPointing.EditNumberAnyThread;
+        _point = null;
+        _sheetSwitched = false;
+    }
+
+    /// <summary>Window thread: sends a pointing key to Excel; the answer comes back to the editor.</summary>
+    internal static void SendPointKey(PointRequest request) =>
+        ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            string? reference = null;
+            try
+            {
+                if (!request.Cancelled && ExcelGate.Allows("a pointing key") && FormulaBarOverlay.EditSourceAnyThread is { } source)
+                {
+                    FreshPointing();
+                    if (request.Key is PointKey.NextSheet or PointKey.PreviousSheet)
+                        StepSheet(request.Key == PointKey.NextSheet ? 1 : -1);
+                    else
+                        reference = PointByKey(request, source);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/point key", ex);
+            }
+            finally
+            {
+                request.Finish(reference);
+                Post(o => o.Pointing?.Settle());
+            }
+        });
+
+    private static string? PointByKey(PointRequest request, SourceCell source)
+    {
+        dynamic app = _app!;
+        object? window = null;
+        object? sheet = null;
+        object? book = null;
+        try
+        {
+            window = (object?)app.ActiveWindow;
+            sheet = (object?)app.ActiveSheet;
+            if (window is null || sheet is null)
+                return null;
+            book = (object)((dynamic)sheet).Parent;
+            string bookName = ((dynamic)book).Name;
+            string sheetName = ((dynamic)sheet).Name;
+            using var view = new SheetView(sheet, window);
+
+            var at = request.Live && _point is { } p && p.Book == bookName && p.Sheet == sheetName ? p.Block : null;
+            if (at is null)
+            {
+                // From the edited cell; on another sheet, from that sheet's active cell.
+                if (bookName == source.Workbook && sheetName == source.Sheet)
+                {
+                    var (row, column) = CellNames.Parse(source.Address);
+                    at = PointBlock.At(row, column);
+                }
+                else
+                {
+                    dynamic active = view.Keep((object)((dynamic)window).ActiveCell);
+                    at = PointBlock.At((int)active.Row, (int)active.Column);
+                }
+            }
+
+            var block = PointMoves.Apply(at, request.Key, request.Ctrl, request.Extend, view);
+            _point = new Pointed(bookName, sheetName, Array.Empty<CellBox>(), block);
+            view.Reveal(block.CursorRow, block.CursorColumn, block.Kind != SheetRefKind.Columns, block.Kind != SheetRefKind.Rows);
+            return ReferenceTo(_point, view, source);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
+    /// <summary>The reference as Excel writes it: a table's columns, a whole spill, another sheet or workbook.</summary>
+    private static string ReferenceTo(Pointed point, SheetView view, SourceCell source)
+    {
+        var sameBook = string.Equals(point.Book, source.Workbook, StringComparison.OrdinalIgnoreCase);
+        var sameSheet = sameBook && string.Equals(point.Sheet, source.Sheet, StringComparison.OrdinalIgnoreCase);
+        var prefix = !sameBook ? PointingText.Qualifier(point.Book, point.Sheet)
+            : !sameSheet || _sheetSwitched ? PointingText.Qualifier(null, point.Sheet)
+            : "";
+        string Plain(CellBox b) => prefix + CellNames.Address(b, !sameBook);
+
+        var block = point.Block;
+        var single = block.Kind == SheetRefKind.Cells && block.AnchorRow == block.CursorRow && block.AnchorColumn == block.CursorColumn;
+        var box = block.Kind == SheetRefKind.Cells && !single ? PointMoves.WithMerges(block.Box, view) : block.Box;
+        if (point.Fixed.Count > 0)
+            return string.Join(",", point.Fixed.Append(box).Select(Plain));
+
+        if (block.Kind == SheetRefKind.Cells)
+        {
+            if (sameBook && (int)((dynamic)_app!).GenerateTableRefs == XlGenerateTableRefStruct
+                && SheetView.Try("table", () => view.TableAt(box)) is { } table)
+            {
+                var (row, column) = sameSheet ? CellNames.Parse(source.Address) : (0, 0);
+                if (TableReference.For(box, table, row, column) is { } structured)
+                    return structured;
+            }
+
+            if (!single && view.IsWholeSpill(box))
+                return Plain(new CellBox(box.Top, box.Left, box.Top, box.Left)) + "#";
+        }
+
+        return Plain(box);
+    }
+
+    // ------------------------------------------------------------ sheets
+
+    /// <summary>Ctrl+PgUp, Ctrl+PgDn: the next visible sheet of the workbook, if there is one.</summary>
+    private static void StepSheet(int step)
+    {
+        dynamic app = _app!;
+        object? sheets = null;
+        object? current = null;
+        try
+        {
+            sheets = (object)((dynamic)app.ActiveWorkbook).Sheets;
+            current = (object)app.ActiveSheet;
+            int count = ((dynamic)sheets).Count;
+            for (var i = (int)((dynamic)current).Index + step; i >= 1 && i <= count; i += step)
+            {
+                object sheet = ((dynamic)sheets).Item(i);
+                try
+                {
+                    if ((int)((dynamic)sheet).Visible != XlSheetVisible)
+                        continue;
+                    ShowSheet(sheet);
+                    return;
+                }
+                finally
+                {
+                    HiddenSheetEvaluator.Release(sheet);
+                }
+            }
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(current);
+            HiddenSheetEvaluator.Release(sheets);
+        }
+    }
+
+    private static void ShowSheet(object sheet)
+    {
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
+        {
+            ((dynamic)sheet).Activate();
+            _sheetSwitched = true;
+            _point = null;
+        }
+        finally
+        {
+            _ownSelection = own;
+        }
+    }
+
+    /// <summary>
+    ///     A sheet tab clicked mid-edit. The click never reaches Excel, which would take the keyboard
+    ///     and eat the first one: the sheet is shown from here. As Excel does, the formula gets the
+    ///     sheet's name where a reference can go, and is entered where none can.
+    /// </summary>
+    private static void OnTabClicked(string name, IntPtr grid)
+    {
+        if (FormulaBarOverlay.EditSourceAnyThread is not { } source)
+            return;
+        void Show(bool pointing)
+        {
+            if (!ExcelGate.Allows("a sheet tab"))
+                return;
+            object? window = null;
+            object? sheet = null;
+            object? book = null;
+            try
+            {
+                window = WindowOf(grid);
+                if (window is null)
+                    return;
+                if (pointing)
+                    FreshPointing();
+                book = (object)((dynamic)window).Parent;
+                sheet = (object)((dynamic)book).Sheets[name];
+                ((dynamic)window).Activate();
+                ShowSheet(sheet);
+                if (!pointing)
+                    return;
+                string bookName = ((dynamic)book).Name;
+                var prefix = PointingText.Qualifier(bookName == source.Workbook ? null : bookName, name);
+                Post(o => o.InsertPointedReference(prefix));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/show sheet", ex);
+            }
+            finally
+            {
+                HiddenSheetEvaluator.Release(sheet);
+                HiddenSheetEvaluator.Release(book);
+                HiddenSheetEvaluator.Release(window);
+            }
+        }
+
+        if (GridPointing.SpotAnyThread == PointSpot.Finished)
+            CommitThen(_ => Show(pointing: false));
+        else
+            ExcelAsyncUtil.QueueAsMacro(() =>
+            {
+                Show(pointing: GridPointing.SpotAnyThread == PointSpot.Open);
+                Post(o => o.FinishPointing());
+            });
+    }
+
+    // ------------------------------------------------------------ entering the formula by moving on
+
+    /// <summary>
+    ///     Excel enters a finished formula when an arrow or a click moves on. Asks the editor to
+    ///     commit; <paramref name="then" /> gets the written cell, in the commit's own macro.
+    /// </summary>
+    private static void CommitThen(Action<object> then)
+    {
+        _afterPointedCommit = then;
+        Post(o => o.Pointing?.CommitAndMove());
+    }
+
+    /// <summary>Window thread: an arrow with nothing to point for. The formula is entered and the selection moves.</summary>
+    internal static void SetMoveAfterCommit(PointKey key, bool ctrl, bool extend) =>
+        _afterPointedCommit = cell =>
+        {
+            if (key is PointKey.NextSheet or PointKey.PreviousSheet)
+            {
+                StepSheet(key == PointKey.NextSheet ? 1 : -1);
+                ReadActiveCell();
+                return;
+            }
+
+            dynamic app = _app!;
+            object? window = null;
+            object? sheet = null;
+            try
+            {
+                window = (object)app.ActiveWindow;
+                sheet = (object)((dynamic)cell).Worksheet;
+                using var view = new SheetView(sheet, window);
+                var block = PointMoves.Apply(PointBlock.At((int)((dynamic)cell).Row, (int)((dynamic)cell).Column), key, ctrl, extend, view);
+                dynamic target = view.Keep((object)((dynamic)sheet).Range[CellNames.Address(block.Box, false)]);
+                if (!CanSelect((dynamic)sheet, target))
+                    return;
+                target.Select();
+                if (extend)
+                    ((dynamic)cell).Activate();
+                ReadActiveCell();
+            }
+            finally
+            {
+                HiddenSheetEvaluator.Release(sheet);
+                HiddenSheetEvaluator.Release(window);
+            }
+        };
+
+    /// <summary>The commit worked: make the move that asked for it. Macro context, inside <c>_ownSelection</c>.</summary>
+    private static void MoveAfterPointedCommit(object cell)
+    {
+        var then = _afterPointedCommit;
+        _afterPointedCommit = null;
+        try
+        {
+            then?.Invoke(cell);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/move after commit", ex);
+        }
+    }
+
+    // ------------------------------------------------------------ the mouse (inside the hook)
+
+    /// <summary>
+    ///     A press, move or release of the left button over Excel while the editor is open. True when
+    ///     it was ours: the hook then keeps it from Excel.
+    /// </summary>
+    private static bool OnPointer(PointerPhase phase, int x, int y, IntPtr grid)
+    {
+        try
+        {
+            switch (phase)
+            {
+                case PointerPhase.Up:
+                    EndDrag();
+                    Post(o => o.FinishPointing());
+                    return true;
+                case PointerPhase.Move:
+                    if (_dragging)
+                        DragTo(x, y);
+                    return true;
+            }
+
+            EndDrag();
+            if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
+                return false;
+            FreshPointing();
+            if (NearBottom(y, grid) && SheetTabs.NameAt(x, y) is { } tab)
+            {
+                OnTabClicked(tab, grid);
+                return true;
+            }
+
+            return PressOnSheet(x, y, grid, source);
+        }
+        catch (Exception ex)
+        {
+            EndDrag();
+            Logger.Error("FormulaBar/pointer", ex);
+            return false;
+        }
+    }
+
+    /// <summary>The tab strip is the grid window's last rows of pixels: only there is a tab asked for.</summary>
+    private static bool NearBottom(int y, IntPtr grid) =>
+        FormulaBarNative.RectOf(grid) is { } r && y > r.Bottom - Math.Max(60, r.Height / 12);
+
+    private static bool PressOnSheet(int x, int y, IntPtr grid, SourceCell source)
+    {
+        object? window = null;
+        object? sheet = null;
+        object? book = null;
+        try
+        {
+            window = WindowOf(grid);
+            if (window is null)
+                return false;
+            sheet = (object)((dynamic)window).ActiveSheet;
+            book = (object)((dynamic)sheet).Parent;
+            string bookName = ((dynamic)book).Name;
+            string sheetName = ((dynamic)sheet).Name;
+            using var view = new SheetView(sheet, window);
+
+            _dragRows = _dragColumns = false;
+            PointBlock? block = null;
+            if (view.CellAt(x, y) is { } cell)
+                block = PointBlock.At(cell.Row, cell.Column);
+            else if (HeaderAt(view, x, y) is { } header)
+                block = header;
+            if (block is null)
+                return false;
+
+            if (!string.Equals(ActiveBookName(), bookName, StringComparison.OrdinalIgnoreCase))
+                ExcelAsyncUtil.QueueAsMacro(() => ActivateBook(bookName));
+
+            var shift = IsKeyDown(0x10);
+            var ctrl = IsKeyDown(0x11);
+            if (GridPointing.SpotAnyThread == PointSpot.Inside)
+                return true; // in a string: nothing to point for, and nothing for Excel to do
+            if (!GridPointing.LiveAnyThread && GridPointing.SpotAnyThread == PointSpot.Finished)
+            {
+                var target = CellNames.Address(block.Box, false);
+                CommitThen(_ => SelectOn(bookName, sheetName, target));
+                return true;
+            }
+
+            var ownSheet = bookName == source.Workbook && sheetName == source.Sheet;
+            if (ownSheet && !shift && !ctrl && block.Kind == SheetRefKind.Cells
+                && CellNames.Parse(source.Address) == (block.AnchorRow, block.AnchorColumn))
+            {
+                // The edited cell itself: Excel puts the caret in the text.
+                Post(o => o.Pointing?.EditText());
+                return true;
+            }
+
+            var last = GridPointing.LiveAnyThread && _point is { } p && p.Book == bookName && p.Sheet == sheetName ? p : null;
+            IReadOnlyList<CellBox> before = Array.Empty<CellBox>();
+            if (last is not null && shift)
+            {
+                before = last.Fixed;
+                block = block with { AnchorRow = last.Block.AnchorRow, AnchorColumn = last.Block.AnchorColumn };
+            }
+            else if (last is not null && ctrl)
+            {
+                before = last.Fixed.Append(last.Block.Box).ToList();
+            }
+
+            _point = new Pointed(bookName, sheetName, before, block);
+            _lastPointed = null;
+            WritePointed(view, source);
+            BeginDrag(grid, block);
+            return true;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
+    /// <summary>A click on the column letters, the row numbers or the corner between them.</summary>
+    private static PointBlock? HeaderAt(SheetView view, int x, int y)
+    {
+        var pane = view.Pane(1);
+        var v = view.Visible(pane);
+        var corner = view.ScreenRect(pane, new CellBox(v.Top, v.Left, v.Top, v.Left));
+        var left = x < corner.Left;
+        var above = y < corner.Top;
+        if (left && above)
+            return new PointBlock(1, 1, EnterSteps.SheetRows, 1, SheetRefKind.Rows);
+        if (above && view.CellAt(x, corner.Top + 2) is { } column)
+        {
+            _dragColumns = true;
+            return new PointBlock(v.Top, column.Column, v.Top, column.Column, SheetRefKind.Columns);
+        }
+
+        if (left && view.CellAt(corner.Left + 2, y) is { } row)
+        {
+            _dragRows = true;
+            return new PointBlock(row.Row, v.Left, row.Row, v.Left, SheetRefKind.Rows);
+        }
+
+        return null;
+    }
+
+    private static void WritePointed(SheetView view, SourceCell source)
+    {
+        var reference = ReferenceTo(_point!, view, source);
+        if (reference == _lastPointed)
+            return;
+        _lastPointed = reference;
+        Post(o => o.InsertPointedReference(reference));
+    }
+
+    // ------------------------------------------------------------ dragging
+
+    private static void BeginDrag(IntPtr grid, PointBlock block)
+    {
+        _dragging = true;
+        _dragGrid = grid;
+        _dragCell = (block.CursorRow, block.CursorColumn);
+        SetCapture(grid); // the moves keep coming when the pointer leaves the sheet
+        _dragTimerProc = OnDragTimer;
+        _dragTimer = SetPointTimer(IntPtr.Zero, UIntPtr.Zero, 60, _dragTimerProc);
+    }
+
+    private static void EndDrag()
+    {
+        if (_dragTimer != UIntPtr.Zero)
+            KillPointTimer(IntPtr.Zero, _dragTimer);
+        _dragTimer = UIntPtr.Zero;
+        _dragTimerProc = null;
+        if (_dragging && GetCapture() == _dragGrid)
+            ReleaseCapture();
+        _dragging = false;
+        _dragCell = null;
+    }
+
+    /// <summary>While the button is held outside the cells the sheet scrolls, as Excel's does.</summary>
+    private static void OnDragTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        try
+        {
+            if (!_dragging)
+                return;
+            if (!FormulaBarOverlay.EditingAnyThread)
+                EndDrag();
+            else if (FormulaBarKeyHook.IsExcelReady() && GetCursorPos(out var at))
+                DragTo(at.X, at.Y, scroll: true);
+        }
+        catch (Exception ex)
+        {
+            EndDrag();
+            Logger.Error("FormulaBar/drag", ex);
+        }
+    }
+
+    private static void DragTo(int x, int y, bool scroll = false)
+    {
+        if (_point is not { } point || FormulaBarOverlay.EditSourceAnyThread is not { } source)
+            return;
+        object? window = null;
+        object? sheet = null;
+        try
+        {
+            window = WindowOf(_dragGrid);
+            if (window is null)
+                return;
+            sheet = (object)((dynamic)window).ActiveSheet;
+            if ((string)((dynamic)sheet).Name != point.Sheet)
+                return;
+            using var view = new SheetView(sheet, window);
+
+            // Along the headers only one direction counts.
+            var first = view.Pane(1);
+            var firstSeen = view.Visible(first);
+            var origin = view.ScreenRect(first, new CellBox(firstSeen.Top, firstSeen.Left, firstSeen.Top, firstSeen.Left));
+            if (_dragColumns)
+                y = origin.Top + 2;
+            if (_dragRows)
+                x = origin.Left + 2;
+
+            var hit = view.CellAt(x, y);
+            if (hit is null)
+            {
+                var pane = view.ScrollPane();
+                var seen = view.Visible(pane);
+                var end = view.ScreenRect(pane, new CellBox(seen.Bottom, seen.Right, seen.Bottom, seen.Right));
+                var down = y >= end.Top ? 1 : y < origin.Top ? -1 : 0;
+                var right = x >= end.Left ? 1 : x < origin.Left ? -1 : 0;
+                if (down == 0 && right == 0)
+                    return;
+                if (scroll)
+                {
+                    view.Scroll(down, right);
+                    seen = view.Visible(pane);
+                }
+
+                var inside = view.CellAt(
+                    Math.Max(origin.Left + 2, Math.Min(x, end.Left - 2)), Math.Max(origin.Top + 2, Math.Min(y, end.Top - 2)));
+                hit = (down > 0 ? Math.Max(seen.Top, seen.Bottom - 1) : down < 0 ? seen.Top : inside?.Row ?? point.Block.CursorRow,
+                    right > 0 ? Math.Max(seen.Left, seen.Right - 1) : right < 0 ? seen.Left : inside?.Column ?? point.Block.CursorColumn);
+            }
+
+            if (hit == _dragCell)
+                return;
+            _dragCell = hit;
+            var block = point.Block with { CursorRow = hit.Value.Row, CursorColumn = hit.Value.Column };
+            _point = point with { Block = block };
+            WritePointed(view, source);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
+    // ------------------------------------------------------------ windows
+
+    private static string ActiveBookName()
+    {
+        object? book = null;
+        try
+        {
+            book = (object?)((dynamic)_app!).ActiveWorkbook;
+            return book is null ? "" : (string)((dynamic)book).Name;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(book);
+        }
+    }
+
+    private static void ActivateBook(string name)
+    {
+        if (!ExcelGate.Allows("another workbook"))
+            return;
+        object? book = null;
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
+        {
+            book = (object)((dynamic)_app!).Workbooks[name];
+            ((dynamic)book).Activate();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/activate workbook", ex);
+        }
+        finally
+        {
+            _ownSelection = own;
+            HiddenSheetEvaluator.Release(book);
+            Post(o => o.FinishPointing());
+        }
+    }
+
+    private static void SelectOn(string bookName, string sheetName, string address)
+    {
+        object? sheet = null;
+        object? range = null;
+        try
+        {
+            sheet = (object)((dynamic)_app!).Workbooks[bookName].Sheets[sheetName];
+            ((dynamic)sheet).Parent.Activate();
+            ((dynamic)sheet).Activate();
+            range = (object)((dynamic)sheet).Range[address];
+            if (CanSelect((dynamic)sheet, (dynamic)range))
+                ((dynamic)range).Select();
+            ReadActiveCell();
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(range);
+            HiddenSheetEvaluator.Release(sheet);
+        }
+    }
+
+    private static bool IsKeyDown(int vk) => (FormulaBarNative.GetKeyState(vk) & 0x8000) != 0;
+
+    private delegate void PointTimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SetTimer")]
+    private static extern UIntPtr SetPointTimer(IntPtr hWnd, UIntPtr id, uint elapse, PointTimerProc proc);
+
+    [DllImport("user32.dll", EntryPoint = "KillTimer")]
+    private static extern bool KillPointTimer(IntPtr hWnd, UIntPtr id);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+}

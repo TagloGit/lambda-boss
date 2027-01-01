@@ -1,0 +1,219 @@
+using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.OnSheet;
+
+using Xunit;
+
+namespace LambdaBoss.Tests;
+
+/// <summary>Expected values are what real Excel gave for the same keys (#543, VM, 1 Jan 2027).</summary>
+public class DollarCycleTests
+{
+    /// <summary><c>|</c> is the caret; two of them are the selection.</summary>
+    private static string Press(string marked, int times = 1)
+    {
+        var start = marked.IndexOf('|');
+        var end = marked.LastIndexOf('|');
+        var text = marked.Replace("|", "");
+        var length = end > start ? end - start - 1 : 0;
+        for (var i = 0; i < times; i++)
+        {
+            if (DollarCycle.Cycle(text, start + length, start, length) is not { } e)
+                break;
+            text = text.Substring(0, e.Start) + e.Text + text.Substring(e.Start + e.Length);
+            (start, length) = (e.SelectionStart, e.SelectionLength);
+        }
+
+        text = text.Insert(start + length, "|");
+        return length > 0 ? text.Insert(start, "|") : text;
+    }
+
+    [Theory]
+    [InlineData("=A1|", 1, "=$A$1|")]
+    [InlineData("=A1|", 2, "=A$1|")]
+    [InlineData("=A1|", 3, "=$A1|")]
+    [InlineData("=A1|", 4, "=A1|")]
+    [InlineData("=B2:B5|", 1, "=B2:$B$5|")]
+    [InlineData("=SUM(B2:C|5)", 1, "=SUM(B2:|$C$5|)")]
+    [InlineData("=SUM(B|2:C5)", 1, "=SUM(|$B$2|:C5)")]
+    [InlineData("=B2+|B3", 1, "=B2+|$B$3|")]
+    [InlineData("=B2|+B3", 1, "=|$B$2|+B3")]
+    [InlineData("=SUM(Sheet2!B2:C5|)", 1, "=SUM(Sheet2!B2:|$C$5|)")]
+    [InlineData("='My Sheet'!B2|", 1, "='My Sheet'!$B$2|")]
+    [InlineData("=SUM(2:3|)", 1, "=SUM(|$2:$3|)")]
+    [InlineData("=SUM(B:C|)", 1, "=SUM(|$B:$C|)")]
+    [InlineData("=K2#|", 1, "=$K$2#|")]
+    [InlineData("|=B2+Sheet2!C3*$D$4|", 1, "|=$B$2+Sheet2!$C$3*$D$4|")]
+    [InlineData("|=B2+$C$3|", 2, "|=B$2+C$3|")]
+    [InlineData("|=$C$3+B2|", 1, "|=C$3+B$2|")]
+    [InlineData("=\"B2|\"&B3", 1, "=\"B2|\"&B3")]
+    [InlineData("=SUM(Tbl[Qty]|)", 1, "=SUM(Tbl[Qty]|)")]
+    [InlineData("=LOG10|(B2)", 1, "=LOG10|(B2)")]
+    public void Cycles_as_excel_does(string text, int times, string expected)
+    {
+        Assert.Equal(expected, Press(text, times));
+    }
+
+    [Theory]
+    [InlineData("B2:C5", "$B$2:$C$5")]
+    [InlineData("C3,D4", "$C$3,$D$4")]
+    [InlineData("Sheet2!B2", "Sheet2!$B$2")]
+    [InlineData("[@Qty]", "[@Qty]")]
+    public void A_pointed_reference_changes_as_a_whole(string pointed, string expected) =>
+        Assert.Equal(expected, DollarCycle.CycleAll(pointed));
+}
+
+public class PointSpotTests
+{
+    [Theory]
+    [InlineData("=|", nameof(PointSpot.Open))]
+    [InlineData("=SUM(|", nameof(PointSpot.Open))]
+    [InlineData("=SUM(B2,|B3)", nameof(PointSpot.Open))]
+    [InlineData("=SUM(B2) |", nameof(PointSpot.Open))]
+    [InlineData("=1 |", nameof(PointSpot.Open))]
+    [InlineData("={1,|", nameof(PointSpot.Open))]
+    [InlineData("=@|", nameof(PointSpot.Open))]
+    [InlineData("='My Sheet'!|", nameof(PointSpot.Open))]
+    [InlineData("=LET(a,1,\n|", nameof(PointSpot.Open))]
+    [InlineData("=A1|", nameof(PointSpot.Finished))]
+    [InlineData("=SUM(B2:B5)|", nameof(PointSpot.Finished))]
+    [InlineData("=1|", nameof(PointSpot.Finished))]
+    [InlineData("=B2%|", nameof(PointSpot.Finished))]
+    [InlineData("=K2#|", nameof(PointSpot.Finished))]
+    [InlineData("=\"a\"|", nameof(PointSpot.Finished))]
+    [InlineData("=Tbl[Qty]|", nameof(PointSpot.Finished))]
+    [InlineData("=\"a,|", nameof(PointSpot.Inside))]
+    [InlineData("=\"a,|b\"&A1", nameof(PointSpot.Inside))]
+    [InlineData("=Tbl[[#All],|", nameof(PointSpot.Inside))]
+    [InlineData("|=A1", nameof(PointSpot.Inside))]
+    [InlineData("hello|", nameof(PointSpot.Finished))]
+    public void Knows_where_a_reference_can_go(string marked, string expected) =>
+        Assert.Equal(expected, PointSpots.At(marked.Replace("|", ""), marked.IndexOf('|')).ToString());
+}
+
+public class ReferenceScanTests
+{
+    [Theory]
+    [InlineData("=A1+$B$2:C5", "A1;$B$2:C5")]
+    [InlineData("=Sheet2!B2:C5*'My Sheet'!A1", "Sheet2!B2:C5;'My Sheet'!A1")]
+    [InlineData("=[Book2.xlsx]Sheet1!$D$4", "[Book2.xlsx]Sheet1!$D$4")]
+    [InlineData("=SUM(B:C,2:$5)", "B:C;2:$5")]
+    [InlineData("=K2#", "K2#")]
+    [InlineData("=LOG10(A1)&\"B2\"", "A1")]
+    [InlineData("=Tbl1[A1]+A1B2+x.A1+XFE1+A1048577", "")]
+    [InlineData("=LET(a1_,B2,a1_", "B2")]
+    [InlineData("=A1:", "A1")]
+    [InlineData("=\"open B2", "")]
+    public void Finds_references(string text, string expected) =>
+        Assert.Equal(expected, string.Join(";", ReferenceScan.Find(text).Select(r => text.Substring(r.Start, r.End - r.Start))));
+}
+
+public class TableReferenceTests
+{
+    // Tbl is G2:I8: Item, Qty, Unit Price.
+    private static readonly TableShape Table = new("Tbl", new CellBox(2, 7, 8, 9), true, false, new[] { "Item", "Qty", "Unit Price" });
+
+    [Theory]
+    // From a cell away from the table.
+    [InlineData("H3:H8", "B12", "Tbl[Qty]")]
+    [InlineData("I3:I8", "B12", "Tbl[Unit Price]")]
+    [InlineData("G3:I8", "B12", "Tbl")]
+    [InlineData("G2:I8", "B12", "Tbl[#All]")]
+    [InlineData("H2", "B12", "Tbl[[#Headers],[Qty]]")]
+    [InlineData("H2:H8", "B12", "Tbl[[#All],[Qty]]")]
+    [InlineData("H3:I8", "B12", "Tbl[[Qty]:[Unit Price]]")]
+    [InlineData("H3:H5", "B12", null)]
+    [InlineData("H5", "B12", null)]
+    // On a table row, outside it.
+    [InlineData("H4", "N4", "Tbl[@Qty]")]
+    [InlineData("I4", "N4", "Tbl[@[Unit Price]]")]
+    [InlineData("G4:I4", "N4", "Tbl[@]")]
+    [InlineData("H4", "F4", "Tbl[@Qty]")]
+    // In the table, or in the column it would grow over.
+    [InlineData("H4", "I4", "[@Qty]")]
+    [InlineData("H4", "J4", "[@Qty]")]
+    [InlineData("I4", "J4", "[@[Unit Price]]")]
+    [InlineData("H5", "J4", null)]
+    [InlineData("H3:H8", "I4", "[Qty]")]
+    [InlineData("I3:I8", "J3", "[Unit Price]")]
+    [InlineData("G4:H4", "I4", "Tbl[@[Item]:[Qty]]")]
+    [InlineData("G4:I4", "J4", "Tbl[@[Item]:[Unit Price]]")]
+    [InlineData("H2", "I4", "Tbl[[#Headers],[Qty]]")]
+    [InlineData("G3:I8", "I4", "Tbl")]
+    // Just below the table, or beside its headers: outside.
+    [InlineData("H3:H8", "G9", "Tbl[Qty]")]
+    [InlineData("H3:H8", "J9", "Tbl[Qty]")]
+    [InlineData("H2", "J2", "Tbl[[#Headers],[Qty]]")]
+    public void Names_tables_as_excel_does(string pointed, string source, string? expected)
+    {
+        var ends = pointed.Split(':').Select(CellNames.Parse).ToArray();
+        var box = new CellBox(ends[0].Row, ends[0].Column, ends[ends.Length - 1].Row, ends[ends.Length - 1].Column);
+        var (row, column) = CellNames.Parse(source);
+        Assert.Equal(expected, TableReference.For(box, Table, row, column));
+    }
+}
+
+public class PointMovesTests
+{
+    /// <summary>The probe sheet: numbers in B2:E5 and B7:E10, row 16 hidden, K8:L9 merged, 39 rows and 25 columns showing.</summary>
+    private sealed class Sheet : ISheetView
+    {
+        public bool RowHidden(int row) => row == 16;
+        public bool ColumnHidden(int column) => false;
+
+        public CellBox MergeOf(int row, int column) =>
+            row is 8 or 9 && column is 11 or 12 ? new CellBox(8, 11, 9, 12) : new CellBox(row, column, row, column);
+
+        public (int Row, int Column) Edge(int row, int column, int dr, int dc) =>
+            dr < 0 ? (row > 10 ? 10 : 7, column) : dr > 0 ? (EnterSteps.SheetRows, column) : dc > 0 ? (row, EnterSteps.SheetColumns) : (row, 1);
+
+        public (int Rows, int Columns) Page => (38, 24);
+        public (int Row, int Column) FirstFree => (1, 1);
+        public (int Row, int Column) LastUsed => (16, 12);
+    }
+
+    [Theory]
+    [InlineData("B12", "Up", "B11")]
+    [InlineData("B12", "Up Up Right", "C10")]
+    [InlineData("B12", "Up S+Up S+Up", "B9:B11")]
+    [InlineData("B12", "C+Up", "B10")]
+    [InlineData("B12", "C+Up CS+Up", "B7:B10")]
+    [InlineData("B60", "PageUp", "B22")]
+    [InlineData("B12", "PageDown", "B50")]
+    [InlineData("B12", "PageDown PageUp", "B12")]
+    [InlineData("B12", "Up S+PageDown", "B11:B49")]
+    [InlineData("B12", "Up PageRight", "Z11")]
+    [InlineData("B12", "Home", "A12")]
+    [InlineData("B12", "C+Home", "A1")]
+    [InlineData("C12", "Up S+Home", "A11:C11")]
+    [InlineData("B12", "Up CS+End", "B11:L16")]
+    [InlineData("B12", "CS+Down", "B12:B1048576")]
+    [InlineData("B12", "Up S+Up CS+Right", "B10:XFD11")]
+    [InlineData("B12", "Left Left Left", "A12")]
+    [InlineData("B12", "Up S+Up Left", "A11")]
+    [InlineData("B12", "Up S+Right S+Down S+Down", "B11:C13")]
+    [InlineData("J8", "Right Right", "M8")]
+    [InlineData("B15", "Down", "B17")]
+    [InlineData("B12", "Up WholeColumns", "B:B")]
+    [InlineData("B12", "Up WholeRows", "11:11")]
+    [InlineData("B12", "Up WholeColumns Right", "C11")]
+    [InlineData("B12", "Up WholeColumns S+Right", "B:C")]
+    public void Moves_as_excel_does(string from, string keys, string expected)
+    {
+        var sheet = new Sheet();
+        var (row, column) = CellNames.Parse(from);
+        var at = PointBlock.At(row, column);
+        foreach (var press in keys.Split(' '))
+        {
+            var parts = press.Split('+');
+            var mods = parts.Length > 1 ? parts[0] : "";
+            var key = (PointKey)Enum.Parse(typeof(PointKey), parts[parts.Length - 1]);
+            at = PointMoves.Apply(at, key, mods.Contains("C"), mods.Contains("S"), sheet);
+        }
+
+        Assert.Equal(expected, CellNames.Address(at.Box, false));
+    }
+
+    [Fact]
+    public void A_block_grows_over_the_merged_cells_it_cuts() =>
+        Assert.Equal(new CellBox(8, 10, 9, 12), PointMoves.WithMerges(new CellBox(8, 10, 8, 11), new Sheet()));
+}

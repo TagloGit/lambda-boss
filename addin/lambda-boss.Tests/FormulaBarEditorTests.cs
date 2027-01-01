@@ -298,9 +298,12 @@ public class FormulaBarEditingKeyTests
     [InlineData(EditingKeys.VkReturn, false, false, "\r", (int)ForwardedKey.Enter)]
     [InlineData(EditingKeys.VkEscape, false, false, "\u001b", (int)ForwardedKey.Escape)]
     [InlineData(EditingKeys.VkTab, false, false, "\t", (int)ForwardedKey.Tab)]
-    [InlineData(0x25, false, false, null, (int)ForwardedKey.None)] // Left arrow stays with Excel
-    [InlineData(0x43, true, false, "\u0003", (int)ForwardedKey.None)] // Ctrl+C stays with Excel
-    [InlineData(EditingKeys.VkDelete, true, false, null, (int)ForwardedKey.None)]
+    [InlineData(0x25, false, false, null, (int)ForwardedKey.Press)] // Left arrow
+    [InlineData(0x43, true, false, "\u0003", (int)ForwardedKey.Press)] // Ctrl+C
+    [InlineData(0x10, false, false, null, (int)ForwardedKey.None)] // Shift alone
+    [InlineData(0x12, false, true, null, (int)ForwardedKey.None)] // Alt alone: the ribbon's keys
+    [InlineData(EditingKeys.VkReturn, false, true, null, (int)ForwardedKey.Press)] // Alt+Enter
+    [InlineData(EditingKeys.VkDelete, true, false, null, (int)ForwardedKey.Press)]
     public void Classifies_keys_reaching_the_grid_mid_edit(int vk, bool ctrl, bool alt, string? typed, int expected)
     {
         Assert.Equal((ForwardedKey)expected, EditingKeys.Classify(vk, ctrl, alt, typed));

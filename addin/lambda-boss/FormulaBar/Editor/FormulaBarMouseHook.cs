@@ -13,18 +13,12 @@ internal enum PointerPhase
 }
 
 /// <summary>
-///     Pointing (spec 0023, P3) as a mouse hook on Excel's main thread. While the overlay edits, a
-///     left click on a cell of a sheet grid (<c>EXCEL7</c>) never reaches Excel: the hook hands the
-///     button down to the handler with its screen point and the grid window clicked, and swallows it
-///     only when the handler pointed at a cell (<c>Window.RangeFromPoint</c> found one). Then the
-///     moves while it is held and the button up are swallowed and reported too. Anything else (sheet
-///     tabs, row and column headers, a click while Excel isn't in Ready mode) reaches Excel, whose
-///     selection change points the old way. Such a click (a sheet tab) is never swallowed, neither
-///     its button down nor its up: Excel takes it and the focus, and the overlay, still editing,
-///     takes the keyboard back on the next selection or sheet change (<c>FormulaBarCommand</c>).
-///     (Playing the click again with <c>SendInput</c> after activating Excel didn't reach the tab in
-///     the VM, #551.) A right click on the grid is swallowed mid-edit: no context menu, no selection
-///     move. Main thread only.
+///     Pointing (spec 0023) as a mouse hook on Excel's main thread. While the overlay edits, a left
+///     press on a sheet window (<c>EXCEL7</c>: cells, headers and the sheet tabs) goes to the handler
+///     with its screen point. When the handler takes it, Excel never sees the press, the moves or the
+///     release. What it doesn't take (scroll bars, the tab buttons, a press while Excel is busy) is
+///     Excel's. A right click on the sheet is swallowed mid-edit: no cell menu, whose Delete or Paste
+///     would act on the cells. Main thread only.
 /// </summary>
 internal static class FormulaBarMouseHook
 {
@@ -99,8 +93,8 @@ internal static class FormulaBarMouseHook
                             _dragging = ready && handler(PointerPhase.Down, info.X, info.Y, info.Hwnd);
                             if (_dragging)
                                 return new IntPtr(1);
-                            // No cell under it (a tab, a header, a scroll bar): Excel's, down and up.
-                            Logger.Info($"FormulaBar/mouse: click at ({info.X},{info.Y}) not on a cell (ready={ready}): passed to Excel");
+                            // A scroll bar or a tab button: Excel's, down and up.
+                            Logger.Info($"FormulaBar/mouse: click at ({info.X},{info.Y}) not ours (ready={ready}): passed to Excel");
                             break;
                         }
                         case WmMouseMove when _dragging:
