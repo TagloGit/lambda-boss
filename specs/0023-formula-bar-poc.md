@@ -119,10 +119,10 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 |---|---|---|
 | Sheet (Ready, grid focused) | F2 | edit the active cell in the overlay, caret at the end |
 | Sheet | `=` | start a new formula in the overlay (`FormulaBarEqualsStartsEdit`) |
-| Editing | Enter | close open brackets, write with Formula2, move down as Excel's Enter (`FormulaBarEnterMovesDown`, default on; reads Excel's MoveAfterReturn and direction): from a merged area's edge, over hidden rows/columns, within a one-block selection (wrapping; a selection with merges or several areas stays); stays at the sheet's edge or where a protected sheet won't select the cell; unchanged text writes nothing but still moves |
-| Editing | Shift+Enter | write and move up (the reverse direction) |
-| Editing | Ctrl+Enter, Alt+Enter | new line |
-| Editing | Tab | two spaces; straight after a name, complete it (`FormulaBarAutocomplete`) |
+| Editing | Enter, Shift+Enter | close open brackets, then Excel's own Enter: it writes, moves and wraps as set in Excel |
+| Editing | Tab, Shift+Tab | Excel's: write and move right or left (option `tab`: two spaces); in a list, or straight after a name, complete it |
+| Editing | Ctrl+Enter, Ctrl+Shift+Enter | Excel's: fill the selection, or an array formula (option `ctrl-enter`: new line) |
+| Editing | Alt+Enter | new line, always |
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
@@ -165,7 +165,7 @@ Ctrl/Alt shortcuts stay Excel's (see Doubts).
 - EXCEL.EXE sometimes stayed alive after a scripted Quit. With the polish round's shutdown releases, 3/3 Quit cycles after an evaluation exited when the test script also released its own Range/Pane RCWs; runs where the script held them lingered. Most likely the harness, not the add-in, but not proven on a real PC.
 - Mid-edit, the first click on a sheet tab is eaten by Excel (click again, or Ctrl+PgDn).
 
-- Undo: every evaluation is a COM write and clears Excel's undo stack.
+- Undo: an evaluation that needs the hidden sheet clears Excel's undo stack (second pass: most no longer need it).
 - Volatile functions recalculate on each evaluation; a protected workbook can't take the sheet.
 - The hidden sheet travels with a saved workbook unless removed before save; every evaluation
   marks the workbook changed, and on AutoSave/shared files `__lbeval` syncs too.
@@ -217,6 +217,30 @@ taste decides, both ways exist behind an option.
   formatted as dates.
 - Replace refuses what can't be typed back: over 8,192 characters, or a text over 255.
 - WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
+
+### Committing (option `commit`)
+
+- **`excel` (default).** The overlay hands the text to Excel's own edit: clipboard, focus to the
+  grid, then one `SendInput` batch (F2, select all, Ctrl+V, the user's finishing key). 65–140 ms in
+  the VM. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+- **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
+  order. Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
+- **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
+  with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
+  a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
+  as a reason, not applied.
+- **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
+  and `.`, R1C1, a number in a percent cell, or no clipboard or keyboard to be had. `DirectUndo`
+  then offers Ctrl+Z and Ctrl+Y over the bar's own edits, 100 deep. Any other edit ends that list,
+  as Excel clears it. An array formula written this way can't be undone.
+
+### Evaluating without touching undo
+
+`SheetEvaluator` uses `Worksheet.Evaluate` when the shortened formula is at most 255 characters and
+nothing in it, or in the names it reads, is known to differ: `INDIRECT`, `CELL`, `@`, `[@…]`, an
+add-in's function, or a `#VALUE!` that a cell might show as `#CALC!`. The rest go to the hidden sheet,
+under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and the same request again
+within 5 s goes ahead; with nothing to undo it doesn't ask.
 
 ### Options
 

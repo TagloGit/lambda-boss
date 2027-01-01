@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
@@ -158,19 +157,17 @@ internal static class ExcelEditCommit
 
         if (!IsWindowEnabled(job.ExcelWindow))
         {
-            if (_changed)
-            {
-                // The formula is in, and Excel has something to say about it (a circular
-                // reference): that's for the user to read.
-                End(true);
-                return;
-            }
-
             var dialog = Dialog(job.ExcelWindow);
             if (!_refused)
             {
+                _reason = DialogText.Of(dialog);
+                if (_reason?.IndexOf("circular reference", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    End(true); // a warning, not a refusal: the formula goes in once the user has read it
+                    return;
+                }
+
                 _refused = true;
-                _reason = TextOf(dialog);
                 Logger.Info($"FormulaBar: Excel answered with a dialog ({FormulaBarNative.ClassOf(dialog)}): {_reason}");
             }
 
@@ -195,13 +192,9 @@ internal static class ExcelEditCommit
             return;
         }
 
-        if (_refused)
-        {
-            End(false);
-            return;
-        }
-
-        End(_changed || job.Unchanged || job.IsWritten());
+        // After a dialog only the cell tells: one that warned leaves the formula in it, and a
+        // refused value (validation) is announced as a change and then taken back.
+        End(_refused ? job.IsWritten() : _changed || job.Unchanged || job.IsWritten());
     }
 
     private static void Press(ushort vk) =>
@@ -254,32 +247,6 @@ internal static class ExcelEditCommit
             && FormulaBarNative.ClassOf(h) != FormulaBarNative.ExcelMainClass;
     }
 
-    /// <summary>A dialog's title and what its labels say, or null when it can't be read.</summary>
-    private static string? TextOf(IntPtr dialog)
-    {
-        if (dialog == IntPtr.Zero)
-            return null;
-        var parts = new List<string>();
-        var title = TitleOf(dialog);
-        if (title.Length > 0 && !title.StartsWith("Microsoft Excel", StringComparison.Ordinal))
-            parts.Add(title);
-        if (FormulaBarNative.ClassOf(dialog) == "#32770")
-            EnumChildWindows(dialog, (h, _) =>
-            {
-                if (FormulaBarNative.ClassOf(h) == "Static" && TitleOf(h) is { Length: > 3 } text)
-                    parts.Add(text);
-                return true;
-            }, IntPtr.Zero);
-        return parts.Count == 0 ? null : string.Join(" ", parts);
-    }
-
-    private static string TitleOf(IntPtr window)
-    {
-        var sb = new StringBuilder(1024);
-        GetWindowText(window, sb, sb.Capacity);
-        return sb.ToString().Trim();
-    }
-
     private const uint WmClose = 0x0010;
     private const uint WmCommand = 0x0111;
     private const int IdNo = 7;
@@ -304,11 +271,5 @@ internal static class ExcelEditCommit
     private static extern bool EnumThreadWindows(uint thread, EnumProc proc, IntPtr param);
 
     [DllImport("user32.dll")]
-    private static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr param);
-
-    [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
 }
