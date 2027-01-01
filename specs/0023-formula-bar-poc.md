@@ -125,6 +125,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Alt+Enter | new line, always |
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference |
+| Editing | Ctrl+Shift+O | options |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -225,9 +226,16 @@ add-in's function, or a `#VALUE!` that a cell might show as `#CALC!`. The rest g
 under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and the same request again
 within 5 s goes ahead; with nothing to undo it doesn't ask.
 
+### Cells it covers (option `show-for`)
+
+With `formulas`, the overlay is there for formula cells and on `=`. A number, text or empty cell
+shows Excel's own bar, and F2 is Excel's. A cell filled by a spill shows its anchor's formula in grey
+and can't be edited; a legacy array formula is Excel's. The active cell is read by a timer message,
+which Windows delivers last, so a held arrow key doesn't wait for it.
+
 ### Options
 
 `FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three
 presets: **Minimal** (Excel's own bar, with colours), **Standard** and **Everything**. The options
-window is built from that list. `settings.json` keeps the preset and only what differs from it. A
+window (Ctrl+Shift+O, the gear, or right-click) is built from that list. `settings.json` keeps the preset and only what differs from it. A
 change applies at once.

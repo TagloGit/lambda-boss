@@ -16,8 +16,13 @@ internal sealed class FormulaColorizer : DocumentColorizingTransformer
     private TextDocument? _document;
     private IReadOnlyList<FormulaSpan> _spans = Array.Empty<FormulaSpan>();
 
+    /// <summary>Off: everything in the editor's own colour.</summary>
+    public bool Enabled { get; set; } = true;
+
     protected override void ColorizeLine(DocumentLine line)
     {
+        if (!Enabled)
+            return;
         var document = CurrentContext.Document;
         var version = document.Version;
         if (!ReferenceEquals(document, _document) || version is null || !ReferenceEquals(version, _version))

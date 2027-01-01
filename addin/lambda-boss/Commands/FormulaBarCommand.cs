@@ -40,6 +40,14 @@ internal static class FormulaBarCommand
     /// <summary>The cell a pointing drag started on, and the last reference it typed (main thread).</summary>
     private static object? _anchor;
 
+    /// <summary>How the overlay treats the active cell, as last read (main thread).</summary>
+    private static CellView _view = CellView.Excels;
+
+    /// <summary>A read of the active cell is waiting for Excel to have a moment (main thread).</summary>
+    private static UIntPtr _readTimer;
+
+    private static TimerProc? _readProc; // kept alive while the timer runs
+
     private static string? _lastPointed;
 
     /// <summary>What was selected when the edit began: Ctrl+Enter writes into all of it (main thread).</summary>
@@ -126,6 +134,7 @@ internal static class FormulaBarCommand
                 }));
             });
 
+            FormulaBarOptions.Changed += OnOptionsChanged;
             ReadActiveCell();
             Logger.Info("FormulaBar: started");
         }
@@ -145,6 +154,8 @@ internal static class FormulaBarCommand
         if (!_started)
             return;
         _started = false;
+        FormulaBarOptions.Changed -= OnOptionsChanged;
+        StopReadTimer();
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
         ExcelEditCommit.Abandon();
@@ -277,7 +288,7 @@ internal static class FormulaBarCommand
                 return;
             }
 
-            ReadActiveCell();
+            ReadSoon();
         }
         catch (Exception ex)
         {
@@ -294,7 +305,7 @@ internal static class FormulaBarCommand
             return;
         try
         {
-            ReadActiveCell();
+            ReadSoon();
         }
         catch (Exception ex)
         {
@@ -357,7 +368,7 @@ internal static class FormulaBarCommand
         {
             var hwnd = new IntPtr(_app!.Hwnd);
             Post(o => o.SetExcelWindow(hwnd));
-            ReadActiveCell();
+            ReadSoon();
         }
         catch (Exception ex)
         {
@@ -365,10 +376,49 @@ internal static class FormulaBarCommand
         }
     }
 
+    /// <summary>
+    ///     Reads the active cell once Excel's queue is empty: a timer message comes last, so a held
+    ///     arrow key moves at Excel's own speed and only the cells it rests on are read. Main thread.
+    /// </summary>
+    private static void ReadSoon()
+    {
+        if (_readTimer != UIntPtr.Zero)
+            return;
+        _readProc ??= OnReadTimer;
+        _readTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, 10, _readProc);
+        if (_readTimer == UIntPtr.Zero)
+            ReadActiveCell();
+    }
+
+    private static void OnReadTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        StopReadTimer();
+        // Typing began: the change that ends it reads the cell.
+        if (!FormulaBarOverlay.EditingAnyThread && !ExcelEditCommit.IsRunning && FormulaBarKeyHook.IsExcelReady())
+            ReadActiveCell();
+    }
+
+    private static void StopReadTimer()
+    {
+        if (_readTimer != UIntPtr.Zero)
+            KillTimer(IntPtr.Zero, _readTimer);
+        _readTimer = UIntPtr.Zero;
+    }
+
+    /// <summary>An option changed: which cells are covered may have. Any thread.</summary>
+    private static void OnOptionsChanged() =>
+        ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            if (_started && ExcelGate.Allows("the options") && !FormulaBarOverlay.EditingAnyThread)
+                ReadActiveCell();
+        });
+
     /// <summary>Reads the active cell's formula (a constant's text) and shows it. Main thread.</summary>
     private static void ReadActiveCell()
     {
+        StopReadTimer();
         SourceCell? source = null;
+        var view = CellView.Excels;
         var text = "";
         string? error = null;
         // Released here: read on every selection change, they'd pile up for the finalizer.
@@ -386,8 +436,13 @@ internal static class FormulaBarCommand
                 dynamic ws = wsObject;
                 bookObject = (object)ws.Parent;
                 source = new SourceCell((string)((dynamic)bookObject).Name, (string)ws.Name, (string)cell.Address(false, false));
-                text = CellText(cell);
-                if ((bool)cell.HasFormula)
+                var hasFormula = (bool)cell.HasFormula;
+                var spills = cell.HasSpill is true;
+                var spilled = spills && !hasFormula;
+                view = CellViews.Of(hasFormula, spilled, !spills && cell.HasArray is true,
+                    FormulaBarOptions.Is(FormulaBarOptions.ShowFor, "all"));
+                text = spilled ? AnchorText(cell) : CellText(cell);
+                if (hasFormula)
                     error = ErrorOf((object?)cell.Value2);
             }
         }
@@ -403,11 +458,27 @@ internal static class FormulaBarCommand
             HiddenSheetEvaluator.Release(cellObject);
         }
 
+        _view = view;
         Post(o =>
         {
-            o.ShowCell(source, text);
+            o.ShowCell(source, text, view);
             Results?.SetCellError(source, error);
         });
+    }
+
+    /// <summary>The formula whose spill fills this cell.</summary>
+    private static string AnchorText(dynamic cell)
+    {
+        object? anchor = null;
+        try
+        {
+            anchor = (object?)cell.SpillParent;
+            return anchor is null ? CellText(cell) : CellText((dynamic)anchor);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(anchor);
+        }
     }
 
     /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
@@ -445,8 +516,13 @@ internal static class FormulaBarCommand
 
     private static bool OnOverlayKey(OverlayKey key)
     {
+        if (_readTimer != UIntPtr.Zero)
+            ReadActiveCell(); // F2 straight after a move: on the cell it moved to
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
+            return false; // Excel's own F2
+        PlaceEdit();
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         Post(o =>
@@ -980,12 +1056,56 @@ internal static class FormulaBarCommand
         {
             _editSelection = null;
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
+            {
                 _editSelection = (source, SelectionAddress());
+                PlaceEdit();
+            }
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/edit selection", ex);
         }
+    }
+
+    /// <summary>Tells the overlay where the active cell is on screen, for editing over it (option <c>place</c>).</summary>
+    private static void PlaceEdit()
+    {
+        if (!FormulaBarOptions.Is(FormulaBarOptions.Place, "cell"))
+            return;
+        PixelRect? at = null;
+        object? cellObject = null;
+        object? windowObject = null;
+        object? paneObject = null;
+        try
+        {
+            dynamic app = _app!;
+            windowObject = (object)app.ActiveWindow;
+            cellObject = (object)app.ActiveCell;
+            dynamic window = windowObject;
+            dynamic cell = cellObject;
+            if (InVisibleCells(window, cellObject))
+            {
+                paneObject = (object)window.ActivePane;
+                dynamic pane = paneObject;
+                double left = cell.Left, top = cell.Top, width = cell.Width, height = cell.Height;
+                int x = pane.PointsToScreenPixelsX((int)Math.Round(left)), y = pane.PointsToScreenPixelsY((int)Math.Round(top));
+                int right = pane.PointsToScreenPixelsX((int)Math.Round(left + width)),
+                    bottom = pane.PointsToScreenPixelsY((int)Math.Round(top + height));
+                at = new PixelRect(x, y, right - x, bottom - y);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/place", ex); // edited in the bar instead
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(paneObject);
+            HiddenSheetEvaluator.Release(cellObject);
+            HiddenSheetEvaluator.Release(windowObject);
+        }
+
+        Post(o => o.SetEditPlace(at));
     }
 
     private static string SelectionAddress()
@@ -1057,4 +1177,12 @@ internal static class FormulaBarCommand
                 Logger.Error("FormulaBar/overlay", ex);
             }
         }));
+
+    private delegate void TimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint elapse, TimerProc proc);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
 }

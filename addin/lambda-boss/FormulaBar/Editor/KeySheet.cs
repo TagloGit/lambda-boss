@@ -29,6 +29,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
         new KeyEntry("Editing", "Click or drag on cells", "Type the reference (pointing)"),
         new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
+        new KeyEntry("Editing", "Ctrl+Shift+O", "Options (also the gear, or right-click)"),
         new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
 
         new KeyEntry("Completion list", "Ctrl+Space", "Open the list"),

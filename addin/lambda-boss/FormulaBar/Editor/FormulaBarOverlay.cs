@@ -48,6 +48,7 @@ internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey F
 internal sealed class FormulaBarOverlay : Window
 {
     private const int PollMs = 150;
+    private const double MinCellEditDips = 320;
     private const double ChromeDips = 2 /* border */ + 2 /* editor padding */;
 
     // The floating window's place, kept for the session (also across a switch off and on).
@@ -59,10 +60,15 @@ internal sealed class FormulaBarOverlay : Window
     private readonly Border _frame;
     private readonly TextBlock _status;
     private readonly Button _floatButton;
+    private readonly Button _optionsButton;
     private readonly KeySheetPopup _keySheet;
 
     private IntPtr _xlMain;
     private PixelRect? _lastRect;
+    private PixelRect? _editPlace;
+    private CellView _view = CellView.Excels;
+    private bool _barThere;
+    private OptionsWindow? _options;
     private string _shownText = "";
     private PointedReference? _pointed;
     private bool _committing;
@@ -115,11 +121,19 @@ internal sealed class FormulaBarOverlay : Window
         Editor.TextChanged += (_, _) =>
         {
             UpdateBrackets();
+            UpdateLineNumbers();
             if (IsEditing)
                 RequestLayout();
         };
-        Editor.PreviewMouseLeftButtonDown += (_, _) =>
+        Editor.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            if (!IsEditing && _view == CellView.Spilled)
+            {
+                e.Handled = true;
+                FocusExcel();
+                return;
+            }
+
             // A click enters edit mode; the click itself then places the caret. Ctrl+Click evaluates
             // (FormulaBarResults) without editing.
             if (!IsEditing && !Results.FormulaBarResults.IsCtrlClick())
@@ -149,6 +163,27 @@ internal sealed class FormulaBarOverlay : Window
         AutomationProperties.SetName(_floatButton, "Float or dock");
         AutomationProperties.SetAutomationId(_floatButton, "FloatButton");
 
+        _optionsButton = new Button
+        {
+            Content = "\u2699",
+            FontFamily = new FontFamily("Segoe UI Symbol"),
+            FontSize = 11,
+            Width = 18,
+            Padding = new Thickness(0),
+            Focusable = false,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Foreground = FormulaBarTheme.ButtonForeground,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Hidden,
+            ToolTip = "Formula bar options (Ctrl+Shift+O)"
+        };
+        _optionsButton.Click += (_, _) => OpenOptions();
+        AutomationProperties.SetName(_optionsButton, "Options");
+        AutomationProperties.SetAutomationId(_optionsButton, "OptionsButton");
+        MouseEnter += (_, _) => UpdateOptionsButton();
+        MouseLeave += (_, _) => UpdateOptionsButton();
+
         _status = new TextBlock
         {
             Background = FormulaBarTheme.StatusBackground,
@@ -166,10 +201,12 @@ internal sealed class FormulaBarOverlay : Window
         DockPanel.SetDock(_status, Dock.Bottom);
         DockPanel.SetDock(ExtrasPanel, Dock.Bottom);
         DockPanel.SetDock(_floatButton, Dock.Right);
+        DockPanel.SetDock(_optionsButton, Dock.Right);
         DockPanel.SetDock(SidePanel, Dock.Right);
         dock.Children.Add(_status);
         dock.Children.Add(ExtrasPanel);
         dock.Children.Add(_floatButton);
+        dock.Children.Add(_optionsButton);
         dock.Children.Add(SidePanel);
         dock.Children.Add(Editor);
 
@@ -180,6 +217,7 @@ internal sealed class FormulaBarOverlay : Window
             Child = dock
         };
         Content = _frame;
+        _frame.ContextMenu = BuildMenu();
 
         _keySheet = new KeySheetPopup(Editor);
         PreviewKeyDown += (_, e) =>
@@ -192,8 +230,15 @@ internal sealed class FormulaBarOverlay : Window
                 return;
             }
 
-            // The key sheet: F1 or Ctrl+Shift+/ toggles it, Esc closes it before anything else.
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.O && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                e.Handled = true;
+                OpenOptions();
+                return;
+            }
+
+            // The key sheet: F1 or Ctrl+Shift+/ toggles it, Esc closes it before anything else.
             if (FormulaBarKeys.IsSheetKey(key, Keyboard.Modifiers))
             {
                 e.Handled = true;
@@ -261,6 +306,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The Excel main window the overlay is owned by and docks to.</summary>
     public IntPtr ExcelWindow => _xlMain;
+
+    /// <summary>The looks options were applied (at the start, and after each change).</summary>
+    public event EventHandler? OptionsApplied;
 
     public event EventHandler? EditStarted;
     public event EventHandler? EditEnded;
@@ -338,6 +386,8 @@ internal sealed class FormulaBarOverlay : Window
         // For UI Automation scripts: AutomationElement.FromHandle(hwnd). An owned window is listed
         // under its owner (XLMAIN) in the UIA tree, not as a child of the desktop.
         Logger.Info($"FormulaBar: overlay window 0x{hwnd.ToInt64():X} (\"Formula editor\", owner XLMAIN 0x{xlMain.ToInt64():X})");
+        ApplyOptions();
+        FormulaBarOptions.Changed += OnOptionsChanged;
         _poll.Start();
         Poll();
     }
@@ -345,6 +395,8 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Stops following and closes the window.</summary>
     public void Shutdown()
     {
+        FormulaBarOptions.Changed -= OnOptionsChanged;
+        _options?.Close();
         _keySheet.Close();
         _poll.Stop();
         _editingFlag = false;
@@ -374,11 +426,20 @@ internal sealed class FormulaBarOverlay : Window
 
     // ------------------------------------------------------------ showing (#22)
 
-    /// <summary>Shows a cell's formula read-only. Ignored while editing: then a new selection is pointing.</summary>
-    public void ShowCell(SourceCell? cell, string text)
+    /// <summary>
+    ///     Shows a cell's formula read-only, or steps aside for Excel's own bar. Ignored while
+    ///     editing: then a new selection is pointing.
+    /// </summary>
+    public void ShowCell(SourceCell? cell, string text, CellView view)
     {
         if (IsEditing)
             return;
+        if (view != _view)
+        {
+            _view = view;
+            UpdateColours();
+        }
+
         var changed = cell != Source || text != _shownText;
         Source = cell;
         _shownText = text;
@@ -390,6 +451,9 @@ internal sealed class FormulaBarOverlay : Window
 
         Editor.CaretOffset = 0;
         Editor.ScrollToHome();
+        // At once: waiting for the next look at the bar would show the last cell's formula on this one.
+        if (IsVisible != (IsFloating || view != CellView.Excels))
+            Poll();
         UpdateFlags();
         if (changed)
             SourceChanged?.Invoke(this, EventArgs.Empty);
@@ -403,11 +467,13 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public bool BeginEdit(string? initialText, bool caretAtEnd)
     {
-        if (Source is null)
+        if (Source is null || (!IsEditing && _view == CellView.Spilled && initialText is null))
             return false;
         if (!IsEditing)
         {
             IsEditing = true;
+            UpdateColours();
+            UpdateOptionsButton();
             _pointed = null;
             _committing = false;
             Editor.IsReadOnly = false;
@@ -422,7 +488,12 @@ internal sealed class FormulaBarOverlay : Window
         if (initialText is not null)
             Editor.Document.Text = initialText;
         if (!IsVisible)
+        {
+            _lastRect = null;
+            Poll(); // in its place first
             ShowOverlay();
+        }
+
         Activate();
         Editor.Focus();
         Keyboard.Focus(Editor.TextArea);
@@ -437,7 +508,11 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>The write worked: leave edit mode. Excel has the keyboard, and the cell to show comes next.</summary>
-    public void CommitSucceeded() => EndEdit();
+    public void CommitSucceeded()
+    {
+        _view = CellView.Covered; // stays until the next cell is read, so it doesn't blink
+        EndEdit();
+    }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it.</summary>
     public void CommitFailed(string message)
@@ -552,7 +627,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         var source = Source;
         EndEdit();
-        ShowCell(source, _shownText);
+        ShowCell(source, _shownText, _view);
         if (source is not null)
         {
             KeyGate.Hold();
@@ -579,6 +654,9 @@ internal sealed class FormulaBarOverlay : Window
         _committing = false;
         _pointed = null;
         _refocusWhenMouseUp = false;
+        _editPlace = null;
+        UpdateColours();
+        UpdateOptionsButton();
         Editor.IsReadOnly = true;
         _frame.BorderBrush = FormulaBarTheme.ReadOnlyBorder;
         if (!IsFloating)
@@ -663,6 +741,95 @@ internal sealed class FormulaBarOverlay : Window
         }
     }
 
+    // ------------------------------------------------------------ options
+
+    /// <summary>Where the edited cell is on screen (option <c>place</c> = <c>cell</c>); null: over the bar.</summary>
+    public void SetEditPlace(PixelRect? cell)
+    {
+        _editPlace = cell;
+        if (IsEditing)
+            RequestLayout();
+    }
+
+    /// <summary>Opens the options window, or brings it to the front. The edit goes on.</summary>
+    public void OpenOptions()
+    {
+        if (_options is null)
+        {
+            _options = new OptionsWindow(this);
+            _options.Closed += (_, _) =>
+            {
+                _options = null;
+                if (IsEditing)
+                {
+                    Activate();
+                    Keyboard.Focus(Editor.TextArea);
+                }
+                else
+                {
+                    FocusExcel();
+                }
+            };
+            _options.Show();
+        }
+
+        _options.Activate();
+    }
+
+    private void OnOptionsChanged() => Dispatcher.BeginInvoke(new Action(ApplyOptions));
+
+    /// <summary>Applies the options this window draws; the others are read where they are used.</summary>
+    private void ApplyOptions()
+    {
+        Editor.FontSize = int.Parse(FormulaBarOptions.Get(FormulaBarOptions.FontSize),
+            System.Globalization.CultureInfo.InvariantCulture) * 96.0 / 72.0;
+        Editor.Options.HighlightCurrentLine = FormulaBarOptions.IsOn(FormulaBarOptions.CurrentLine);
+        UpdateLineNumbers();
+        UpdateColours();
+        if (FormulaBarOptions.Is(FormulaBarOptions.Place, "floating") != IsFloating)
+            ToggleFloating();
+        if (!FormulaBarOptions.Is(FormulaBarOptions.Place, "cell"))
+            _editPlace = null;
+        OptionsApplied?.Invoke(this, EventArgs.Empty);
+        RequestLayout();
+    }
+
+    private void UpdateLineNumbers()
+    {
+        var show = FormulaBarOptions.Get(FormulaBarOptions.LineNumbers) switch
+        {
+            "on" => true,
+            "multi" => Editor.Document.LineCount > 1,
+            _ => false
+        };
+        if (Editor.ShowLineNumbers != show)
+            Editor.ShowLineNumbers = show;
+    }
+
+    /// <summary>Another cell's formula in grey; else the syntax colours, when wanted.</summary>
+    private void UpdateColours()
+    {
+        var spilled = !IsEditing && _view == CellView.Spilled;
+        Editor.Foreground = spilled ? FormulaBarTheme.SpilledForeground : FormulaBarTheme.Foreground;
+        _colorizer.Enabled = !spilled && FormulaBarOptions.IsOn(FormulaBarOptions.SyntaxColours);
+        Editor.TextArea.TextView.Redraw();
+    }
+
+    private void UpdateOptionsButton() =>
+        _optionsButton.Visibility = IsEditing || IsMouseOver ? Visibility.Visible : Visibility.Hidden;
+
+    private ContextMenu BuildMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
+            menu.Items.Add(new MenuItem { Command = command, CommandTarget = Editor.TextArea });
+        menu.Items.Add(new Separator());
+        var options = new MenuItem { Header = "Formula bar options\u2026", InputGestureText = "Ctrl+Shift+O" };
+        options.Click += (_, _) => OpenOptions();
+        menu.Items.Add(options);
+        return menu;
+    }
+
     private static bool IsFloatKey(KeyEventArgs e) =>
         (e.Key == Key.System ? e.SystemKey : e.Key) == Key.D
         && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
@@ -694,7 +861,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
-        _canTakeKeysFlag = !IsEditing && Source is not null && IsVisible;
+        _canTakeKeysFlag = !IsEditing && Source is not null && _barThere;
     }
 
     // ------------------------------------------------------------ following the bar
@@ -720,6 +887,7 @@ internal sealed class FormulaBarOverlay : Window
             var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
             if (IsFloating)
             {
+                _barThere = excelShown;
                 if (excelShown)
                     ShowOverlay();
                 else
@@ -731,7 +899,8 @@ internal sealed class FormulaBarOverlay : Window
             var rect = bar != IntPtr.Zero && FormulaBarNative.IsWindowVisible(bar) ? FormulaBarNative.RectOf(bar) : null;
             // Excel editing a cell itself (a double-click, a typed constant): show its own edit line.
             var excelEditing = !IsEditing && FormulaBarKeyHook.ExcelEditingAnyThread;
-            if (!excelShown || excelEditing || rect is not { IsEmpty: false } barRect)
+            _barThere = excelShown && !excelEditing && rect is { IsEmpty: false };
+            if (!_barThere || rect is not { } barRect || (!IsEditing && _view == CellView.Excels))
             {
                 HideByPoll();
                 return;
@@ -741,6 +910,8 @@ internal sealed class FormulaBarOverlay : Window
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             var scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
             var grow = IsEditing || HasExtras();
+            if (IsEditing && _editPlace is { IsEmpty: false } cell)
+                barRect = OverlayGeometry.AtCell(cell, OverlayGeometry.ToPixels(TextWidthDips(), scale), barRect.Left, barRect.Right);
             var target = OverlayGeometry.Docked(barRect, ContentHeightDips(), scale, grow, FormulaBarNative.WorkAreaBottom(hwnd));
             if (_lastRect != target)
             {
@@ -777,6 +948,13 @@ internal sealed class FormulaBarOverlay : Window
 
         var lines = IsEditing ? VisibleLineCount(lineHeight) : 1;
         return OverlayGeometry.ContentHeight(lines, lineHeight, extra);
+    }
+
+    /// <summary>Room for the longest line, the line numbers and the buttons, in DIPs.</summary>
+    private double TextWidthDips()
+    {
+        var longest = Editor.Document.Lines.Max(l => l.Length);
+        return Math.Max(MinCellEditDips, (longest + 4) * Editor.TextArea.TextView.WideSpaceWidth + 90);
     }
 
     /// <summary>The document's lines less those hidden in folded sections.</summary>

@@ -15,6 +15,10 @@ internal static class FormulaBarTheme
 
     public static readonly Brush Background = Frozen(0xFF, 0xFF, 0xFF);
     public static readonly Brush Foreground = Frozen(0x1F, 0x1F, 0x1F);
+
+    /// <summary>A formula that can't be edited here: another cell's spill.</summary>
+    public static readonly Brush SpilledForeground = Frozen(0x9A, 0x9A, 0x9A);
+    public static readonly Brush HelpForeground = Frozen(0x6A, 0x6A, 0x6A);
     public static readonly Brush ReadOnlyBorder = Frozen(0xD4, 0xD4, 0xD4);
     public static readonly Brush EditingBorder = Frozen(0x21, 0x73, 0x46);
     public static readonly Brush LineNumbers = Frozen(0xA0, 0xA0, 0xA0);
