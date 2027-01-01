@@ -420,7 +420,17 @@ internal static partial class FormulaBarCommand
     {
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
-        Post(o => o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true));
+        Post(o =>
+        {
+            try
+            {
+                o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true);
+            }
+            finally
+            {
+                FormulaBarKeyHook.Opened();
+            }
+        });
         return true;
     }
 

@@ -10,8 +10,6 @@ namespace LambdaBoss.FormulaBar.OnSheet;
 /// </summary>
 internal sealed class SheetView : ISheetView, IDisposable
 {
-    private const int XlCellTypeLastCell = 11;
-
     private readonly List<object?> _fetched = new();
     private readonly dynamic _sheet;
     private readonly dynamic _window;
@@ -69,6 +67,8 @@ internal sealed class SheetView : ISheetView, IDisposable
         else
             _window.LargeScroll(Up: 1);
         var after = (int)_window.ScrollRow;
+        if (direction < 0 && after == before && (bool)_window.FreezePanes)
+            return 0; // nothing to scroll to: with frozen panes Excel then stays where it is
         return direction > 0 || after > FirstFree.Row ? Math.Max(1, Math.Abs(after - before)) : full;
     }
 
@@ -81,6 +81,8 @@ internal sealed class SheetView : ISheetView, IDisposable
         else
             _window.LargeScroll(ToLeft: 1);
         var after = (int)_window.ScrollColumn;
+        if (direction < 0 && after == before && (bool)_window.FreezePanes)
+            return 0;
         return direction > 0 || after > FirstFree.Column ? Math.Max(1, Math.Abs(after - before)) : full;
     }
 
@@ -99,8 +101,9 @@ internal sealed class SheetView : ISheetView, IDisposable
     {
         get
         {
-            dynamic last = Keep((object)((dynamic)Keep((object)_sheet.Cells)).SpecialCells(XlCellTypeLastCell));
-            return ((int)last.Row, (int)last.Column);
+            // Not SpecialCells' last cell: that leaves out hidden rows, which Ctrl+End counts.
+            var used = BoxOf((object)Keep((object)_sheet.UsedRange));
+            return (used.Bottom, used.Right);
         }
     }
 

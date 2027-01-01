@@ -99,7 +99,7 @@ internal static partial class FormulaBarCommand
             var at = request.Live && _point is { } p && p.Book == bookName && p.Sheet == sheetName ? p.Block : null;
             if (at is null)
             {
-                // From the edited cell; on another sheet, from that sheet's active cell.
+                // From the edited cell; on another sheet, from the first cell in view, as Excel does.
                 if (bookName == source.Workbook && sheetName == source.Sheet)
                 {
                     var (row, column) = CellNames.Parse(source.Address);
@@ -107,8 +107,8 @@ internal static partial class FormulaBarCommand
                 }
                 else
                 {
-                    dynamic active = view.Keep((object)((dynamic)window).ActiveCell);
-                    at = PointBlock.At((int)active.Row, (int)active.Column);
+                    var seen = view.Visible(view.ScrollPane());
+                    at = PointBlock.At(seen.Top, seen.Left);
                 }
             }
 
@@ -492,7 +492,7 @@ internal static partial class FormulaBarCommand
         _dragCell = (block.CursorRow, block.CursorColumn);
         SetCapture(grid); // the moves keep coming when the pointer leaves the sheet
         _dragTimerProc = OnDragTimer;
-        _dragTimer = SetPointTimer(IntPtr.Zero, UIntPtr.Zero, 60, _dragTimerProc);
+        _dragTimer = SetPointTimer(IntPtr.Zero, UIntPtr.Zero, 40, _dragTimerProc);
     }
 
     private static void EndDrag()
@@ -563,7 +563,7 @@ internal static partial class FormulaBarCommand
                     return;
                 if (scroll)
                 {
-                    view.Scroll(down, right);
+                    view.Scroll(down * 2, right); // about Excel's speed
                     seen = view.Visible(pane);
                 }
 

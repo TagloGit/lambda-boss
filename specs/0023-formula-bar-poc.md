@@ -207,7 +207,7 @@ what the editor does:
 - Typing `=` starts in Enter mode; F2 or a click in the text goes to Edit. Pointing with the mouse
   from Edit mode leaves it in Enter mode.
 - Plain arrows move from the anchor, Shift moves the other corner. `=B11:` then an arrow makes a range.
-- On another sheet the arrows start from its active cell. After any change of sheet Excel names the
+- On another sheet the arrows start from the first cell in view. After any change of sheet Excel names the
   sheet for the rest of the edit, also the formula's own (`=Sheet1!C3`). A tab click writes `Sheet2!`
   at once; Ctrl+PgDn doesn't.
 - **Tables** (Excel's `GenerateTableRefs` option): `Tbl[Qty]`, `Tbl[@Qty]`, and `[@Qty]` or `[Qty]` from

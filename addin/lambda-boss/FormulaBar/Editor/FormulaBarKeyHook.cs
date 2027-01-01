@@ -128,6 +128,17 @@ internal static class FormulaBarKeyHook
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static UIntPtr _timer;
     private static volatile bool _excelEditing;
+    private static volatile bool _opening;
+    private static int _openingSince;
+
+    /// <summary>
+    ///     Any thread: the editor has opened, or wouldn't. Until then the keys after <c>=</c> or F2 are
+    ///     kept for it: it opens on its own thread, slowly the first time, and Excel would take them.
+    /// </summary>
+    public static void Opened() => _opening = false;
+
+    /// <summary>The editor is on its way. Never longer than two seconds, whatever went wrong.</summary>
+    private static bool Opening => _opening && unchecked(Environment.TickCount - _openingSince) < 2000;
 
     /// <summary>
     ///     Any thread: Excel is in its own edit mode (Enter, Edit or Point), as last seen by the timer
@@ -169,6 +180,7 @@ internal static class FormulaBarKeyHook
         _timer = UIntPtr.Zero;
         _timerProc = null;
         _excelEditing = false;
+        _opening = false;
     }
 
     private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
@@ -191,7 +203,7 @@ internal static class FormulaBarKeyHook
         try
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).
-            if (code == 0 && (lParam.ToInt64() & 0x80000000L) == 0 && FormulaBarOverlay.EditingAnyThread
+            if (code == 0 && (lParam.ToInt64() & 0x80000000L) == 0 && (FormulaBarOverlay.EditingAnyThread || Opening)
                 && _forward is { } forward
                 && FormulaBarNative.ClassOf(FormulaBarNative.GetFocus()) == FormulaBarNative.SheetGridClass)
             {
@@ -211,8 +223,14 @@ internal static class FormulaBarKeyHook
             {
                 var key = OverlayKeys.Classify((int)wParam.ToInt64(), IsDown(VkControl), IsDown(VkShift), IsDown(VkMenu),
                     FormulaBarNative.VkKeyScan('='), Options.FormulaBarOptions.Is(Options.FormulaBarOptions.OpenWith, "f2-equals"));
-                if (key != OverlayKey.None && IsReadyOnGrid() && handler(key))
-                    return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                if (key != OverlayKey.None && IsReadyOnGrid())
+                {
+                    _openingSince = Environment.TickCount;
+                    _opening = true; // before the handler: the editor may be open when it returns
+                    if (handler(key))
+                        return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                    _opening = false;
+                }
             }
         }
         catch (Exception ex)
