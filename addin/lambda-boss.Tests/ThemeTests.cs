@@ -92,9 +92,9 @@ public class ThemeTests
     }
 
     [Theory]
-    [InlineData("""{ "Look": 5, "CodeFont": null, "TextSize": {}, "WindowPlace": [1], "Windows": null, "PopupShortcut": "^+K" }""")]
-    [InlineData("""{ "Windows": { "a": null, "b": [-5, 300, 0, 0], "c": [600, 0, 0, 0], "d": ["NaN", 1, 1, 1], "e": [1, 2] }, "PopupShortcut": "^+K" }""")]
-    [InlineData("""{ "Windows": 7, "Density": true, "PopupShortcut": "^+K" }""")]
+    [InlineData("""{ "Look": 5, "CodeFont": null, "TextSize": {}, "WindowPlace": [1], "Windows": null, "PopupOpensOn": "Libraries" }""")]
+    [InlineData("""{ "Windows": { "a": null, "b": [-5, 300, 0, 0], "c": [600, 0, 0, 0], "d": ["NaN", 1, 1, 1], "e": [1, 2] }, "PopupOpensOn": "Libraries" }""")]
+    [InlineData("""{ "Windows": 7, "Density": true, "PopupOpensOn": "Libraries" }""")]
     public void BadLookSettingsReadAsTheDefaultAndKeepTheRest(string json)
     {
         var path = Path.GetTempFileName();
@@ -105,7 +105,7 @@ public class ThemeTests
             settings.LabsSwitchesOn.Add(Labs.LookAndFeel.Id);
             var options = LookOptions.From(settings);
 
-            Assert.Equal("^+K", settings.PopupShortcut);
+            Assert.Equal(PopupOpensOn.Libraries, settings.PopupOpensOn);
             Assert.Empty(settings.Windows);
             Assert.True(options.Look.IsClassic);
             Assert.Equal(LookOptions.DefaultCodeFont, options.CodeFont);
