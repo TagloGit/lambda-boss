@@ -1,0 +1,29 @@
+/*  FUNCTION NAME:      PRIMESTO
+    DESCRIPTION:*//**Lists every prime number up to n.*/
+/*  RETURNS:            array: column of the primes from 2 up to and including n, ascending
+    PARAMETERS:
+        n               (Required) The largest number to consider. One number, up to about 2 million (100,000 takes a fraction of a second); a fraction rounds down. Below 2 there are none: #N/A (COUNT still gives 0).
+    EXAMPLE:            =PRIMESTO(10) -> {2;3;5;7}
+    NOTE:               How many: =COUNT(PRIMESTO(2000)) -> 303. Is x prime: =ISNUMBER(XMATCH(x, PRIMESTO(x)))
+    REVISIONS:          Date        Developer   Description
+                        2026-12-29  Claude      Initial version (lambda-boss#571)
+*/
+PRIMESTO = LAMBDA(
+//  Parameter Declarations
+    [n],
+    LET(
+    //  Check inputs
+        top, INT(@n),
+    //  Procedure: sieve the odd numbers by the primes up to the square root (found the same way)
+        root, INT(SQRT(top)),
+        oddsTo, LAMBDA(k, SEQUENCE(INT((k - 1) / 2), , 3, 2)),
+        sieve, LAMBDA(list, by,
+                  REDUCE(list, by, LAMBDA(acc, d, FILTER(acc, (acc = d) + (MOD(acc, d) > 0))))),
+        divisors, LAMBDA(IF(root < 9, oddsTo(root), sieve(oddsTo(root), oddsTo(INT(SQRT(root)))))),
+        result, IF(top < 2, NA(),
+                IF(top < 3, 2,
+                IF(top < 9, VSTACK(2, oddsTo(top)),
+                    VSTACK(2, sieve(oddsTo(top), divisors()))))),
+        result
+)
+);

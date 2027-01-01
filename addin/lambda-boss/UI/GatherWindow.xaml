@@ -174,7 +174,7 @@
                                                   BorderBrush="#3e3e3e"
                                                   BorderThickness="1"
                                                   Cursor="Hand"
-                                                  ToolTip="Click to flip between input and step" />
+                                                  ToolTip="{Binding RoleToolTip}" />
                                     <TextBlock Grid.Column="2"
                                                Text="{Binding Role}"
                                                FontFamily="Consolas"
@@ -198,7 +198,7 @@
                                              LostFocus="NameTextBox_LostFocus"
                                              PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
                                     <TextBlock Grid.Column="4"
-                                               Text="{Binding Rhs}"
+                                               Text="{Binding RhsLine}"
                                                FontFamily="Consolas"
                                                FontSize="12"
                                                Foreground="{Binding RhsBrush}"
@@ -233,6 +233,13 @@
                        FontSize="12"
                        FontStyle="Italic"
                        Foreground="#9cdcfe"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0"
+                       Visibility="Collapsed" />
+            <!-- #579: why a row couldn't be hardcoded. -->
+            <TextBlock x:Name="ValueNoteText"
+                       FontSize="12"
+                       Foreground="#d7ba7d"
                        TextWrapping="Wrap"
                        Margin="0,4,0,0"
                        Visibility="Collapsed" />

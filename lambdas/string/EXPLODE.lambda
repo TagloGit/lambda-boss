@@ -1,6 +1,6 @@
 /*  FUNCTION NAME:      EXPLODE
     DESCRIPTION:*//**Splits a string into an array of character chunks of a given size, optionally as sliding windows. Grapheme-aware: a multi-codepoint emoji counts as one character and is never split.*/
-/*  RETURNS:            array: column (or row) of character chunks, optionally sliding windows
+/*  RETURNS:            array: column (or row) of character chunks (always text), optionally sliding windows
     PARAMETERS:
         text            (Required) The string to split.
         chunk_size      (Optional) Number of characters per chunk. Default: 1.
@@ -12,6 +12,7 @@
                         2026-08-16  Claude      Add sliding window option
                         2026-08-17  Claude      Grapheme-aware: chunk by \X clusters so multi-codepoint emoji (skin tones, ZWJ, flags, combining marks) are never split
                         2026-11-09  Claude      Help table removed from the formula; its text is the header metadata the argument hints read (#381, #382)
+                        2026-12-31  Claude      A single chunk is text too: EXPLODE(5) gives "5", not the number 5 (#576)
 */
 EXPLODE = LAMBDA(
 //  Parameter Declarations
@@ -35,7 +36,7 @@ EXPLODE = LAMBDA(
                     SEQUENCE(1, _count, 1, _step),
                     SEQUENCE(_count, 1, 1, _step)),
         chunkAt, LAMBDA(s_, TEXTJOIN("", TRUE, IFERROR(INDEX(g_, 1, SEQUENCE(1, _size, s_)), ""))),
-        result, IF(_count = 1, text, MAP(_starts, chunkAt)),
+        result, IF(_count = 1, text&"", MAP(_starts, chunkAt)),
         result
 )
 );

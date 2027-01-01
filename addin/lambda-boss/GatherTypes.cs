@@ -47,9 +47,13 @@ public sealed record CellRef(string Sheet, int Column, int Row, string? External
 
         if (string.Equals(Sheet, hostSheet, StringComparison.OrdinalIgnoreCase))
             return A1Address;
-        if (NeedsQuotes(Sheet))
-            return $"'{EscapeQuotes(Sheet)}'!{A1Address}";
-        return $"{Sheet}!{A1Address}";
+        return $"{QuoteQualifier(Sheet)}!{A1Address}";
+    }
+
+    /// <summary>A sheet name as a formula writes it before <c>!</c>, quoted only if it needs it.</summary>
+    internal static string QuoteQualifier(string name)
+    {
+        return NeedsQuotes(name) ? $"'{EscapeQuotes(name)}'" : name;
     }
 
     public override string ToString()
@@ -116,6 +120,9 @@ public sealed record CellRef(string Sheet, int Column, int Row, string? External
         if (string.IsNullOrEmpty(name))
             return true;
         if (char.IsDigit(name[0]))
+            return true;
+        // Excel refuses =TRUE!A1.
+        if (name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) || name.Equals("FALSE", StringComparison.OrdinalIgnoreCase))
             return true;
         foreach (var c in name)
             if (!char.IsLetterOrDigit(c) && c != '_' && c != '.')
@@ -290,6 +297,10 @@ public sealed record WalkedCell(
 ///     deliberately <em>not</em> a diagnostic and not a refusal: the LET is
 ///     still correct, it reads the live cells, it is just not fully
 ///     self-contained.
+///
+///     #579 adds <see cref="CanHardcode" />: the row can be switched to
+///     <see cref="BindingRole.Value" />. True on cell, range and spill rows with the
+///     gather-next switch on; whether the value can be written is only known once it is read.
 /// </summary>
 public sealed record BindingRow(
     FormulaRef Source,
@@ -299,7 +310,8 @@ public sealed record BindingRow(
     bool IsExpansion = false,
     bool CanToggleRole = false,
     FormulaRef? SliceOf = null,
-    CellRef? StraddlesSpillAnchor = null);
+    CellRef? StraddlesSpillAnchor = null,
+    bool CanHardcode = false);
 
 /// <summary>
 ///     Per-row state passed to <see cref="GatherEngine.Recompute" /> by the
@@ -351,7 +363,13 @@ public sealed record RowState(
 public enum BindingRole
 {
     Input,
-    Step
+    Step,
+
+    /// <summary>
+    ///     The value the cell or range holds now, written into the formula (#579, gather-next).
+    ///     Nothing follows the cell any more, and it isn't a LAMBDA parameter.
+    /// </summary>
+    Value
 }
 
 /// <summary>
@@ -376,7 +394,21 @@ public sealed record GatherResult(
     GatherDiagnostic? Diagnostic = null,
     int WalkedCount = 0,
     int FreeWalkCount = 0,
-    string? Body = null);
+    string? Body = null)
+{
+    /// <summary>
+    ///     Names a row can't take (#578): the workbook's own, and the ones the gathered formulas
+    ///     read or bind. A variable of the same name would hide them and change the result.
+    /// </summary>
+    public IReadOnlyCollection<string> ReservedNames { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    ///     Rows asked to be a <see cref="BindingRole.Value" /> that can't be, and why (#579). A result
+    ///     with one isn't for saving: the dialog gives the row another role and asks again.
+    /// </summary>
+    public IReadOnlyDictionary<FormulaRef, string> ValueProblems { get; init; } =
+        new Dictionary<FormulaRef, string>();
+}
 
 /// <summary>
 ///     Switches for <see cref="GatherEngine" />, passed in rather than read from
@@ -385,9 +417,20 @@ public sealed record GatherResult(
 ///     walked, names come from the nearest label with <c>input_N</c>/<c>step_N</c>
 ///     fallbacks, and the inputs follow the order of the rows passed to
 ///     <see cref="GatherEngine.Recompute" />. Off, the engine is exactly as specs 0005
-///     and 0010 left it.
+///     and 0010 left it. <see cref="Names" /> is what the workbook already names, which no
+///     variable may hide (#578); it applies with the switch on or off.
 /// </summary>
-public sealed record GatherOptions(bool Next = false);
+public sealed record GatherOptions(bool Next = false, TakenNames? Names = null)
+{
+    /// <summary>
+    ///     Reads the values under a row (first cell, rows, columns), so it can be hardcoded (#579).
+    ///     Null: no row offers it.
+    /// </summary>
+    public Func<CellRef, int, int, CellValues>? ReadValues { get; init; }
+
+    /// <summary>The definition of a LAMBDA in the workbook by name, or null. Lets #579 see what a called LAMBDA does with its argument.</summary>
+    public Func<string, string?>? LambdaDefinition { get; init; }
+}
 
 /// <summary>
 ///     What a cell holds, as far as naming needs to know: <see cref="IsEmpty" /> for a

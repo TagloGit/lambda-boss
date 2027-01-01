@@ -106,6 +106,25 @@ A **Lambda name** box at the top of the Gather dialog, empty by default.
 
 On a focused row, **Alt+I** toggles input/step (the existing toggle, where the row allows it).
 
+**Hardcode a row (#579).** Alt+I, or a click on the role, also reaches **value**: the row holds what
+its cell, small range or spill holds now (`pattern, "\d+"` instead of `pattern, B2`), under the same
+name, and the preview shows it. The first press on a formula row does what it always did; the value
+is the second, and the third is back to the start. A row with no formula goes input, value, input.
+A value row isn't a LAMBDA parameter; its value sits inside the body.
+
+- **Exact or refused.** Numbers needing more than Excel's 15 digits are written as two that add up to
+  the same double; text over 255 characters is joined with `&`; a date is its serial number. Refused
+  with the reason: a blank, a rich value (LAMBDA, array in a cell, picture), errors Excel won't take
+  in a formula (`#SPILL!`, `#CALC!`), over 1,000 cells, a formula over 8,192 characters.
+- **Functions that need the cell** (`OFFSET`, `ROW`, the range of a `COUNTIF`, …) and text fed
+  straight to `SUM` and the like, which skip it in a cell but not when written out, are refused by
+  name. `ReferenceNeed` follows the reference through LET names, IF/INDEX/XLOOKUP, MAP and its
+  relatives, and the workbook's LAMBDAs.
+- **Check on Save.** The LET is tried in the start cell and its result compared with the original's.
+  If it differs the original goes back and a message says so; if the original itself changes each
+  time (RAND, NOW) the value is written and a message says it couldn't be checked.
+  This covers what the check above can't see, such as an add-in's function.
+
 ### 5. Write the result further right (issue #470)
 
 Tim, 13 Nov: "sometimes you want to put it in a different cell, just in case something goes

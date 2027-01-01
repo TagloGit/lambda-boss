@@ -166,6 +166,8 @@ internal sealed class FormulaScopes
     private readonly List<ScopeBinding> _bindings = new();
     private readonly List<NameUse> _uses = new();
     private readonly HashSet<int> _qualifiedRangeEnds = new();
+    private readonly List<string> _bareColumns = new();
+    private readonly List<string> _bareFunctions = new();
 
     private FormulaScopes(string formula, FormulaAst ast)
     {
@@ -185,6 +187,12 @@ internal sealed class FormulaScopes
 
     /// <summary>The uses that read a defined name.</summary>
     public IEnumerable<NameUse> FreeUses => _uses.Where(u => u.IsFree);
+
+    /// <summary>The columns read as <c>B</c> in <c>B:B</c>, on the formula's own sheet: a binding <c>b</c> around them would win.</summary>
+    public IReadOnlyList<string> BareColumns => _bareColumns;
+
+    /// <summary>The built-ins passed by name to a helper (<c>BYROW(r, SUM)</c>).</summary>
+    public IReadOnlyList<string> BareFunctions => _bareFunctions;
 
     /// <summary>
     ///     Where a name is written as the right end of a qualified range (<c>foo</c> in
@@ -296,7 +304,11 @@ internal sealed class FormulaScopes
                         && arg is LeafNode { TokenType: FormulaTokenType.Name } bare
                         && ExcelFunctions.IsNative(bare.Text)
                         && Resolve(bare.Text, isCall: false, env, out _) == null)
+                    {
+                        _bareFunctions.Add(bare.Text);
                         continue;
+                    }
+
                     Visit(arg, env, callContext, depth, inRange: false);
                 }
 
@@ -450,7 +462,11 @@ internal sealed class FormulaScopes
         {
             if (IsBoolean(name) || LetToLambdaBuilder.IsGridCell(name)) return;
             // A bare column in A:A is a reference, not a name.
-            if (inRange && IsColumn(name)) return;
+            if (inRange && IsColumn(name))
+            {
+                _bareColumns.Add(name);
+                return;
+            }
         }
 
         _uses.Add(new NameUse(token, name, nameStart, isCall, null, binding, ToList(env)));
