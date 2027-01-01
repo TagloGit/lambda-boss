@@ -7,10 +7,10 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e"
+        Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="12">
+    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -22,47 +22,47 @@
 
         <TextBlock Grid.Row="0"
                    Text="Original formula"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,0,0,4" />
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
         <TextBox x:Name="OriginalFormulaText"
                  Grid.Row="1"
                  IsReadOnly="True"
                  IsReadOnlyCaretVisible="False"
-                 Padding="6,4"
-                 FontSize="12"
-                 FontFamily="Consolas"
-                 Background="#2d2d2d"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Padding="{DynamicResource Lb.Pad.Field}"
+                 FontSize="{DynamicResource Lb.Size.Note}"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 Background="{DynamicResource Lb.Field}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.FieldBorder}"
                  BorderThickness="1"
                  TextWrapping="Wrap"
                  AcceptsReturn="True"
                  VerticalScrollBarVisibility="Auto"
                  MaxHeight="80" />
 
-        <DockPanel Grid.Row="2" Margin="0,12,0,4">
+        <DockPanel Grid.Row="2" Margin="{DynamicResource Lb.Gap.Heading}">
             <CheckBox x:Name="SelectAllCheck"
                       DockPanel.Dock="Right"
                       Content="Include all"
                       IsThreeState="True"
                       VerticalAlignment="Center"
-                      Foreground="#cccccc"
+                      Foreground="{DynamicResource Lb.Text}"
                       Cursor="Hand"
                       Click="SelectAllCheck_Click"
                       ToolTip="Include every step, or inline every step at once (collapse back to a nested formula)" />
             <TextBlock Text="Steps"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
+                       Foreground="{DynamicResource Lb.Heading}"
                        VerticalAlignment="Center" />
         </DockPanel>
 
         <Border Grid.Row="3"
-                Background="#252526"
-                BorderBrush="#3e3e3e"
+                Background="{DynamicResource Lb.Surface}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
                 MaxHeight="260">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -70,7 +70,7 @@
                     <ItemsControl x:Name="StepsList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <DockPanel Margin="4,3">
+                                <DockPanel Margin="{DynamicResource Lb.Pad.Row}">
                                     <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                                     <CheckBox DockPanel.Dock="Left"
                                               IsChecked="{Binding Include, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -82,29 +82,29 @@
                                              Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                              IsEnabled="{Binding Include}"
                                              Width="140"
-                                             Padding="4,2"
-                                             FontFamily="Consolas"
-                                             FontSize="13"
-                                             Background="#1e1e1e"
+                                             Padding="{DynamicResource Lb.Pad.FieldRow}"
+                                             FontFamily="{DynamicResource Lb.CodeFont}"
+                                             FontSize="{DynamicResource Lb.Size.Body}"
+                                             Background="{DynamicResource Lb.FieldInset}"
                                              Foreground="{Binding NameBrush}"
-                                             CaretBrush="#cccccc"
+                                             CaretBrush="{DynamicResource Lb.Text}"
                                              BorderBrush="{Binding NameBorderBrush}"
                                              BorderThickness="1"
                                              GotFocus="NameTextBox_GotFocus"
                                              PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
                                     <TextBlock DockPanel.Dock="Right"
                                                Text="{Binding BadgeText}"
-                                               Foreground="#9cdcfe"
-                                               FontFamily="Consolas"
-                                               FontSize="11"
+                                               Foreground="{DynamicResource Lb.Hint}"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Small}"
                                                FontStyle="Italic"
                                                VerticalAlignment="Center"
                                                Margin="8,0,0,0"
                                                ToolTip="The AST node this step was extracted from" />
                                     <TextBlock Text="{Binding Rhs}"
                                                Foreground="{Binding RhsBrush}"
-                                               FontFamily="Consolas"
-                                               FontSize="12"
+                                               FontFamily="{DynamicResource Lb.CodeFont}"
+                                               FontSize="{DynamicResource Lb.Size.Note}"
                                                VerticalAlignment="Center"
                                                Margin="8,0,0,0"
                                                TextTrimming="CharacterEllipsis"
@@ -117,8 +117,8 @@
 
                     <TextBlock x:Name="NoStepsText"
                                Text="Nothing to unnest — this formula has no nested function calls or operator expressions."
-                               Foreground="#808080"
-                               FontSize="12"
+                               Foreground="{DynamicResource Lb.Muted}"
+                               FontSize="{DynamicResource Lb.Size.Note}"
                                FontStyle="Italic"
                                TextWrapping="Wrap"
                                Margin="6,8"
@@ -127,27 +127,27 @@
             </ScrollViewer>
         </Border>
 
-        <Grid Grid.Row="4" Margin="0,12,0,0">
+        <Grid Grid.Row="4" Margin="{DynamicResource Lb.Gap.Block}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0"
                        Text="Preview"
-                       FontSize="13"
+                       FontSize="{DynamicResource Lb.Size.Body}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
-                       Margin="0,0,0,4" />
+                       Foreground="{DynamicResource Lb.Heading}"
+                       Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
             <TextBox x:Name="PreviewText"
                      Grid.Row="1"
                      IsReadOnly="True"
                      IsReadOnlyCaretVisible="False"
-                     Padding="6,4"
-                     FontSize="12"
-                     FontFamily="Consolas"
-                     Background="#252526"
-                     Foreground="#cccccc"
-                     BorderBrush="#3e3e3e"
+                     Padding="{DynamicResource Lb.Pad.Field}"
+                     FontSize="{DynamicResource Lb.Size.Note}"
+                     FontFamily="{DynamicResource Lb.CodeFont}"
+                     Background="{DynamicResource Lb.Surface}"
+                     Foreground="{DynamicResource Lb.Text}"
+                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                      BorderThickness="1"
                      TextWrapping="NoWrap"
                      AcceptsReturn="True"
@@ -155,30 +155,30 @@
                      HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <DockPanel Grid.Row="5" Margin="0,12,0,0">
+        <DockPanel Grid.Row="5" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Margin="6,0,0,0"
                     Background="Transparent"
-                    Foreground="#cccccc"
-                    BorderBrush="#3e3e3e"
+                    Foreground="{DynamicResource Lb.Text}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     Cursor="Hand"
                     Click="CancelButton_Click" />
             <Button x:Name="SaveButton"
                     DockPanel.Dock="Right"
                     Content="Save"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Cursor="Hand"
-                    Background="#0e639c"
-                    Foreground="#ffffff"
+                    Background="{DynamicResource Lb.Accent}"
+                    Foreground="{DynamicResource Lb.OnAccent}"
                     BorderThickness="0"
                     Click="SaveButton_Click" />
             <TextBlock x:Name="StatusText"
-                       Foreground="#808080"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        VerticalAlignment="Center" />
         </DockPanel>
     </Grid>

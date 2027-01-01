@@ -7,6 +7,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>
@@ -58,6 +60,7 @@ public partial class RefactorToLetWindow
         RefactorResult initial,
         Func<IReadOnlyList<RefactorRowState>, RefactorResult> recompute)
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         _result = initial;
         _recompute = recompute;
@@ -86,6 +89,9 @@ public partial class RefactorToLetWindow
         DialogResult = true;
         Close();
     }
+
+    // The rows take their brushes from code, so they are asked for them again.
+    private void OnThemeChanged() => InputsList.Items.Refresh();
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
@@ -447,20 +453,15 @@ public partial class RefactorToLetWindow
 /// </summary>
 public class RefactorInputRowVm : INotifyPropertyChanged
 {
-    private static readonly Brush ActiveNameBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#dcdcaa"));
+    private static Brush ActiveNameBrush => Theme.Brush(ThemeKeys.Name);
 
-    private static readonly Brush ActiveRhsBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#cccccc"));
+    private static Brush ActiveRhsBrush => Theme.Brush(ThemeKeys.Text);
 
-    private static readonly Brush MutedBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6a6a6a"));
+    private static Brush MutedBrush => Theme.Brush(ThemeKeys.Off);
 
-    private static readonly Brush InvalidNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush InvalidNameBorderBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush DefaultNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3e3e3e"));
+    private static Brush DefaultNameBorderBrush => Theme.Brush(ThemeKeys.FieldBorder);
 
     private bool _include = true;
     private bool _isNameValid = true;

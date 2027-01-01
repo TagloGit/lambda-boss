@@ -8,14 +8,14 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e"
+        Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </Window.Resources>
 
-    <Grid Margin="12">
+    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -29,41 +29,41 @@
 
         <TextBlock Grid.Row="0"
                    Text="Lambda name"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,0,0,4" />
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
         <TextBox x:Name="LambdaNameBox"
                  Grid.Row="1"
-                 Padding="6,4"
-                 FontSize="14"
-                 FontFamily="Consolas"
-                 Background="#2d2d2d"
-                 Foreground="#cccccc"
-                 CaretBrush="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Padding="{DynamicResource Lb.Pad.Field}"
+                 FontSize="{DynamicResource Lb.Size.Input}"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 Background="{DynamicResource Lb.Field}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 CaretBrush="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.FieldBorder}"
                  BorderThickness="1"
                  TextChanged="LambdaNameBox_TextChanged" />
 
         <TextBlock x:Name="NameErrorText"
                    Grid.Row="2"
                    Margin="0,4,0,0"
-                   Foreground="#e74856"
-                   FontSize="11"
+                   Foreground="{DynamicResource Lb.Error}"
+                   FontSize="{DynamicResource Lb.Size.Small}"
                    Visibility="Collapsed" />
 
         <TextBlock Grid.Row="3"
                    Text="Inputs"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
+                   Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,16,0,4" />
 
         <ScrollViewer Grid.Row="4"
                       VerticalScrollBarVisibility="Auto"
-                      Background="#252526"
-                      BorderBrush="#3e3e3e"
+                      Background="{DynamicResource Lb.Surface}"
+                      BorderBrush="{DynamicResource Lb.Border}"
                       BorderThickness="1"
                       Padding="4">
             <ItemsControl x:Name="InputsList"
@@ -73,7 +73,7 @@
                           dd:DragDrop.UseDefaultEffectDataTemplate="True">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <DockPanel Margin="4,3"
+                        <DockPanel Margin="{DynamicResource Lb.Pad.Row}"
                                    PreviewKeyDown="InputRow_PreviewKeyDown">
                             <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                             <Border DockPanel.Dock="Left"
@@ -84,8 +84,8 @@
                                     Visibility="{Binding Keep, Converter={StaticResource BoolToVis}}"
                                     ToolTip="Drag to reorder (or Alt+Up / Alt+Down)">
                                 <TextBlock Text="&#x22EE;&#x22EE;"
-                                           Foreground="#808080"
-                                           FontSize="14"
+                                           Foreground="{DynamicResource Lb.Muted}"
+                                           FontSize="{DynamicResource Lb.Size.Input}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
                                            IsHitTestVisible="False" />
@@ -101,31 +101,31 @@
                                       Content="Optional"
                                       IsChecked="{Binding IsOptional, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                       IsEnabled="{Binding Keep}"
-                                      Foreground="#cccccc"
+                                      Foreground="{DynamicResource Lb.Text}"
                                       VerticalAlignment="Center"
                                       Margin="0,0,8,0"
                                       ToolTip="Caller may omit this argument; edit the default it falls back to" />
                             <Border DockPanel.Dock="Left"
                                     Visibility="{Binding ShowBadge, Converter={StaticResource BoolToVis}}"
-                                    Background="#0e639c"
-                                    CornerRadius="3"
+                                    Background="{DynamicResource Lb.Accent}"
+                                    CornerRadius="{DynamicResource Lb.Radius.Badge}"
                                     Padding="5,1"
                                     Margin="0,0,8,0"
                                     VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Badge}"
-                                           Foreground="#ffffff"
-                                           FontSize="11" />
+                                           Foreground="{DynamicResource Lb.OnAccent}"
+                                           FontSize="{DynamicResource Lb.Size.Small}" />
                             </Border>
                             <Button DockPanel.Dock="Right"
                                     dd:DragDrop.DragSourceIgnore="True"
                                     Visibility="{Binding CanTakeInputBadge, Converter={StaticResource BoolToVis}}"
                                     Content="make input"
-                                    FontSize="11"
+                                    FontSize="{DynamicResource Lb.Size.Small}"
                                     Padding="5,0"
                                     Margin="8,0,0,0"
                                     Background="Transparent"
-                                    Foreground="#cccccc"
-                                    BorderBrush="#3e3e3e"
+                                    Foreground="{DynamicResource Lb.Text}"
+                                    BorderBrush="{DynamicResource Lb.Border}"
                                     BorderThickness="1"
                                     VerticalAlignment="Center"
                                     Click="MakeInput_Click"
@@ -134,9 +134,9 @@
                                        Text="{Binding RhsPreview}"
                                        MaxWidth="{Binding RhsPreviewMaxWidth}"
                                        Visibility="{Binding ShowRhsPreview, Converter={StaticResource BoolToVis}}"
-                                       Foreground="#808080"
-                                       FontFamily="Consolas"
-                                       FontSize="12"
+                                       Foreground="{DynamicResource Lb.Muted}"
+                                       FontFamily="{DynamicResource Lb.CodeFont}"
+                                       FontSize="{DynamicResource Lb.Size.Note}"
                                        VerticalAlignment="Center"
                                        Margin="8,0,0,0"
                                        TextTrimming="CharacterEllipsis"
@@ -146,13 +146,13 @@
                                      Visibility="{Binding IsOptional, Converter={StaticResource BoolToVis}}"
                                      Text="{Binding DefaultExpression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      Width="170"
-                                     Padding="4,2"
-                                     FontFamily="Consolas"
-                                     FontSize="12"
-                                     Background="#2d2d2d"
-                                     Foreground="#cccccc"
-                                     CaretBrush="#cccccc"
-                                     BorderBrush="#3e3e3e"
+                                     Padding="{DynamicResource Lb.Pad.FieldRow}"
+                                     FontFamily="{DynamicResource Lb.CodeFont}"
+                                     FontSize="{DynamicResource Lb.Size.Note}"
+                                     Background="{DynamicResource Lb.Field}"
+                                     Foreground="{DynamicResource Lb.Text}"
+                                     CaretBrush="{DynamicResource Lb.Text}"
+                                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                                      BorderThickness="1"
                                      VerticalAlignment="Center"
                                      Margin="8,0,0,0"
@@ -160,13 +160,13 @@
                             <TextBox dd:DragDrop.DragSourceIgnore="True"
                                      Text="{Binding ParamName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                      IsEnabled="{Binding Keep}"
-                                     Padding="4,2"
-                                     FontFamily="Consolas"
-                                     FontSize="13"
-                                     Background="#2d2d2d"
-                                     Foreground="#cccccc"
-                                     CaretBrush="#cccccc"
-                                     BorderBrush="#3e3e3e"
+                                     Padding="{DynamicResource Lb.Pad.FieldRow}"
+                                     FontFamily="{DynamicResource Lb.CodeFont}"
+                                     FontSize="{DynamicResource Lb.Size.Body}"
+                                     Background="{DynamicResource Lb.Field}"
+                                     Foreground="{DynamicResource Lb.Text}"
+                                     CaretBrush="{DynamicResource Lb.Text}"
+                                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                                      BorderThickness="1" />
                             <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                         </DockPanel>
@@ -177,85 +177,85 @@
 
         <TextBlock x:Name="OptionalWarningText"
                    Grid.Row="5"
-                   Margin="0,8,0,0"
-                   Foreground="#d7ba7d"
-                   FontSize="11"
+                   Margin="{DynamicResource Lb.Gap.BlockSmall}"
+                   Foreground="{DynamicResource Lb.Warning}"
+                   FontSize="{DynamicResource Lb.Size.Small}"
                    TextWrapping="Wrap"
                    Visibility="Collapsed"
                    Text="Cell references in optional defaults and hardcoded inputs are made absolute (e.g. $A$1) so the LAMBDA resolves them the same regardless of where it's called from." />
 
         <StackPanel x:Name="FoldPanel"
                     Grid.Row="6"
-                    Margin="0,8,0,0"
+                    Margin="{DynamicResource Lb.Gap.BlockSmall}"
                     Visibility="Collapsed">
             <Label Content="_Fold"
                    Target="{Binding ElementName=FoldBox}"
                    Padding="0"
-                   FontSize="13"
+                   FontSize="{DynamicResource Lb.Size.Body}"
                    FontWeight="Bold"
-                   Foreground="#dcdcaa"
+                   Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,0,0,4" />
             <TextBox x:Name="FoldBox"
-                     Padding="6,4"
-                     FontSize="13"
-                     FontFamily="Consolas"
-                     Background="#2d2d2d"
-                     Foreground="#cccccc"
-                     CaretBrush="#cccccc"
-                     BorderBrush="#3e3e3e"
+                     Padding="{DynamicResource Lb.Pad.Field}"
+                     FontSize="{DynamicResource Lb.Size.Body}"
+                     FontFamily="{DynamicResource Lb.CodeFont}"
+                     Background="{DynamicResource Lb.Field}"
+                     Foreground="{DynamicResource Lb.Text}"
+                     CaretBrush="{DynamicResource Lb.Text}"
+                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                      BorderThickness="1"
                      GotKeyboardFocus="FoldBox_GotKeyboardFocus"
                      TextChanged="Fold_TextChanged" />
             <DockPanel Margin="0,6,0,0">
                 <TextBlock DockPanel.Dock="Left"
                            Text="Write fold to"
-                           Foreground="#cccccc"
-                           FontSize="12"
+                           Foreground="{DynamicResource Lb.Text}"
+                           FontSize="{DynamicResource Lb.Size.Note}"
                            VerticalAlignment="Center"
                            Margin="0,0,8,0" />
                 <TextBox x:Name="FoldTargetBox"
                          DockPanel.Dock="Left"
                          Width="80"
-                         Padding="4,2"
-                         FontFamily="Consolas"
-                         FontSize="13"
-                         Background="#2d2d2d"
-                         Foreground="#cccccc"
-                         CaretBrush="#cccccc"
-                         BorderBrush="#3e3e3e"
+                         Padding="{DynamicResource Lb.Pad.FieldRow}"
+                         FontFamily="{DynamicResource Lb.CodeFont}"
+                         FontSize="{DynamicResource Lb.Size.Body}"
+                         Background="{DynamicResource Lb.Field}"
+                         Foreground="{DynamicResource Lb.Text}"
+                         CaretBrush="{DynamicResource Lb.Text}"
+                         BorderBrush="{DynamicResource Lb.FieldBorder}"
                          BorderThickness="1"
                          TextChanged="Fold_TextChanged" />
                 <TextBlock x:Name="FoldHintText"
-                           Foreground="#808080"
-                           FontSize="11"
+                           Foreground="{DynamicResource Lb.Muted}"
+                           FontSize="{DynamicResource Lb.Size.Small}"
                            VerticalAlignment="Center"
                            Margin="8,0,0,0" />
             </DockPanel>
         </StackPanel>
 
-        <DockPanel Grid.Row="7" Margin="0,12,0,0">
+        <DockPanel Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Margin="6,0,0,0"
                     Background="Transparent"
-                    Foreground="#cccccc"
-                    BorderBrush="#3e3e3e"
+                    Foreground="{DynamicResource Lb.Text}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     Click="CancelButton_Click" />
             <Button x:Name="SaveButton"
                     DockPanel.Dock="Right"
                     Content="Save"
-                    Padding="16,4"
-                    Background="#0e639c"
-                    Foreground="#ffffff"
+                    Padding="{DynamicResource Lb.Pad.Button}"
+                    Background="{DynamicResource Lb.Accent}"
+                    Foreground="{DynamicResource Lb.OnAccent}"
                     BorderThickness="0"
                     IsEnabled="False"
                     Click="SaveButton_Click" />
             <TextBlock x:Name="StatusText"
-                       Foreground="#808080"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        VerticalAlignment="Center" />
         </DockPanel>
     </Grid>

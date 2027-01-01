@@ -8,6 +8,7 @@ using System.Windows.Threading;
 
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -22,17 +23,14 @@ namespace LambdaBoss.UI;
 /// </summary>
 internal sealed class NameBoxWindow : Window
 {
-    private static readonly Brush Bad = Frozen(Color.FromRgb(0xB0, 0x1E, 0x1E));
-    private static readonly Brush Amber = Frozen(Color.FromRgb(0x9A, 0x5B, 0x00));
-    private static readonly Brush Edge = Frozen(Color.FromRgb(0x21, 0x73, 0x46));
-    private static readonly FontFamily Mono = new("Consolas");
+    private static Brush Bad => Of(ThemeKeys.Error);
+    private static Brush Amber => Of(ThemeKeys.Warning);
+    private static Brush Edge => Of(ThemeKeys.Edge);
+    private static FontFamily Mono => Theme.CodeFont;
 
-    private static SolidColorBrush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
+    private static Brush Of(string key) => Theme.Brush(key, ThemeSurface.Note);
+
+    private static double Size(string key) => Theme.Size(key, ThemeSurface.Note);
 
     private static NameBoxWindow? _current;
 
@@ -53,6 +51,7 @@ internal sealed class NameBoxWindow : Window
     {
         _excelHwnd = excelHwnd;
         _model = model;
+        Theme.Attach(this, ThemeSurface.Note);
         Title = "Lambda Boss — " + model.Header;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -60,30 +59,31 @@ internal sealed class NameBoxWindow : Window
         Width = 380;
         Topmost = true;
         ShowInTaskbar = false;
-        Background = Brushes.White;
+        Background = Of(ThemeKeys.Window);
+        Foreground = Of(ThemeKeys.Text);
         BorderBrush = Edge;
         BorderThickness = new Thickness(1.5);
 
         var root = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
-        _header = new TextBlock { Text = model.Header, Foreground = Brushes.DimGray, FontSize = 11 };
+        _header = new TextBlock { Text = model.Header, Foreground = Of(ThemeKeys.Muted), FontSize = Size(ThemeKeys.SizeSmall) };
         root.Children.Add(_header);
         _name = new TextBox
         {
             Text = model.Seed,
             FontFamily = Mono,
-            FontSize = 15,
+            FontSize = Size(ThemeKeys.SizeInput) + 1,
             Padding = new Thickness(2),
             Margin = new Thickness(0, 2, 0, 4)
         };
         root.Children.Add(_name);
-        _error = Line(Bad, 12);
+        _error = Line(Bad, Size(ThemeKeys.SizeNote));
         root.Children.Add(_error);
-        _reference = Line(Brushes.Black, 13);
+        _reference = Line(Of(ThemeKeys.Text), Size(ThemeKeys.SizeBody));
         _reference.FontFamily = Mono;
         root.Children.Add(_reference);
-        _warning = Line(Amber, 12);
+        _warning = Line(Amber, Size(ThemeKeys.SizeNote));
         root.Children.Add(_warning);
-        _note = Line(Brushes.DimGray, 12);
+        _note = Line(Of(ThemeKeys.Muted), Size(ThemeKeys.SizeNote));
         root.Children.Add(_note);
         _list = new ListBox
         {
@@ -106,7 +106,7 @@ internal sealed class NameBoxWindow : Window
             }
         };
         root.Children.Add(_list);
-        _footer = Line(Brushes.Gray, 11);
+        _footer = Line(Of(ThemeKeys.Faint), Size(ThemeKeys.SizeSmall));
         _footer.Margin = new Thickness(0, 6, 0, 0);
         root.Children.Add(_footer);
         Content = root;
@@ -262,7 +262,7 @@ internal sealed class NameBoxWindow : Window
     {
         var style = new Style(typeof(ListBoxItem));
         var dim = new DataTrigger { Binding = new System.Windows.Data.Binding(nameof(NameBoxListItem.Dim)), Value = true };
-        dim.Setters.Add(new Setter(ForegroundProperty, Brushes.Gray));
+        dim.Setters.Add(new Setter(ForegroundProperty, Of(ThemeKeys.Faint)));
         style.Triggers.Add(dim);
         return style;
     }
