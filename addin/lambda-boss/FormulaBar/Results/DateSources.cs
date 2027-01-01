@@ -36,7 +36,7 @@ internal static class DateSources
     };
 
     private static readonly Regex Reference = new(
-        @"^(?:'(?<q>(?:[^']|'')+)'|(?<p>[^'!\[\]:]+))!(?<a>\$?[A-Za-z]{1,3}\$?\d{1,7}(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?)$",
+        @"^(?:'(?<q>(?:[^']|'')+)'|(?<p>[\w.]+))!(?<a>\$?[A-Za-z]{1,3}\$?\d{1,7}(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?)$",
         RegexOptions.CultureInvariant);
 
     /// <param name="Sheet">The sheet's name.</param>

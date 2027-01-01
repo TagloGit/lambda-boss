@@ -48,7 +48,7 @@ public class TargetLadderTests
 
     [Fact]
     public void AtTheEnd_ShiftGoesInward() =>
-        Assert.Equal("MAX(B1)", Of("=SUM(A1,MAX(B1))|")!.Narrower().Target.Expression);
+        Assert.Equal("SUM(B1)", Of("=A1+SUM(B1)|")!.Narrower().Target.Expression);
 
     [Fact]
     public void ATextThatIsntAPartOfTheFormula_IsEvaluatedAsTheTextItIs()
@@ -115,7 +115,7 @@ public class ValueTextTests
     {
         Assert.Equal("3×1  {2;4;6}", ValueText.Line(Result(new object?[,] { { 2.0 }, { 4.0 }, { 6.0 } })));
         Assert.Equal("\"12\"", ValueText.Line(EvalResult.FromValue2("12", null, 1)));
-        Assert.Equal("3×1  {2;4…", ValueText.Line(Result(new object?[,] { { 2.0 }, { 4.0 }, { 6.0 } }), max: 10));
+        Assert.Equal("3×1  {2;4;…", ValueText.Line(Result(new object?[,] { { 2.0 }, { 4.0 }, { 6.0 } }), max: 10));
         Assert.Equal("1×2  {1 Jan 2027,7}",
             ValueText.Line(Result(new object?[,] { { 46388.0, 7.0 } }), new[] { DateKind.Date, DateKind.None }));
     }
@@ -140,6 +140,7 @@ public class DateSourcesTests
 
     [Theory]
     [InlineData("=Sheet1!B2-Sheet1!B1")]
+    [InlineData("=1+Sheet1!B2")]
     [InlineData("=COUNT(Sheet1!B2)")]
     [InlineData("=SEQUENCE(3)")]
     public void Computed_IsNone(string formula) => Assert.Null(DateSources.Of(formula));

@@ -133,16 +133,18 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Enter | insert an item picked with the arrows that the typed word is a strict prefix of; otherwise close the list and commit |
 | List open | `(` | insert the selected function and its bracket |
 | List open | Esc | close the list only |
-| Results | F9 | a chain link at the caret, else the selection, else the innermost call (read-only too) |
+| Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
+| Results | Shift+F9 | back to the narrower part |
+| Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
-| Results | typing `)` | evaluate the call it closes after 300 ms (`FormulaBarAutoEvaluate`) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`) |
 | Results | Ctrl+Shift+E | error origin |
 | Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
 | Text | Ctrl+D | next occurrence (Esc ends; Backspace/Delete act on all) |
 | Text | Ctrl+Shift+[, Ctrl+Shift+] | fold, unfold at the caret (read-only too) |
 | Text | Ctrl+Shift+Up, Ctrl+Shift+Down | chain, expand |
-| Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last) |
+| Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last), also with `steppers` off |
 | Debugger | Ctrl+Shift+G | panel; docked, it closes when the edit ends and reopens on the next edit |
 | Read-only floating, focused | Enter, F2 / Esc | edit / keyboard back to Excel |
 
@@ -200,6 +202,21 @@ taste decides, both ways exist behind an option.
   1,093 in 95 ms. The same keys typed one by one took 1.3 s and 10.7 s. An unbalanced formula opens
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
+
+### Results on demand
+
+- A value shows only when asked for, and goes by itself: in `near` at the next key, in `card` and
+  `line` at the next edit; `side` keeps the last 8 and greys the ones from before the last edit. All
+  but pins go when the edit ends. `line` has no pins.
+- **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
+  if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
+  the yes to "this would clear Excel's undo list"; F9 twice does. A fold's table is nearly always over
+  255 characters, so opening the debugger asks once.
+- After an evaluation over 300 ms the automatic ones pause, and say so, until a quick one.
+- Numbers show as Excel's General. A date shows as one only if it can be followed back to cells
+  formatted as dates.
+- Replace refuses what can't be typed back: over 8,192 characters, or a text over 255.
+- WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
 
 ### Options
 
