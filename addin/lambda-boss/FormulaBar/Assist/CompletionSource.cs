@@ -371,7 +371,8 @@ internal sealed class CompletionSource
                 var closed = rest < text.Length && text[rest] == ']';
                 if (closed)
                     end = rest;
-                var close = autoBrackets && !closed && insert != "@" ? "]" : "";
+                // Inside two brackets a typed ] could mean either, so it's left to the user, as in Excel.
+                var close = autoBrackets && !closed && insert != "@" && spot.Depth == 1 ? "]" : "";
                 return new CompletionEdit(start, end - start, insert + close, start + insert.Length + close.Length);
             }
         }
@@ -385,7 +386,6 @@ internal sealed class CompletionSource
         if (end < text.Length && text[end] == '(')
             return new CompletionEdit(start, end - start, insert, start + insert.Length + 1);
         var pair = autoBrackets && AutoBrackets.CanCloseBefore(text, end);
-        var noArguments = pair && AssistCatalog.Native(insert) is { MaxArguments: 0 };
-        return new CompletionEdit(start, end - start, insert + (pair ? "()" : "("), start + insert.Length + (noArguments ? 2 : 1));
+        return new CompletionEdit(start, end - start, insert + (pair ? "()" : "("), start + insert.Length + 1);
     }
 }

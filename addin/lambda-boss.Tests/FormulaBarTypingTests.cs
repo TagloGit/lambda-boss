@@ -143,7 +143,7 @@ public class FormulaBarTypingTests
     [InlineData("=XLOxx|(a)", "XLOOKUP", null)]
     [InlineData("=XLO|(a)", "XLOOKUP", "=XLOOKUP(|a)")]
     [InlineData("=SUM(ROU|)", "ROUND", "=SUM(ROUND(|))")]
-    [InlineData("=TODA|", "TODAY", "=TODAY()|")]
+    [InlineData("=TODA|", "TODAY", "=TODAY(|)")]
     [InlineData("=LET(total_cost, 5, to|*2)", "total_cost", "=LET(total_cost, 5, total_cost|*2)")]
     [InlineData("=My|", "My Sheet", "='My Sheet'!|")]
     [InlineData("='My|", "My Sheet", "='My Sheet'!|")]
@@ -152,7 +152,7 @@ public class FormulaBarTypingTests
     [InlineData("=Sales[Am|]", "Amount", "=Sales[Amount|]")]
     [InlineData("=Sales[@Un|", "Unit price", "=Sales[@[Unit price]]|")]
     [InlineData("=Sales[Cost|", "Cost #1", "=Sales[[Cost '#1]]|")]
-    [InlineData("=Sales[[#Headers],[Am|", "Amount", "=Sales[[#Headers],[Amount]|")]
+    [InlineData("=Sales[[#Headers],[Am|", "Amount", "=Sales[[#Headers],[Amount|")]
     [InlineData("=SUM(Sales[|)", "Region", "=SUM(Sales[Region]|)")]
     public void Accept_PutsTheCaretWhereTypingGoesOn(string marked, string item, string? expected)
     {

@@ -73,6 +73,7 @@ internal sealed class FormulaBarAssist
     private CompletionSpot? _spot; // what the open list completes
     private string _spotText = "";
     private (int Start, int Length)? _closedAt; // Esc, or an accept: don't open again for this word
+    private int _afterBracket = -1; // the caret after a column's ] that accepting wrote: typing ] there is done already
     private ScannedCall? _tipCall;
     private bool _showProblems;
     private bool _checkAll;
@@ -124,8 +125,12 @@ internal sealed class FormulaBarAssist
         _editor.PreviewKeyDown += OnPreviewKeyDown;
         _editor.TextArea.TextEntering += (_, e) =>
         {
-            if (!string.IsNullOrEmpty(e.Text))
-                _typed = true;
+            if (string.IsNullOrEmpty(e.Text))
+                return;
+            _typed = true;
+            if (e.Text == "]" && _editor.SelectionLength == 0 && _editor.CaretOffset == _afterBracket)
+                e.Handled = true;
+            _afterBracket = -1;
         };
         overlay.EditStarted += (_, _) => OnEditStarted();
         overlay.EditEnded += (_, _) => OnEditEnded();
@@ -348,6 +353,7 @@ internal sealed class FormulaBarAssist
         // What comes next may have a list of its own (a function's first argument, a column after @),
         // but the word just put in doesn't need one.
         _closedAt = (edit.Start, 1);
+        _afterBracket = spot.Kind == SpotKind.TablePart && edit.Insert.EndsWith("]", StringComparison.Ordinal) ? _editor.CaretOffset : -1;
         _typed = true;
         SchedulePass();
     }
@@ -440,6 +446,7 @@ internal sealed class FormulaBarAssist
         // Markers wait for the next pause again.
         _checkAll = false;
         _showProblems = false;
+        _afterBracket = -1;
         _problemTimer.Stop();
         _openTimer.Stop();
         try
