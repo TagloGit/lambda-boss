@@ -14,6 +14,8 @@ internal enum SignatureSource
 /// <summary>
 ///     What the editor knows about a callable name: its parameters (possibly none known) and how
 ///     many arguments it takes. <see cref="MaxArguments"/> is <see cref="int.MaxValue"/> when unknown.
+///     <see cref="CountsCertain"/> is false when the counts are only read off the parameter names: no
+///     argument is then called missing or extra.
 /// </summary>
 internal sealed record CallSignature(
     string Name,
@@ -21,7 +23,8 @@ internal sealed record CallSignature(
     int RepeatingTail,
     int MinArguments,
     int MaxArguments,
-    SignatureSource Source)
+    SignatureSource Source,
+    bool CountsCertain = true)
 {
     /// <summary>The parameter at 0-based <paramref name="index"/>, repeats named (<c>number3</c>), or null.</summary>
     public FunctionParameter? ParameterAt(int index) =>
@@ -73,6 +76,31 @@ internal sealed class AssistNames
 
     public HashSet<string> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>What each defined name refers to (<c>Sheet1!$A$1:$A$9</c>).</summary>
+    public Dictionary<string, string> Targets { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Name Manager comments of names that have one.</summary>
+    public Dictionary<string, string> Comments { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Each table's columns, in order.</summary>
+    public Dictionary<string, IReadOnlyList<string>> Columns { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The table the edited cell is in (<c>[@col]</c> reads its row), or null.</summary>
+    public string? CurrentTable { get; set; }
+
+    /// <summary>The workbook's sheets, in tab order.</summary>
+    public List<string> Sheets { get; } = new();
+
+    /// <summary>How often the workbook's formulas use each name, to offer the usual ones first. Filled in later.</summary>
+    public IReadOnlyDictionary<string, int> Usage { get; set; } = new Dictionary<string, int>();
+
+    /// <summary>The columns of <paramref name="table" />, or of the edited cell's table when it's empty; null when there's none.</summary>
+    public IReadOnlyList<string>? ColumnsOf(string table)
+    {
+        var name = table.Length > 0 ? table : CurrentTable;
+        return name is not null && Columns.TryGetValue(name, out var columns) ? columns : null;
+    }
+
     /// <summary>
     ///     Builds the snapshot from each name and what it refers to. Excel's own hidden names
     ///     (<c>_xlfn.</c>, <c>_xlpm.</c>, filter databases) are skipped.
@@ -89,7 +117,10 @@ internal sealed class AssistNames
             if (ScopeNames.LambdaDefinition(refersTo ?? "") is { } parameters)
                 result.Lambdas[bare] = parameters;
             else
+            {
                 result.DefinedNames.Add(bare);
+                result.Targets[bare] = (refersTo ?? "").TrimStart('=');
+            }
         }
 
         foreach (var t in tables)
@@ -123,6 +154,16 @@ internal sealed class AssistCatalog
     public IEnumerable<string> LibraryNames => _libraryNames();
 
     public LambdaDoc? LibraryDoc(string name) => _libraryDoc(name);
+
+    /// <summary>
+    ///     What a LAMBDA does, in a line: from its library file (also when loaded under another prefix),
+    ///     else its Name Manager comment; empty when neither says.
+    /// </summary>
+    public string Summary(string name) =>
+        DocOf(name)?.Summary is { Length: > 0 } summary ? summary : Workbook.Comments.TryGetValue(name, out var c) ? c : "";
+
+    /// <summary>The library's documentation for <paramref name="name" />, whatever prefix it's loaded under.</summary>
+    public LambdaDoc? DocOf(string name) => _libraryDoc(name) ?? _libraryDoc(name.Substring(name.LastIndexOf('.') + 1));
 
     /// <summary>True when the whole dotted name is a name in its own right (<c>CEILING.MATH</c>, <c>lb.WRAP</c>).</summary>
     public bool IsKnownName(string name) =>
@@ -199,7 +240,7 @@ internal sealed class AssistCatalog
         var tail = sig?.RepeatingTail ?? 0;
         var min = hasArity ? arity.Min : parameters.Count(p => !p.Optional);
         var max = hasArity ? arity.Max : tail > 0 ? 255 : parameters.Count;
-        return new CallSignature(sig?.Name ?? name.ToUpperInvariant(), parameters, tail, min, max, SignatureSource.Native);
+        return new CallSignature(sig?.Name ?? name.ToUpperInvariant(), parameters, tail, min, max, SignatureSource.Native, hasArity);
     }
 
     private static CallSignature FromLambda(string name, IReadOnlyList<FunctionParameter> ps, SignatureSource source) =>

@@ -2,206 +2,390 @@ using LambdaBoss.FormulaBar.Text;
 
 namespace LambdaBoss.FormulaBar.Assist;
 
-/// <summary>What a completion item is, in the order the list offers them.</summary>
+/// <summary>What a completion item is.</summary>
 internal enum CompletionKind
 {
     LetName,
     LambdaParameter,
+    Value,
     Native,
     WorkbookLambda,
     WorkbookName,
     Table,
-    LibraryLambda
+    Sheet,
+    LibraryLambda,
+    TableColumn,
+    TablePart
 }
 
 /// <summary>
-///     One autocomplete entry (#24). <see cref="Arguments"/> is shown right-aligned;
-///     <see cref="InsertsCall"/> items insert <c>NAME(</c> and leave the caret inside.
+///     One autocomplete entry (#24). <see cref="InsertsCall"/> items insert <c>NAME(</c> and leave the
+///     caret inside. <see cref="Insert"/> is what goes in when it isn't the text shown.
 /// </summary>
 internal sealed record CompletionItem(string Text, CompletionKind Kind, string Arguments, bool InsertsCall)
 {
-    public string Description => Kind switch
+    public string? Insert { get; init; }
+
+    /// <summary>One line about it: a function's arguments, what a name refers to, what a value means.</summary>
+    public string Detail { get; init; } = Arguments;
+
+    /// <summary>What the list calls its kind.</summary>
+    public string KindName => Kind switch
     {
         CompletionKind.LetName => "LET name",
-        CompletionKind.LambdaParameter => "LAMBDA parameter",
-        CompletionKind.Native => "Excel function",
-        CompletionKind.WorkbookLambda => "Workbook LAMBDA",
-        CompletionKind.WorkbookName => "Defined name",
-        CompletionKind.Table => "Table",
-        CompletionKind.LibraryLambda => "Library LAMBDA (may not be loaded in this workbook)",
-        _ => ""
-    } + (Arguments.Length > 0 ? $"\n{Text}({Arguments})" : "");
+        CompletionKind.LambdaParameter => "parameter",
+        CompletionKind.Value => "value",
+        CompletionKind.Native => "function",
+        CompletionKind.WorkbookLambda => "LAMBDA",
+        CompletionKind.WorkbookName => "name",
+        CompletionKind.Table => "table",
+        CompletionKind.Sheet => "sheet",
+        CompletionKind.LibraryLambda => "library, not loaded",
+        CompletionKind.TableColumn => "column",
+        _ => "table part"
+    };
 }
-
-/// <summary>The name being typed at the caret: where it starts and what has been typed.</summary>
-internal readonly record struct CompletionPrefix(int Start, string Text);
 
 /// <summary>
 ///     Accepting a completion: replace <see cref="Length"/> characters at <see cref="Start"/> with
-///     <see cref="Insert"/> and put the caret at <see cref="Caret"/>. <see cref="SwallowParen"/>: a
-///     typed <c>(</c> that triggered it is already there and must not be typed again.
+///     <see cref="Insert"/> and put the caret at <see cref="Caret"/>.
 /// </summary>
-internal readonly record struct CompletionEdit(int Start, int Length, string Insert, int Caret, bool SwallowParen);
+internal readonly record struct CompletionEdit(int Start, int Length, string Insert, int Caret);
 
-/// <summary>The autocomplete list (#24): scope names first, then functions and names. Pure.</summary>
-internal static class CompletionSource
+/// <summary>The autocomplete list (#24): what it offers, in what order, and what accepting does. Pure.</summary>
+internal sealed class CompletionSource
 {
+    /// <summary>Letters typed before the list opens by itself where a new LET name may be being typed.</summary>
+    internal const int MaybeNewNameLetters = 3;
+
     // Natives that read as values, not calls.
     private static readonly HashSet<string> NoBrackets = new(StringComparer.OrdinalIgnoreCase) { "TRUE", "FALSE" };
 
+    // Excel's own names for @ and # in a file, and ones it no longer offers.
+    private static readonly HashSet<string> NotOffered = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ANCHORARRAY", "SINGLE", "CALL", "REGISTER.ID", "ECMA.CEILING", "ISO.CEILING"
+    };
+
+    /// <summary>The functions competitive and everyday formulas use most, offered before rarer ones.</summary>
+    private static readonly HashSet<string> Common = new(
+        ("SUM IF FILTER XLOOKUP LET LAMBDA INDEX SEQUENCE REDUCE SCAN MAP BYROW BYCOL MAKEARRAY TEXTSPLIT TEXTJOIN TEXTBEFORE TEXTAFTER "
+         + "TAKE DROP VSTACK HSTACK UNIQUE SORT SORTBY SUMIFS COUNTIFS SUMPRODUCT COUNT COUNTA COUNTIF SUMIF MAX MIN AVERAGE MOD ROUND INT "
+         + "MID LEFT RIGHT LEN XMATCH MATCH TOCOL TOROW WRAPROWS WRAPCOLS CHOOSECOLS CHOOSEROWS CHOOSE IFERROR IFNA IFS SWITCH AND OR NOT XOR "
+         + "TEXT VALUE FIND SEARCH SUBSTITUTE REPLACE TRIM CONCAT CODE CHAR GROUPBY PIVOTBY ROW ROWS COLUMN COLUMNS ABS REGEXEXTRACT REGEXREPLACE "
+         + "REGEXTEST EXPAND LARGE SMALL RANK.EQ ISNUMBER ISERROR DATE TODAY REPT TRANSPOSE VLOOKUP OFFSET INDIRECT").Split(' '),
+        StringComparer.OrdinalIgnoreCase);
+
+    private readonly AssistCatalog _catalog;
+    private IReadOnlyList<CompletionItem>? _global;
+
+    public CompletionSource(AssistCatalog catalog) => _catalog = catalog;
+
+    /// <summary>A whole name the list could offer starts with <paramref name="run" />, so its dot isn't a chain's.</summary>
+    public bool AnyStartsWith(string run) =>
+        Global.Any(i => i.Text.StartsWith(run, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
-    ///     The name being typed before the caret, or null where nothing should complete (inside a
-    ///     string or other literal, or a run that can't start a name, such as <c>12</c>). A dotted run
-    ///     that isn't a name itself completes after its last dot (<c>A1:A9.FI</c> → <c>FI</c>, dot
-    ///     chaining); <c>CEILING.M</c> completes whole.
+    ///     The items for <paramref name="spot" />, best first. Names starting with what's typed come
+    ///     first: the one spelled so, then the formula's own, then the rest with those this formula and
+    ///     this workbook use, then everyday functions, ahead. Names with a later word starting so, and
+    ///     names containing it, follow.
     /// </summary>
-    public static CompletionPrefix? PrefixAt(FormulaScan scan, int caret, Func<string, bool> isDottedPrefixKnown)
+    public IReadOnlyList<CompletionItem> Match(FormulaScan scan, CompletionSpot spot) => spot.Kind switch
     {
-        var text = scan.Text;
-        if (caret < 0 || caret > text.Length || scan.IsInLiteral(caret))
-            return null;
-        var start = caret;
-        while (start > 0 && FormulaScan.IsNameChar(text[start - 1]))
-            start--;
-        var run = text.Substring(start, caret - start);
-        var dot = run.LastIndexOf('.');
-        if (dot >= 0 && !isDottedPrefixKnown(run))
-        {
-            start += dot + 1;
-            run = run.Substring(dot + 1);
-        }
+        SpotKind.Value => spot.Values!.Where(v => v.Text.StartsWith(spot.Typed, StringComparison.OrdinalIgnoreCase)).Select(Item).ToList(),
+        SpotKind.Sheet => Sheets().Where(s => s.Text.StartsWith(spot.Typed, StringComparison.OrdinalIgnoreCase)).ToList(),
+        SpotKind.TablePart => TableParts(spot),
+        _ => Names(scan, spot)
+    };
 
-        if (run.Length == 0)
-            return new CompletionPrefix(caret, "");
-        if (!(char.IsLetter(run[0]) || run[0] == '_' || run[0] == '\\'))
-            return null;
-        return new CompletionPrefix(start, run);
-    }
+    /// <summary>A fixed value; LAMBDA, among the functions GROUPBY takes, is the one that's called.</summary>
+    private static CompletionItem Item(ArgumentValue v) =>
+        new(v.Text, CompletionKind.Value, "", v.Text == "LAMBDA") { Detail = v.Meaning };
 
-    /// <summary>True when some name the list could offer starts with the dotted run (so it isn't a chain).</summary>
-    public static bool AnyStartsWith(IEnumerable<CompletionItem> items, string run) =>
-        items.Any(i => i.Text.StartsWith(run, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Every name the list offers at the caret, best first, no duplicates.</summary>
-    public static IReadOnlyList<CompletionItem> Build(FormulaScan scan, int caret, AssistCatalog catalog)
+    private List<CompletionItem> Names(FormulaScan scan, CompletionSpot spot)
     {
-        // The user's own names (scope, then the workbook's) are never displaced by a native of the
-        // same name: a defined name "rate" must not complete as RATE(.
+        var typed = spot.Typed;
         var own = new List<CompletionItem>();
-        foreach (var s in ScopeNames.At(scan, caret))
+        foreach (var s in ScopeNames.At(scan, spot.Start + typed.Length))
         {
             var args = s.LambdaParameters is { } lp ? string.Join(", ", lp.Select(p => p.Display)) : "";
             own.Add(new CompletionItem(s.Name, s.Kind == ScopeKind.LetName ? CompletionKind.LetName : CompletionKind.LambdaParameter,
-                args, s.LambdaParameters is not null));
+                args, s.LambdaParameters is not null && !spot.TakesFunction)
+            {
+                Detail = args.Length > 0 ? args : s.Value
+            });
         }
 
-        var scopeCount = own.Count;
-        foreach (var (name, ps) in catalog.Workbook.Lambdas.OrderBy(l => l.Key, StringComparer.OrdinalIgnoreCase))
-            own.Add(new CompletionItem(name, CompletionKind.WorkbookLambda, string.Join(", ", ps.Select(p => p.Display)), true));
-        foreach (var name in catalog.Workbook.DefinedNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
-            own.Add(new CompletionItem(name, CompletionKind.WorkbookName, "", false));
-        foreach (var name in catalog.Workbook.Tables.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
-            own.Add(new CompletionItem(name, CompletionKind.Table, "", false));
-
-        var items = new List<CompletionItem>(own.Count + NativeItems.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ranked = new List<(CompletionItem Item, int Tier, int Group, int Score, int Order)>();
 
-        void Add(CompletionItem item)
+        void Add(IEnumerable<CompletionItem> items, int group)
         {
-            if (seen.Add(item.Text))
-                items.Add(item);
+            foreach (var item in items)
+            {
+                var tier = Tier(item.Text, typed, spot.MaybeNewName || spot.LooksLikeCell);
+                if (tier < 0 || !seen.Add(item.Text))
+                    continue;
+                // One letter is the start of a LET name sooner than all of T( or N(.
+                var exact = (typed.Length > 1 || group < 2) && string.Equals(item.Text, typed, StringComparison.OrdinalIgnoreCase);
+                ranked.Add((item, tier, exact ? -1 : group, group < 2 ? 0 : Score(item, scan, typed), ranked.Count));
+            }
         }
 
-        // Order shown: scope names, natives, workbook names, library LAMBDAs.
-        foreach (var item in own.Take(scopeCount))
-            Add(item);
-        var ownNames = new HashSet<string>(own.Select(i => i.Text), StringComparer.OrdinalIgnoreCase);
-        foreach (var item in NativeItems)
-            if (!ownNames.Contains(item.Text))
-                Add(item);
-        foreach (var item in own.Skip(scopeCount))
-            Add(item);
+        // A name of the user's own hides a function spelled the same: a defined name "rate" isn't RATE(.
+        Add(own, 0);
+        Add(spot.Values?.Select(Item) ?? Array.Empty<CompletionItem>(), 1);
+        if (!spot.LooksLikeCell)
+            Add(Global, 2);
 
-        foreach (var name in catalog.LibraryNames.OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+        return ranked.OrderBy(r => r.Tier).ThenBy(r => r.Group).ThenByDescending(r => r.Score)
+            .ThenBy(r => r.Group < 2 ? r.Order : 0).ThenBy(r => r.Item.Text, StringComparer.OrdinalIgnoreCase)
+            .Select(r => r.Item).ToList();
+    }
+
+    private int Score(CompletionItem item, FormulaScan scan, string typed)
+    {
+        var score = 0;
+        if (scan.WordCounts.TryGetValue(item.Text, out var here))
+            score += 40 + Math.Min(here, 5);
+        if (_catalog.Workbook.Usage.TryGetValue(item.Text, out var n) && n > 0)
+            score += 20 + Math.Min(n, 10);
+        if (item.Kind is CompletionKind.WorkbookLambda or CompletionKind.WorkbookName or CompletionKind.Table)
+            score += 12;
+        else if (item.Kind == CompletionKind.Native && Common.Contains(item.Text))
+            score += 10;
+        else if (item.Kind is CompletionKind.LibraryLambda or CompletionKind.Sheet)
+            score -= 10;
+        return score;
+    }
+
+    /// <summary>
+    ///     How <paramref name="name" /> matches what's typed: 0 starts with it, 1 a later word of it
+    ///     does (<c>unit_cost</c>, <c>array.BIROW</c>, <c>taxRate</c>), 2 contains it (three letters or
+    ///     more), -1 not at all.
+    /// </summary>
+    internal static int Tier(string name, string typed, bool prefixOnly = false)
+    {
+        if (typed.Length == 0 || name.StartsWith(typed, StringComparison.OrdinalIgnoreCase))
+            return 0;
+        if (prefixOnly || typed.Length < 2)
+            return -1;
+        var contained = false;
+        for (var i = name.IndexOf(typed, 1, StringComparison.OrdinalIgnoreCase); i > 0;
+             i = i + 1 < name.Length ? name.IndexOf(typed, i + 1, StringComparison.OrdinalIgnoreCase) : -1)
         {
-            if (seen.Contains(name))
+            if (name[i - 1] is '_' or '.' or ' ' || (char.IsLower(name[i - 1]) && char.IsUpper(name[i])))
+                return 1;
+            contained = true;
+        }
+
+        return contained && typed.Length >= 3 ? 2 : -1;
+    }
+
+    /// <summary>Everything but the formula's own names: the workbook's, the natives, the library's.</summary>
+    private IReadOnlyList<CompletionItem> Global => _global ??= BuildGlobal();
+
+    private List<CompletionItem> BuildGlobal()
+    {
+        var book = _catalog.Workbook;
+        var items = new List<CompletionItem>(1200);
+        foreach (var (name, ps) in book.Lambdas)
+        {
+            var args = string.Join(", ", ps.Select(p => p.Display));
+            items.Add(new CompletionItem(name, CompletionKind.WorkbookLambda, args, true) { Detail = WithSummary(args, _catalog.Summary(name)) });
+        }
+
+        foreach (var name in book.DefinedNames)
+            items.Add(new CompletionItem(name, CompletionKind.WorkbookName, "", false)
+            {
+                Detail = book.Comments.TryGetValue(name, out var c) ? c : book.Targets.TryGetValue(name, out var t) ? t : ""
+            });
+        foreach (var name in book.Tables)
+            items.Add(new CompletionItem(name, CompletionKind.Table, "", false)
+            {
+                Detail = book.Columns.TryGetValue(name, out var columns) ? string.Join(", ", columns) : ""
+            });
+
+        var own = new HashSet<string>(items.Select(i => i.Text), StringComparer.OrdinalIgnoreCase);
+        items.AddRange(Natives.Where(n => !own.Contains(n.Text)));
+        items.AddRange(Sheets());
+
+        // A library LAMBDA that's loaded, under any prefix, is offered as the workbook's.
+        var loaded = new HashSet<string>(book.Lambdas.Keys.Select(LastPart), StringComparer.OrdinalIgnoreCase);
+        foreach (var name in _catalog.LibraryNames)
+        {
+            if (own.Contains(name) || loaded.Contains(LastPart(name)) || ExcelFunctions.IsNative(name))
                 continue;
-            var doc = catalog.LibraryDoc(name);
+            var doc = _catalog.LibraryDoc(name);
             var args = doc is null ? "" : string.Join(", ", doc.Parameters.Select(p => p.Required ? p.Name : $"[{p.Name}]"));
-            Add(new CompletionItem(name, CompletionKind.LibraryLambda, args, true));
+            items.Add(new CompletionItem(name, CompletionKind.LibraryLambda, args, true) { Detail = WithSummary(args, doc?.Summary) });
         }
 
         return items;
     }
 
+    private static string WithSummary(string args, string? summary) =>
+        string.IsNullOrEmpty(summary) ? args : args.Length == 0 ? summary! : $"{args}: {summary}";
+
+    private static string LastPart(string name) => name.Substring(name.LastIndexOf('.') + 1);
+
+    private IEnumerable<CompletionItem> Sheets() => _catalog.Workbook.Sheets.Select(name =>
+        new CompletionItem(name, CompletionKind.Sheet, "", false) { Insert = QuoteSheet(name) + "!" });
+
+    /// <summary>A sheet's name as a formula writes it: quoted unless it's a plain word that isn't an address.</summary>
+    internal static string QuoteSheet(string name)
+    {
+        var plain = FormulaScan.IsIdentifier(name) && name.IndexOf('\\') < 0 && name.IndexOf('?') < 0
+                    && !CompletionSpots.IsCell(name) && !IsR1C1(name);
+        return plain ? name : "'" + name.Replace("'", "''") + "'";
+    }
+
+    private static bool IsR1C1(string name)
+    {
+        var rest = name.ToUpperInvariant().TrimStart('R');
+        rest = new string(rest.SkipWhile(char.IsDigit).ToArray());
+        return rest.Length == 0 || (rest[0] == 'C' && rest.Skip(1).All(char.IsDigit));
+    }
+
     /// <summary>The native functions as completion items, built once.</summary>
-    private static IReadOnlyList<CompletionItem> NativeItems => _nativeItems ??= ExcelFunctions.All
-        .Where(n => !n.StartsWith("_", StringComparison.Ordinal))
-        .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+    private static IReadOnlyList<CompletionItem> Natives => _natives ??= ExcelFunctions.All
+        .Where(n => !n.StartsWith("_", StringComparison.Ordinal) && !NotOffered.Contains(n))
         .Select(n => new CompletionItem(n.ToUpperInvariant(), CompletionKind.Native,
             AssistCatalog.Native(n)?.ArgumentList ?? "", !NoBrackets.Contains(n)))
         .ToList();
 
-    private static IReadOnlyList<CompletionItem>? _nativeItems;
+    private static IReadOnlyList<CompletionItem>? _natives;
 
-    /// <summary>The items starting with <paramref name="prefix"/> (any case), in list order.</summary>
-    public static IReadOnlyList<CompletionItem> Filter(IReadOnlyList<CompletionItem> items, string prefix) =>
-        prefix.Length == 0
-            ? items
-            : items.Where(i => i.Text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+    // ------------------------------------------------------------ tables
+
+    private static readonly (string Text, string Detail)[] Parts =
+    {
+        ("@", "This row"),
+        ("#All", "The whole table with headers and totals"),
+        ("#Data", "The data rows"),
+        ("#Headers", "The header row"),
+        ("#Totals", "The totals row"),
+        ("#This Row", "This row")
+    };
+
+    private List<CompletionItem> TableParts(CompletionSpot spot)
+    {
+        if (_catalog.Workbook.ColumnsOf(spot.Table) is not { } columns)
+            return new List<CompletionItem>();
+        var items = columns.Select(c => new CompletionItem(c, CompletionKind.TableColumn, "", false) { Insert = ColumnText(c, spot) })
+            .ToList();
+        if (!spot.AfterAt)
+            items.AddRange(Parts.Where(p => p.Text != "@" || (spot.Depth == 1 && !spot.AfterPart))
+                .Select(p => new CompletionItem(p.Text, CompletionKind.TablePart, "", false)
+                {
+                    Detail = p.Detail,
+                    Insert = spot.AfterPart ? $"[{p.Text}]" : p.Text
+                }));
+        var typed = spot.Typed.Replace("'", "");
+        return items.Select((item, order) => (item, order, tier: Tier(item.Text, typed)))
+            .Where(x => x.tier >= 0)
+            .OrderBy(x => string.Equals(x.item.Text, typed, StringComparison.OrdinalIgnoreCase) ? -1 : x.tier).ThenBy(x => x.order)
+            .Select(x => x.item).ToList();
+    }
 
     /// <summary>
-    ///     Accepting <paramref name="item"/> for the word at <paramref name="wordStart"/>: the whole
-    ///     word is replaced (also its part after the caret), nothing else. With Tab or Enter a call gets
-    ///     its <c>(</c>; when the accept comes from typing <c>(</c> (<paramref name="byParen"/>), only
-    ///     the name goes in and the typed bracket follows.
+    ///     A column as it's written at <paramref name="spot" />: its special characters escaped, in
+    ///     brackets of its own where a bare name wouldn't read (after <c>@</c> or another part, or with
+    ///     a comma or colon in it).
     /// </summary>
-    public static CompletionEdit Accept(string text, int wordStart, int caret, CompletionItem item, bool byParen)
+    private static string ColumnText(string column, CompletionSpot spot)
     {
-        var end = Math.Max(caret, wordStart);
+        var sb = new System.Text.StringBuilder(column.Length + 4);
+        foreach (var c in column)
+        {
+            if (c is '[' or ']' or '#' or '\'' or '@')
+                sb.Append('\'');
+            sb.Append(c);
+        }
+
+        var plainWord = column.All(c => char.IsLetterOrDigit(c) || c == '_');
+        var plain = column.All(c => char.IsLetterOrDigit(c) || c is '_' or ' ' or '.');
+        var wrap = spot.Depth == 1 && (spot.AfterPart || (spot.AfterAt ? !plainWord : !plain));
+        return wrap ? $"[{sb}]" : sb.ToString();
+    }
+
+    // ------------------------------------------------------------ opening and accepting
+
+    /// <summary>Whether the list opens by itself here, once something is typed.</summary>
+    public static bool OpensByItself(CompletionSpot spot, IReadOnlyList<CompletionItem> items)
+    {
+        if (items.Count == 0 || spot.InsideWord || NothingToAdd(spot, items))
+            return false;
+        if (spot.Kind != SpotKind.Name)
+            return true;
+        if (spot.Typed.Length == 0)
+            return spot.Values is not null;
+        return !spot.MaybeNewName || spot.Typed.Length >= MaybeNewNameLetters
+                                  || items[0].Kind is CompletionKind.LetName or CompletionKind.LambdaParameter;
+    }
+
+    /// <summary>The only item is what's typed already.</summary>
+    private static bool NothingToAdd(CompletionSpot spot, IReadOnlyList<CompletionItem> items) =>
+        items.Count == 1 && IsFinished(spot, items[0]);
+
+    /// <summary><paramref name="item" /> is what's typed already, and isn't a function that would get its bracket.</summary>
+    public static bool IsFinished(CompletionSpot spot, CompletionItem item) =>
+        !item.InsertsCall && string.Equals(item.Insert ?? item.Text, spot.Typed, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the item
+    ///     was picked with the arrows, or the word typed is the unfinished start of it. A name typed in
+    ///     full, or a cell reference, never costs a second Enter.
+    /// </summary>
+    public static bool EnterAccepts(CompletionSpot spot, CompletionItem selected, bool moved)
+    {
+        var typed = spot.Typed;
+        if (string.Equals(typed, selected.Text, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return moved || (typed.Length > 0 && !spot.LooksLikeCell && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    ///     Puts <paramref name="item" /> in place of the word at <paramref name="spot" /> (also its part
+    ///     after the caret). A function gets its <c>(</c>, or steps past one that's there already; with
+    ///     <paramref name="autoBrackets" /> also the closing one, the caret between.
+    /// </summary>
+    public static CompletionEdit Accept(string text, int caret, CompletionSpot spot, CompletionItem item, bool autoBrackets)
+    {
+        var start = spot.Start;
+        var end = Math.Max(caret, start);
+        var insert = item.Insert ?? item.Text;
+        switch (spot.Kind)
+        {
+            case SpotKind.Value when !item.InsertsCall:
+                return new CompletionEdit(start, end - start, insert, start + insert.Length);
+            case SpotKind.Sheet:
+                return new CompletionEdit(start, end - start, insert, start + insert.Length);
+            case SpotKind.TablePart:
+            {
+                // The rest of a part being changed: up to its bracket, when that comes before anything else.
+                var rest = end;
+                while (rest < text.Length && text[rest] is not (']' or '[' or ',' or '(' or ')' or '"' or '\n'))
+                    rest++;
+                var closed = rest < text.Length && text[rest] == ']';
+                if (closed)
+                    end = rest;
+                var close = autoBrackets && !closed && insert != "@" ? "]" : "";
+                return new CompletionEdit(start, end - start, insert + close, start + insert.Length + close.Length);
+            }
+        }
+
         while (end < text.Length && FormulaScan.IsNameChar(text[end]))
             end++;
-        var parenFollows = end < text.Length && text[end] == '(';
-        if (byParen)
-            return parenFollows
-                ? new CompletionEdit(wordStart, end - wordStart, item.Text, wordStart + item.Text.Length + 1, true)
-                : new CompletionEdit(wordStart, end - wordStart, item.Text, wordStart + item.Text.Length, false);
-        var (insert, caretAfter) = Insertion(item, parenFollows);
-        return new CompletionEdit(wordStart, end - wordStart, insert, wordStart + caretAfter, false);
-    }
-
-    /// <summary>
-    ///     Whether Enter with the list open inserts the selected item (#553 review): only when the user
-    ///     chose it with the arrow keys and the word typed is a strict prefix of it. Otherwise the list
-    ///     closes and Enter commits, so a name typed in full never costs a second Enter or turns into
-    ///     a call. Tab always inserts.
-    /// </summary>
-    public static bool EnterInserts(string typed, CompletionItem selected, bool selectionMoved) =>
-        selectionMoved && typed.Length < selected.Text.Length
-                       && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    ///     The item to take for <paramref name="typed"/> without a list (Tab straight after a name):
-    ///     the one spelled as typed, else the first that starts with it; null when none does.
-    /// </summary>
-    public static CompletionItem? Best(IReadOnlyList<CompletionItem> items, string typed)
-    {
-        if (typed.Length == 0)
-            return null;
-        var matches = Filter(items, typed);
-        return matches.FirstOrDefault(i => string.Equals(i.Text, typed, StringComparison.OrdinalIgnoreCase))
-               ?? (matches.Count > 0 ? matches[0] : null);
-    }
-
-    /// <summary>
-    ///     What inserting <paramref name="item"/> over the typed prefix does: the text to put in and
-    ///     where the caret goes after it (relative to the prefix start). A call gets <c>(</c> unless
-    ///     one already follows, in which case the caret steps past it.
-    /// </summary>
-    public static (string Insert, int CaretAfter) Insertion(CompletionItem item, bool parenFollows)
-    {
+        if (item.Kind == CompletionKind.Sheet && end < text.Length && text[end] == '!')
+            end++;
         if (!item.InsertsCall)
-            return (item.Text, item.Text.Length);
-        return parenFollows ? (item.Text, item.Text.Length + 1) : (item.Text + "(", item.Text.Length + 1);
+            return new CompletionEdit(start, end - start, insert, start + insert.Length);
+        if (end < text.Length && text[end] == '(')
+            return new CompletionEdit(start, end - start, insert, start + insert.Length + 1);
+        var pair = autoBrackets && AutoBrackets.CanCloseBefore(text, end);
+        var noArguments = pair && AssistCatalog.Native(insert) is { MaxArguments: 0 };
+        return new CompletionEdit(start, end - start, insert + (pair ? "()" : "("), start + insert.Length + (noArguments ? 2 : 1));
     }
 }

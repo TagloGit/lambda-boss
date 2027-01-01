@@ -422,7 +422,11 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         if (initialText is not null)
+        {
             Editor.Document.Text = initialText;
+            Editor.Document.UndoStack.ClearAll(); // Ctrl+Z mustn't bring the old formula back
+        }
+
         if (!IsVisible)
             ShowOverlay();
         Activate();
@@ -502,7 +506,7 @@ internal sealed class FormulaBarOverlay : Window
         switch (key)
         {
             case ForwardedKey.Text when !string.IsNullOrEmpty(text):
-                Editor.TextArea.Selection.ReplaceSelectionWithText(text!);
+                Editor.TextArea.PerformTextInput(text!);
                 break;
             case ForwardedKey.Backspace:
                 System.Windows.Documents.EditingCommands.Backspace.Execute(null, Editor.TextArea);

@@ -18,9 +18,10 @@ internal static class CaretMap
     ///     <paramref name="newText" />, when the two differ only in whitespace: after the same number
     ///     of non-whitespace characters, so it stays on the same character of the same token. A caret
     ///     at the start of a token (whitespace before it, or the text's start) stays at that token's
-    ///     start.
+    ///     start; with <paramref name="afterCharacter" /> it stays straight after the character before it
+    ///     instead (a fold starts after its bracket).
     /// </summary>
-    public static int AfterWhitespaceChange(string oldText, int caret, string newText)
+    public static int AfterWhitespaceChange(string oldText, int caret, string newText, bool afterCharacter = false)
     {
         caret = Math.Max(0, Math.Min(caret, oldText.Length));
         var seen = 0;
@@ -40,7 +41,7 @@ internal static class CaretMap
 
         // The caret sat right before a non-whitespace character: put it right before that
         // character again (skipping the new layout's indent), not at the end of the line above.
-        var beforeToken = caret < oldText.Length && !char.IsWhiteSpace(oldText[caret]);
+        var beforeToken = !afterCharacter && caret < oldText.Length && !char.IsWhiteSpace(oldText[caret]);
         if (beforeToken)
             while (pos < newText.Length && char.IsWhiteSpace(newText[pos]))
                 pos++;

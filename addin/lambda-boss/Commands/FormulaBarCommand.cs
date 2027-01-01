@@ -107,8 +107,8 @@ internal static class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
-                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, () => assist.Catalog);
                     }
                     catch (Exception ex)
                     {

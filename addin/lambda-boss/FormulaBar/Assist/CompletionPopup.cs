@@ -1,163 +1,171 @@
+using System.Globalization;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
-using ICSharpCode.AvalonEdit;
-using ICSharpCode.AvalonEdit.Editing;
-using ICSharpCode.AvalonEdit.Rendering;
+using LambdaBoss.FormulaBar.Editor;
 
 namespace LambdaBoss.FormulaBar.Assist;
 
 /// <summary>
-///     The autocomplete list (#24) as a WPF <see cref="Popup"/> that never takes the keyboard: no
-///     window is activated and nothing in it is focusable, so every keystroke keeps going into the
-///     editor and the list only follows. (AvalonEdit's CompletionWindow is an activating window;
-///     under fast typing it lost keystrokes in the VM.) The owner moves the selection and accepts.
+///     The autocomplete list (#24) in a popup that never takes the keyboard: no window is activated and
+///     nothing in it is focusable, so every keystroke keeps going into the editor and the list only
+///     follows. (AvalonEdit's CompletionWindow is an activating window; under fast typing it lost
+///     keystrokes in the VM.) The rows in view are drawn directly, so following a key costs about a
+///     millisecond however long the list is. The owner moves the selection and accepts.
 /// </summary>
 internal sealed class CompletionPopup
 {
-    internal const double RowWidth = 400;
-    private const int MaxRows = 100;
+    private readonly Rows _rows = new();
 
-    private static readonly Brush ArgumentBrush = Frozen(0x80, 0x80, 0x80);
-    private static readonly Brush ScopeBrush = Frozen(0x7A, 0x3E, 0x9D);
-
-    private readonly TextArea _area;
-    private readonly Popup _popup;
-    private readonly ListBox _list;
-    private IReadOnlyList<CompletionItem> _items = Array.Empty<CompletionItem>();
-
-    public CompletionPopup(TextArea area)
+    public CompletionPopup(PopupSurface surface)
     {
-        _area = area;
-        var itemStyle = new Style(typeof(ListBoxItem));
-        itemStyle.Setters.Add(new Setter(UIElement.FocusableProperty, false));
-        itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 1, 4, 1)));
-        _list = new ListBox
-        {
-            Focusable = false,
-            IsTabStop = false,
-            MaxHeight = 220,
-            Width = RowWidth + 30,
-            FontSize = 12,
-            ItemContainerStyle = itemStyle
-        };
-        ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
-        _list.PreviewMouseLeftButtonUp += OnClick;
-        _popup = new Popup
-        {
-            Child = _list,
-            StaysOpen = true,
-            Focusable = false,
-            AllowsTransparency = false,
-            Placement = PlacementMode.Relative,
-            PlacementTarget = area.TextView
-        };
+        Popup = surface.NewPopup(PopupSurface.Frame(_rows, FormulaBarTheme.Background));
+        _rows.Clicked += item => Clicked?.Invoke(item);
     }
 
-    public bool IsOpen => _popup.IsOpen;
+    public Popup Popup { get; }
 
-    /// <summary>Where the word the list completes starts.</summary>
-    public int WordStart { get; private set; }
+    public bool IsOpen => Popup.IsOpen;
 
-    public CompletionItem? Selected =>
-        _list.SelectedIndex >= 0 && _list.SelectedIndex < _items.Count ? _items[_list.SelectedIndex] : null;
+    public CompletionItem? Selected => _rows.Selected;
+
+    public int Count => _rows.Items.Count;
 
     /// <summary>An item was clicked.</summary>
     public event Action<CompletionItem>? Clicked;
 
-    /// <summary>
-    ///     Shows (or refilters) the list for the word starting at <paramref name="wordStart"/>. The
-    ///     selection is the item spelled as typed, else the one selected before, else the first.
-    /// </summary>
-    public void Show(IReadOnlyList<CompletionItem> items, int wordStart, string typed)
+    /// <summary>Shows other items, the first selected, or the same one as before when <paramref name="keep" />.</summary>
+    public void Show(IReadOnlyList<CompletionItem> items, bool keep)
     {
-        var previous = Selected?.Text;
-        _items = items.Count > MaxRows ? items.Take(MaxRows).ToList() : items;
-        _list.ItemsSource = _items.Select(Row).ToList();
-        var index = IndexOf(typed);
-        if (index < 0 && previous is not null)
-            index = IndexOf(previous);
-        _list.SelectedIndex = index < 0 ? 0 : index;
-        _list.ScrollIntoView(_list.SelectedItem);
-
-        WordStart = wordStart;
-        Place();
-        _popup.IsOpen = true;
+        var index = 0;
+        if (keep && Selected is { } before)
+            for (var i = 0; i < items.Count && index == 0; i++)
+                if (items[i].Text == before.Text)
+                    index = i;
+        _rows.Set(items, index);
     }
+
+    public void Open() => Popup.IsOpen = true;
 
     /// <summary>Moves the selection by <paramref name="delta"/> rows, stopping at the ends.</summary>
-    public void Move(int delta)
-    {
-        if (_items.Count == 0)
-            return;
-        _list.SelectedIndex = Math.Max(0, Math.Min(_items.Count - 1, _list.SelectedIndex + delta));
-        _list.ScrollIntoView(_list.SelectedItem);
-    }
+    public void Move(int delta) => _rows.Select(_rows.SelectedIndex + delta);
 
     public void Close()
     {
-        _popup.IsOpen = false;
-        _items = Array.Empty<CompletionItem>();
-        _list.ItemsSource = null;
+        Popup.IsOpen = false;
+        _rows.Set(Array.Empty<CompletionItem>(), 0);
     }
 
-    private int IndexOf(string text)
+    /// <summary>The rows in view, drawn as text: name, what it is, and one line about it.</summary>
+    private sealed class Rows : FrameworkElement
     {
-        for (var i = 0; i < _items.Count; i++)
-            if (string.Equals(_items[i].Text, text, StringComparison.OrdinalIgnoreCase))
-                return i;
-        return -1;
-    }
+        private const double Pad = 6;
+        private const double ScrollWidth = 6;
 
-    /// <summary>Under the word's first character.</summary>
-    private void Place()
-    {
-        var view = _area.TextView;
-        var document = _area.Document;
-        var location = document.GetLocation(Math.Min(WordStart, document.TextLength));
-        var point = view.GetVisualPosition(new TextViewPosition(location), VisualYPosition.LineBottom) - view.ScrollOffset;
-        _popup.HorizontalOffset = Math.Max(0, point.X);
-        _popup.VerticalOffset = point.Y + 2;
-    }
+        private static readonly Typeface Plain = new(FormulaBarTheme.ListFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        private static readonly Typeface Strong = new(FormulaBarTheme.ListFont, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-    private void OnClick(object sender, MouseButtonEventArgs e)
-    {
-        if (ItemsControl.ContainerFromElement(_list, e.OriginalSource as DependencyObject) is not ListBoxItem container)
-            return;
-        var index = _list.ItemContainerGenerator.IndexFromContainer(container);
-        if (index < 0 || index >= _items.Count)
-            return;
-        e.Handled = true;
-        Clicked?.Invoke(_items[index]);
-    }
+        private readonly double _rowHeight = Math.Ceiling(FormulaBarTheme.ListFont.LineSpacing * FormulaBarTheme.ListFontSize) + 3;
+        private int _top;
 
-    private static DockPanel Row(CompletionItem item)
-    {
-        var name = new TextBlock { Text = item.Text, FontWeight = FontWeights.SemiBold };
-        if (item.Kind is CompletionKind.LetName or CompletionKind.LambdaParameter)
-            name.Foreground = ScopeBrush;
-        var args = new TextBlock
+        public IReadOnlyList<CompletionItem> Items { get; private set; } = Array.Empty<CompletionItem>();
+
+        public int SelectedIndex { get; private set; }
+
+        public CompletionItem? Selected => SelectedIndex >= 0 && SelectedIndex < Items.Count ? Items[SelectedIndex] : null;
+
+        public event Action<CompletionItem>? Clicked;
+
+        private int Shown => Math.Min(FormulaBarTheme.ListRows, Items.Count);
+
+        public void Set(IReadOnlyList<CompletionItem> items, int selected)
         {
-            Text = item.Arguments,
-            Foreground = ArgumentBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextAlignment = TextAlignment.Right,
-            Margin = new Thickness(12, 0, 0, 0)
-        };
-        var dock = new DockPanel { Width = RowWidth, LastChildFill = true, ToolTip = item.Description };
-        DockPanel.SetDock(name, Dock.Left);
-        dock.Children.Add(name);
-        dock.Children.Add(args);
-        return dock;
-    }
+            var shown = Shown;
+            Items = items;
+            _top = 0;
+            SelectedIndex = -1;
+            Select(selected);
+            if (Shown != shown)
+                InvalidateMeasure();
+            InvalidateVisual();
+        }
 
-    private static SolidColorBrush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        public void Select(int index)
+        {
+            SelectedIndex = Math.Max(0, Math.Min(Items.Count - 1, index));
+            if (SelectedIndex < _top)
+                _top = SelectedIndex;
+            else if (SelectedIndex >= _top + Shown)
+                _top = SelectedIndex - Shown + 1;
+            InvalidateVisual();
+        }
+
+        protected override Size MeasureOverride(Size availableSize) => new(FormulaBarTheme.ListWidth, Shown * _rowHeight);
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var width = ActualWidth - (Items.Count > Shown ? ScrollWidth + 2 : 0);
+            dc.DrawRectangle(FormulaBarTheme.Background, null, new Rect(0, 0, ActualWidth, ActualHeight));
+
+            FormattedText Text(string s, Typeface face, Brush brush, double most)
+            {
+                var t = new FormattedText(s, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, FormulaBarTheme.ListFontSize, brush, dpi)
+                {
+                    MaxLineCount = 1,
+                    Trimming = TextTrimming.CharacterEllipsis
+                };
+                t.MaxTextWidth = Math.Max(10, most);
+                return t;
+            }
+
+            var last = Math.Min(Items.Count, _top + Shown);
+            var names = new List<FormattedText>();
+            var nameWidth = 90.0;
+            for (var i = _top; i < last; i++)
+            {
+                var name = Text(Items[i].Text, Strong, FormulaBarTheme.BrushFor(Items[i].Kind), width * 0.5);
+                names.Add(name);
+                nameWidth = Math.Max(nameWidth, name.Width);
+            }
+
+            for (var i = _top; i < last; i++)
+            {
+                var y = (i - _top) * _rowHeight;
+                if (i == SelectedIndex)
+                    dc.DrawRectangle(FormulaBarTheme.ListSelected, null, new Rect(0, y, ActualWidth, _rowHeight));
+                dc.DrawText(names[i - _top], new Point(Pad, y + 1));
+                var kind = Text(Items[i].KindName, Plain, FormulaBarTheme.ListKind, 130);
+                dc.DrawText(kind, new Point(width - Pad - kind.Width, y + 1));
+                var detailX = Pad + nameWidth + 14;
+                var room = width - Pad - kind.Width - 12 - detailX;
+                if (Items[i].Detail.Length > 0 && room > 20)
+                    dc.DrawText(Text(Items[i].Detail.Replace('\n', ' '), Plain, FormulaBarTheme.ListDetail, room), new Point(detailX, y + 1));
+            }
+
+            if (Items.Count > Shown)
+            {
+                var height = Math.Max(12, ActualHeight * Shown / Items.Count);
+                var y = (ActualHeight - height) * _top / (Items.Count - Shown);
+                dc.DrawRectangle(FormulaBarTheme.ListThumb, null, new Rect(ActualWidth - ScrollWidth, y, ScrollWidth - 1, height));
+            }
+        }
+
+        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            var index = _top + (int)(e.GetPosition(this).Y / _rowHeight);
+            if (index >= 0 && index < Items.Count)
+                Clicked?.Invoke(Items[index]);
+        }
+
+        protected override void OnMouseWheel(MouseWheelEventArgs e)
+        {
+            e.Handled = true;
+            _top = Math.Max(0, Math.Min(Items.Count - Shown, _top - Math.Sign(e.Delta) * 3));
+            InvalidateVisual();
+        }
     }
 }

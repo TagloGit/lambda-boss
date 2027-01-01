@@ -91,6 +91,8 @@ internal sealed class ScannedCall
 internal sealed class FormulaScan
 {
     private readonly List<(int Start, int End, bool Open)> _literals = new();
+    private readonly List<(int Start, int Length)> _words = new();
+    private Dictionary<string, int>? _wordCounts;
     private int _openDepth = 1;
 
     private FormulaScan(string text) => Text = text;
@@ -111,6 +113,46 @@ internal sealed class FormulaScan
                 return true;
         return false;
     }
+
+    /// <summary>The literal <see cref="IsInLiteral" /> finds at <paramref name="offset" />: where it starts and whether it's closed.</summary>
+    public (int Start, bool Open)? LiteralAt(int offset)
+    {
+        foreach (var (start, end, open) in _literals)
+            if (offset > start && (offset < end || (open && offset == end)))
+                return (start, open);
+        return null;
+    }
+
+    /// <summary>How often each name, function or cell reference is written (any case), outside literals.</summary>
+    public IReadOnlyDictionary<string, int> WordCounts
+    {
+        get
+        {
+            if (_wordCounts is not null)
+                return _wordCounts;
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (start, length) in _words)
+            {
+                var word = Text.Substring(start, length);
+                counts[word] = counts.TryGetValue(word, out var n) ? n + 1 : 1;
+            }
+
+            return _wordCounts = counts;
+        }
+    }
+
+    /// <summary>Every bracket that was opened is closed.</summary>
+    public bool IsBalanced => OpenLiteral is null && OpenGroups.Count == 0 && Calls.All(c => c.IsClosed);
+
+    /// <summary>What closes the literal still open at the end, enough for a tokenizer to read the text; empty when none is.</summary>
+    public string LiteralCloser => OpenLiteral switch
+    {
+        '"' => "\"",
+        '\'' => "'!A1",
+        '[' => new string(']', _openDepth),
+        '{' => "}",
+        _ => ""
+    };
 
     /// <summary>The character that opened a literal still open at the end (<c>"</c>, <c>'</c>, <c>[</c>, <c>{</c>), or null.</summary>
     public char? OpenLiteral { get; private set; }
@@ -257,6 +299,7 @@ internal sealed class FormulaScan
                 var j = i;
                 while (j < n && IsNameChar(text[j]))
                     j++;
+                scan._words.Add((i, j - i));
                 var name = text.Substring(i, j - i);
                 if (j < n && text[j] == '(' && IsCallName(name))
                 {
@@ -344,6 +387,12 @@ internal sealed class FormulaScan
                 while (j < n && !(Text[j] == '"' && (j + 1 >= n || Text[j + 1] != '"')))
                     j += Text[j] == '"' ? 2 : 1;
                 j++;
+                continue;
+            }
+
+            if (c == '\'' && open == '[')
+            {
+                j += 2; // in a column name ' escapes the next character
                 continue;
             }
 
