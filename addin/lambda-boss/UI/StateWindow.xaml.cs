@@ -44,6 +44,25 @@ public partial class StateWindow
     {
         Theme.Attach(this);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        Ui.SetPlaceholder(NameBox, "Blank keeps it in the cell");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "State",
+            Root = Root,
+            Lead = new FrameworkElement[] { HeaderText },
+            EditLabel = EditLabel,
+            Edit = EditFrame,
+            Extras = new FrameworkElement[] { OptionsPanel, MessageText },
+            Result = PreviewBox,
+            Footer = Footer
+        });
+        LookFrame.Attach(this, "state", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            ArrangeOptions(l == LookLayout.Classic);
+        });
         _cell = cell;
 
         _engine = engine;
@@ -123,6 +142,50 @@ public partial class StateWindow
 
     private bool AnswerFormChanged() => (AnswerLetBox.IsChecked == true) != _openedAnswerLet;
 
+    private string? _classicKeys;
+    private Style? _classicBoxes;
+
+    /// <summary>
+    ///     In the other looks the options take two lines: on one, the Name box is left about 40 wide
+    ///     and shows four letters. The keys line says the keys and no more.
+    /// </summary>
+    private void ArrangeOptions(bool classic)
+    {
+        _classicKeys ??= KeysText.Text;
+        _classicBoxes ??= (Style)Resources[typeof(TextBox)];
+        Resources[typeof(TextBox)] = classic ? _classicBoxes : LookFrame.TextBoxStyle;
+        KeysText.Text = classic
+            ? _classicKeys
+            : "Alt+A answer · Alt+↑↓ order · Alt+D debug · Alt+G guard · Alt+L LET names";
+        OptionsPanel.RowDefinitions.Clear();
+        OptionsPanel.ColumnDefinitions[1].Width = classic ? new GridLength(200) : new GridLength(1, GridUnitType.Star);
+        var boxes = new[] { DebugBox, GuardBox, AnswerLetBox };
+        if (classic)
+        {
+            for (var i = 0; i < boxes.Length; i++)
+            {
+                Grid.SetRow(boxes[i], 0);
+                Grid.SetColumn(boxes[i], 4 + i);
+                Grid.SetColumnSpan(boxes[i], 1);
+                boxes[i].Margin = new Thickness(16, 0, 0, 0);
+                boxes[i].HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+
+            return;
+        }
+
+        OptionsPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        OptionsPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var i = 0; i < boxes.Length; i++)
+        {
+            Grid.SetRow(boxes[i], 1);
+            Grid.SetColumn(boxes[i], 1);
+            Grid.SetColumnSpan(boxes[i], 3);
+            boxes[i].Margin = new Thickness(new[] { 0, 90, 180 }[i] * Theme.Options.TextScale, 10, 0, 0);
+            boxes[i].HorizontalAlignment = HorizontalAlignment.Left;
+        }
+    }
+
     private List<string> AnswerKeys() =>
         _rows.Where(r => r.Answer.IsChecked == true && r.Name.Text.Trim().Length > 0)
             .Select(r => r.Name.Text.Trim())
@@ -173,6 +236,7 @@ public partial class StateWindow
             {
                 Content = "✕",
                 Margin = new Thickness(6, 0, 0, 0),
+                Padding = new Thickness(1),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 IsTabStop = false,

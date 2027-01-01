@@ -52,6 +52,17 @@ public static class ThemeKeys
     public const string OnAccent = "Lb.OnAccent";
     public const string Badge = "Lb.Badge";
     public const string BadgeText = "Lb.BadgeText";
+    /// <summary>A button that isn't the main one.</summary>
+    public const string Button = "Lb.Button";
+    public const string ButtonBorder = "Lb.ButtonBorder";
+    /// <summary>The chosen row of a list, the row under the pointer, and the bar that marks the chosen one.</summary>
+    public const string Selection = "Lb.Selection";
+    public const string Hover = "Lb.Hover";
+    public const string SelectionBar = "Lb.SelectionBar";
+    public const string ScrollThumb = "Lb.ScrollThumb";
+    /// <summary>A key cap in a hint.</summary>
+    public const string KeyCap = "Lb.KeyCap";
+    public const string KeyCapText = "Lb.KeyCapText";
     /// <summary>The frame of a borderless window.</summary>
     public const string Edge = "Lb.Edge";
 
@@ -84,7 +95,8 @@ public static class ThemeKeys
         Window, Surface, Field, FieldInset, Border, FieldBorder, FocusBorder,
         Text, Muted, Faint, Off, Heading, Name, Info, Hint,
         Error, FieldError, Warning, WarningSurface, WarningBorder, Success, NoteText,
-        Accent, OnAccent, Badge, BadgeText, Edge,
+        Accent, OnAccent, Badge, BadgeText, Button, ButtonBorder,
+        Selection, Hover, SelectionBar, ScrollThumb, KeyCap, KeyCapText, Edge,
         MarkError, MarkNote, MarkRelated, MarkFix, FixSurface, MatchOutline,
         SyntaxFunction, SyntaxReference, SyntaxDefinedName, SyntaxLetName, SyntaxString, SyntaxNumber,
         SyntaxError, SyntaxPunctuation,
@@ -98,6 +110,19 @@ public static class ThemeKeys
     public const string SizeBody = "Lb.Size.Body";
     public const string SizeInput = "Lb.Size.Input";
     public const string SizeTitle = "Lb.Size.Title";
+    public const string SizeHeading = "Lb.Size.Heading";
+    /// <summary>The popup's search box, and a dialog's own name box in the looks that lead with it.</summary>
+    public const string SizeSearch = "Lb.Size.Search";
+    /// <summary>The formula bar's text.</summary>
+    public const string SizeEditor = "Lb.Size.Editor";
+    /// <summary>Everything that isn't code (FontFamily), and the weights (FontWeight).</summary>
+    public const string UiFont = "Lb.UiFont";
+    /// <summary>The popup's rows: the code font in the classic look (FontFamily).</summary>
+    public const string ListFont = "Lb.ListFont";
+    /// <summary>Whether buttons show the key that presses them (Visibility).</summary>
+    public const string ShowKeys = "Lb.ShowKeys";
+    public const string WeightHeading = "Lb.Weight.Heading";
+    public const string WeightName = "Lb.Weight.Name";
     /// <summary>The font for formulas, names and addresses.</summary>
     public const string CodeFont = "Lb.CodeFont";
 
@@ -123,7 +148,20 @@ public static class ThemeKeys
     public const string GapBlock = "Lb.Gap.Block";
     public const string GapBlockSmall = "Lb.Gap.BlockSmall";
 
+    // ---- widths of table columns, which grow with the text (GridLength; WidthName is a double)
+    public const string ColumnTick = "Lb.Column.Tick";
+    public const string ColumnAddress = "Lb.Column.Address";
+    public const string ColumnRole = "Lb.Column.Role";
+    public const string ColumnName = "Lb.Column.Name";
+    public const string ColumnCommand = "Lb.Column.Command";
+    public const string WidthName = "Lb.Width.Name";
+    public const string WidthDefault = "Lb.Width.Default";
+
+    // ---- the line a focused text box gets (Thickness)
+    public const string FocusLine = "Lb.FocusLine";
+
     // ---- corners (CornerRadius)
+    public const string RadiusCard = "Lb.Radius.Card";
     public const string Radius = "Lb.Radius";
     public const string RadiusBadge = "Lb.Radius.Badge";
 }

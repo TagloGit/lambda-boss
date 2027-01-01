@@ -14,12 +14,74 @@ public partial class SettingsWindow
 {
     public SettingsWindow()
     {
-        Theme.Attach(this);
+        Theme.Attach(this, onChanged: () => _look?.Show());
         InitializeComponent();
+        _classicRows = Root.RowDefinitions.ToList();
+        _sections = Root.Children.Cast<FrameworkElement>().ToList();
+        _rowStyles = RepoList.ItemContainerStyle;
+        Ui.SetPlaceholder(RepoUrlBox, "https://github.com/owner/repo");
+        Ui.SetPlaceholder(LocalPathBox, "A folder of libraries");
+        LookFrame.Attach(this, "settings", l => l == LookLayout.Classic ? new Size(Width, Height) : new Size(640, 760), Arrange, stays: true);
         RefreshRepoList();
         RefreshLocalSourceList();
         RefreshChannelAndLabs();
         PreviewKeyDown += OnPreviewKeyDown;
+    }
+
+    private readonly List<RowDefinition> _classicRows;
+    private readonly List<FrameworkElement> _sections;
+    private readonly Style _rowStyles;
+    private LookSettings? _look;
+    private StackPanel? _page;
+
+    /// <summary>
+    ///     With look and feel on, Settings is one scrolling page that starts with the look: in the
+    ///     fixed rows the lists would be squeezed to nothing. Off, it is as it always was (#584).
+    /// </summary>
+    private void Arrange(LookLayout layout)
+    {
+        var on = Theme.Options.On;
+        var offset = (Root.Children.Count > 0 ? Root.Children[0] as ScrollViewer : null)?.VerticalOffset ?? 0;
+        if (on != (_page != null))
+        {
+            Root.Children.Clear();
+            _page?.Children.Clear();
+            Root.RowDefinitions.Clear();
+            if (on)
+            {
+                _look ??= new LookSettings();
+                _page = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
+                _page.Children.Add(_look);
+                foreach (var section in _sections.Where(s => !ReferenceEquals(s, StatusText)))
+                    _page.Children.Add(section);
+                Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Root.Children.Add(new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+                Grid.SetRow(StatusText, 1);
+                Root.Children.Add(StatusText);
+                RepoList.MaxHeight = 170;
+            }
+            else
+            {
+                _page = null;
+                foreach (var row in _classicRows)
+                    Root.RowDefinitions.Add(row);
+                for (var i = 0; i < _sections.Count; i++)
+                {
+                    Grid.SetRow(_sections[i], i);
+                    Root.Children.Add(_sections[i]);
+                }
+
+                RepoList.ClearValue(MaxHeightProperty);
+            }
+        }
+
+        var plain = layout == LookLayout.Classic;
+        RepoList.ItemContainerStyle = plain ? _rowStyles : null;
+        LocalSourceList.ItemContainerStyle = plain ? _rowStyles : null;
+        _look?.Show();
+        if (Root.Children[0] is ScrollViewer page)
+            page.ScrollToVerticalOffset(offset);
     }
 
     /// <summary>
@@ -256,7 +318,11 @@ public partial class SettingsWindow
 
         settings.Save();
         SettingsChanged?.Invoke(this, EventArgs.Empty);
+        Theme.Refresh();
         StatusText.Text = $"{item.Title}: {(item.IsOn ? "on" : "off")}";
+        // The look section arrives at the top of the page, and this switch is at the bottom.
+        if (item.Id == Labs.LookAndFeel.Id && item.IsOn && Root.Children[0] is ScrollViewer page)
+            page.ScrollToTop();
     }
 
     // --- Local directory sources ---

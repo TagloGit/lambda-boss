@@ -9,7 +9,7 @@ using System.Windows.Threading;
 namespace LambdaBoss.Gallery;
 
 /// <summary>
-///     lambda-boss.Gallery.exe &lt;out-dir&gt; [name-filter] [look ...]
+///     lambda-boss.Gallery.exe &lt;out-dir&gt; [name,name...] [look ...]
 ///     One PNG per window per look, and report.txt with each window's size, opening time and faults.
 /// </summary>
 internal static class Program
@@ -37,16 +37,16 @@ internal static class Program
         };
         backdrop.Show();
 
-        foreach (var look in Looks.From(args.Skip(2)))
+        foreach (var look in Shown.From(args.Skip(2)))
         {
-            look.Apply();
-            foreach (var shot in Samples.All.Where(s => s.Name.IndexOf(filter, StringComparison.Ordinal) >= 0))
+            foreach (var shot in Samples.All.Where(s => filter.Split(',').Any(f => s.Name.IndexOf(f, StringComparison.Ordinal) >= 0)))
             {
                 Window? window = null;
                 try
                 {
                     backdrop.Activate();
                     Settle(40);
+                    look.Apply();
                     var clock = Stopwatch.StartNew();
                     window = shot.Open();
                     window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -58,6 +58,7 @@ internal static class Program
                     window.Top = 40;
                     window.Activate();
                     shot.Prepare?.Invoke(window);
+                    look.Then?.Invoke();
                     Settle(250);
                     var file = look.Name.Length == 0 ? shot.Name : $"{shot.Name}.{look.Name}";
                     Photograph(window, Path.Combine(outDir, file + ".png"));

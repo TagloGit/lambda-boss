@@ -10,7 +10,7 @@
         Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="{DynamicResource Lb.Pad.Dialog}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -24,7 +24,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0">
+        <StackPanel x:Name="LeadPanel" Grid.Row="0">
             <!-- Spec 0019 (gather-next): shown only with the Labs switch on. First in
                  tab order and focused on open, so typing a name and Ctrl+Enter is the
                  whole LAMBDA flow. -->
@@ -34,8 +34,8 @@
                 <DockPanel>
                     <TextBlock Text="Lambda name"
                                DockPanel.Dock="Left"
-                               FontSize="{DynamicResource Lb.Size.Body}"
-                               FontWeight="Bold"
+                               FontSize="{DynamicResource Lb.Size.Heading}"
+                               FontWeight="{DynamicResource Lb.Weight.Heading}"
                                Foreground="{DynamicResource Lb.Heading}"
                                VerticalAlignment="Center"
                                Margin="0,0,8,0" />
@@ -66,12 +66,12 @@
         <TextBlock x:Name="SinkLabel"
                    Grid.Row="1"
                    Text="Sink"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
-        <StackPanel Grid.Row="2">
+        <StackPanel x:Name="SinkPanel" Grid.Row="2">
             <TextBlock x:Name="SinkAddressText"
                        Padding="{DynamicResource Lb.Pad.Field}"
                        FontSize="{DynamicResource Lb.Size.Body}"
@@ -86,10 +86,10 @@
                        Visibility="Collapsed" />
         </StackPanel>
 
-        <TextBlock Grid.Row="3"
+        <TextBlock x:Name="OriginalLabel" Grid.Row="3"
                    Text="Original formula"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.Heading}" />
 
@@ -109,15 +109,47 @@
                  VerticalScrollBarVisibility="Auto"
                  MaxHeight="80" />
 
-        <TextBlock Grid.Row="5"
+        <TextBlock x:Name="EditLabel" Grid.Row="5"
                    Text="Bindings"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="{DynamicResource Lb.Gap.Heading}" />
 
-        <StackPanel Grid.Row="6">
-            <Border Background="{DynamicResource Lb.Surface}"
+        <DockPanel x:Name="EditPanel" Grid.Row="6">
+            <!-- The table's headings, in the looks that have a table -->
+            <Grid x:Name="ColumnHeads" DockPanel.Dock="Top" Visibility="Collapsed" Margin="{DynamicResource Lb.Pad.RowTable}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{DynamicResource Lb.Column.Tick}" />
+                    <ColumnDefinition Width="{DynamicResource Lb.Column.Address}" />
+                    <ColumnDefinition Width="{DynamicResource Lb.Column.Role}" />
+                    <ColumnDefinition Width="{DynamicResource Lb.Column.Name}" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="1" Text="Cell" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{DynamicResource Lb.Muted}" />
+                <TextBlock Grid.Column="2" Text="Kind" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{DynamicResource Lb.Muted}" />
+                <TextBlock Grid.Column="3" Text="Name" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{DynamicResource Lb.Muted}" />
+                <TextBlock Grid.Column="4" Text="Formula" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{DynamicResource Lb.Muted}" />
+            </Grid>
+            <!-- #579: why a row couldn't be hardcoded. -->
+            <TextBlock x:Name="ValueNoteText" DockPanel.Dock="Bottom"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Warning}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0"
+                       Visibility="Collapsed" />
+            <!-- Spec 0010: the frozen-geometry caveat, once under the list and
+                 only when a slice row exists. Visibility is driven from
+                 GatherWindow.BuildRowsFromBindings. -->
+            <TextBlock x:Name="SliceNoteText" DockPanel.Dock="Bottom"
+                       Text="Slice positions are fixed at gather time — if the array later changes shape, the slice offsets don't follow."
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       FontStyle="Italic"
+                       Foreground="{DynamicResource Lb.Hint}"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0"
+                       Visibility="Collapsed" />
+            <Border x:Name="EditFrame" Background="{DynamicResource Lb.Surface}"
                     BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     MaxHeight="200">
@@ -127,13 +159,13 @@
                             <DataTemplate>
                                 <Grid Margin="{DynamicResource Lb.Pad.RowTable}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Tick}" />
                                         <!-- Address: 56 for the address itself plus
                                              14 of slack absorbing a slice row's
                                              indent (GatherRowVm.SliceIndentPixels). -->
-                                        <ColumnDefinition Width="70" />
-                                        <ColumnDefinition Width="60" />
-                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Address}" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Role}" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Name}" />
                                         <ColumnDefinition Width="*" />
                                         <!-- Auto, not a fixed 18: an unflagged row
                                              collapses the marker column to nothing
@@ -224,26 +256,7 @@
                     </ItemsControl>
                 </ScrollViewer>
             </Border>
-
-            <!-- Spec 0010: the frozen-geometry caveat, once under the list and
-                 only when a slice row exists. Visibility is driven from
-                 GatherWindow.BuildRowsFromBindings. -->
-            <TextBlock x:Name="SliceNoteText"
-                       Text="Slice positions are fixed at gather time — if the array later changes shape, the slice offsets don't follow."
-                       FontSize="{DynamicResource Lb.Size.Note}"
-                       FontStyle="Italic"
-                       Foreground="{DynamicResource Lb.Hint}"
-                       TextWrapping="Wrap"
-                       Margin="0,4,0,0"
-                       Visibility="Collapsed" />
-            <!-- #579: why a row couldn't be hardcoded. -->
-            <TextBlock x:Name="ValueNoteText"
-                       FontSize="{DynamicResource Lb.Size.Note}"
-                       Foreground="{DynamicResource Lb.Warning}"
-                       TextWrapping="Wrap"
-                       Margin="0,4,0,0"
-                       Visibility="Collapsed" />
-        </StackPanel>
+        </DockPanel>
 
         <StackPanel x:Name="OrphansSection"
                     Grid.Row="7"
@@ -264,14 +277,14 @@
                             <DataTemplate>
                                 <Grid Margin="{DynamicResource Lb.Pad.RowTable}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="28" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Tick}" />
                                         <!-- Matches the bindings list's widened
                                              address column so the two lists
                                              stay column-aligned. -->
-                                        <ColumnDefinition Width="70" />
-                                        <ColumnDefinition Width="60" />
-                                        <ColumnDefinition Width="160" />
-                                        <ColumnDefinition Width="160" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Address}" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Role}" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Name}" />
+                                        <ColumnDefinition Width="{DynamicResource Lb.Column.Name}" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
@@ -319,15 +332,15 @@
             </Border>
         </StackPanel>
 
-        <Grid Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
+        <Grid x:Name="ResultPanel" Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0"
                        Text="Preview"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
             <TextBox Grid.Row="1"
@@ -347,7 +360,7 @@
                      HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <DockPanel Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
+        <DockPanel x:Name="Footer" Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"

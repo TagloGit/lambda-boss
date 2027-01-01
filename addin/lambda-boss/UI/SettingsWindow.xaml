@@ -9,7 +9,7 @@
         ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource Lb.Window}">
 
-    <Grid Margin="{DynamicResource Lb.Pad.Popup}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Popup}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -23,15 +23,15 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <TextBlock Grid.Row="0"
+        <TextBlock x:Name="ReposLabel" Grid.Row="0"
                    Text="Repository Sources"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,0,0,8" />
 
         <!-- Add repo input -->
-        <Border Grid.Row="1" Margin="0,0,0,6"
+        <Border x:Name="AddRepoPanel" Grid.Row="1" Margin="0,0,0,6"
                 Padding="{DynamicResource Lb.Pad.Field}"
                 Background="{DynamicResource Lb.Field}"
                 BorderBrush="{DynamicResource Lb.Border}"
@@ -98,7 +98,7 @@
                                   VerticalAlignment="Center"
                                   Click="RepoEnabledCheckbox_Click" />
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <TextBlock Text="{Binding LastFetchedLabel}" Foreground="{DynamicResource Lb.Muted}" FontSize="{DynamicResource Lb.Size.Tiny}" />
                         </StackPanel>
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
@@ -108,15 +108,15 @@
         </ListBox>
 
         <!-- Local Sources Header -->
-        <TextBlock Grid.Row="3"
+        <TextBlock x:Name="LocalLabel" Grid.Row="3"
                    Text="Local Directory Sources"
-                   FontSize="{DynamicResource Lb.Size.Body}"
-                   FontWeight="Bold"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
                    Foreground="{DynamicResource Lb.Heading}"
                    Margin="0,12,0,8" />
 
         <!-- Add local source input -->
-        <Border Grid.Row="4" Margin="0,0,0,6"
+        <Border x:Name="AddLocalPanel" Grid.Row="4" Margin="0,0,0,6"
                 Padding="{DynamicResource Lb.Pad.Field}"
                 Background="{DynamicResource Lb.Field}"
                 BorderBrush="{DynamicResource Lb.Border}"
@@ -193,7 +193,7 @@
                                   VerticalAlignment="Center"
                                   Click="LocalEnabledCheckbox_Click" />
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding DisplayLabel}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <TextBlock Text="{Binding PathLabel}" Foreground="{DynamicResource Lb.Muted}" FontSize="{DynamicResource Lb.Size.Tiny}" />
                         </StackPanel>
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
@@ -203,10 +203,10 @@
         </ListBox>
 
         <!-- Library channel -->
-        <StackPanel Grid.Row="6" Margin="{DynamicResource Lb.Gap.Block}">
+        <StackPanel x:Name="ChannelPanel" Grid.Row="6" Margin="{DynamicResource Lb.Gap.Block}">
             <TextBlock Text="Library Channel"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,0,0,6" />
             <StackPanel Orientation="Horizontal">
@@ -223,8 +223,8 @@
                              Click="ChannelRadio_Click" />
             </StackPanel>
             <TextBlock Text="Popup opens on"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,12,0,6" />
             <StackPanel Orientation="Horizontal">
@@ -245,8 +245,8 @@
                              Click="OpensOnRadio_Click" />
             </StackPanel>
             <TextBlock Text="Hints"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="{DynamicResource Lb.Gap.Block}" />
             <CheckBox x:Name="ArgumentHintsCheckbox"
@@ -266,10 +266,10 @@
         </StackPanel>
 
         <!-- Labs switches -->
-        <StackPanel Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
+        <StackPanel x:Name="LabsPanel" Grid.Row="7" Margin="{DynamicResource Lb.Gap.Block}">
             <TextBlock Text="Labs Switches"
-                       FontSize="{DynamicResource Lb.Size.Body}"
-                       FontWeight="Bold"
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
                        Foreground="{DynamicResource Lb.Heading}"
                        Margin="0,0,0,6" />
             <ItemsControl x:Name="LabsSwitchList">

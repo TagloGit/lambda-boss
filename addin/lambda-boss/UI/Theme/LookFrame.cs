@@ -1,0 +1,432 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shell;
+
+using LambdaBoss.Common;
+
+namespace LambdaBoss.UI.Theming;
+
+/// <summary>
+///     A window's outside in the look in force: its frame and title bar, its size and where it
+///     opens, and the controls inside it. In the classic look, and always with the Labs switch off,
+///     the window is left as it was built.
+/// </summary>
+internal sealed class LookFrame
+{
+    private static readonly ConditionalWeakTable<Window, LookFrame> Frames = new();
+    [ThreadStatic] private static ResourceDictionary? _controls;
+
+    private readonly Window _window;
+    private readonly string _id;
+    private readonly Func<LookLayout, Size> _size;
+    private readonly Action<LookLayout>? _arrange;
+    private readonly bool _stays;
+    private readonly bool _fits;
+
+    private readonly WindowStyle _style;
+    private readonly ResizeMode _resize;
+    private readonly Size _classicSize;
+    private bool _dressed;
+    private bool _wasOn;
+    private Size _sizeAtDragStart;
+    private IntPtr _excel;
+    private bool _placing;
+
+    private LookFrame(Window window, string id, Func<LookLayout, Size> size, Action<LookLayout>? arrange, bool stays, bool fits)
+    {
+        _window = window;
+        _id = id;
+        _size = size;
+        _arrange = arrange;
+        _stays = stays;
+        _fits = fits;
+        _style = window.WindowStyle;
+        _resize = window.ResizeMode;
+        _classicSize = new Size(window.Width, window.Height);
+    }
+
+    /// <summary>
+    ///     Gives a window the look's frame, now and whenever the look changes. Call it after
+    ///     <see cref="Theme.Attach" /> and after the content is built.
+    /// </summary>
+    /// <param name="id">The name its size is remembered under.</param>
+    /// <param name="size">Its size in each layout. Height 0: as tall as what it shows, up to the screen.</param>
+    /// <param name="arrange">Arranges the content; told Classic for the classic look.</param>
+    /// <param name="stays">Keep place and size when the look changes under it (Settings).</param>
+    public static void Attach(Window window, string id, Func<LookLayout, Size> size, Action<LookLayout>? arrange = null, bool stays = false)
+    {
+        var frame = new LookFrame(window, id, size, arrange, stays, size(LookLayout.Form).Height == 0);
+        Frames.Add(window, frame);
+        Theme.OnRestyle(window, frame.Apply);
+        window.SourceInitialized += (_, _) => frame.OnHandle();
+        window.Loaded += (_, _) => frame.PlaceAgain();
+        window.ContentRendered += (_, _) => frame.Settle();
+        window.MouseLeftButtonDown += frame.Drag;
+        if (Theme.Options.On)
+            frame.Apply();
+    }
+
+    /// <summary>The look's controls, font and title bar only, for the small windows that place and size themselves.</summary>
+    public static void Dress(Window window)
+    {
+        if (!Options.On)
+            return;
+        window.SetResourceReference(Control.FontSizeProperty, ThemeKeys.SizeNote);
+        if (!Options.Look.IsClassic)
+        {
+            window.Resources.MergedDictionaries.Add(Controls);
+            window.SetResourceReference(Control.FontFamilyProperty, ThemeKeys.UiFont);
+        }
+
+        // Once the window has said what it is: its width and frame are set after this is called.
+        window.SourceInitialized += (_, _) =>
+        {
+            window.Width *= Grow;
+            if (!Options.Look.IsClassic && window.WindowStyle == WindowStyle.ToolWindow)
+            {
+                window.WindowStyle = WindowStyle.SingleBorderWindow;
+                if (window.ResizeMode == ResizeMode.CanResizeWithGrip)
+                    window.ResizeMode = ResizeMode.CanResize;
+            }
+
+            PaintTitleBar(window);
+        };
+    }
+
+    /// <summary>The sizes most dialogs use.</summary>
+    public static Size DialogSize(LookLayout layout, bool hasResult = true) => layout switch
+    {
+        LookLayout.Form => new Size(720, 0),
+        LookLayout.Panes => new Size(hasResult ? 1060 : 680, 0),
+        LookLayout.Side => new Size(560, 0),
+        _ => new Size(680, 0)
+    };
+
+    /// <summary>Forgets every remembered size and place.</summary>
+    public static void Forget()
+    {
+        Settings.Current.Windows.Clear();
+        Settings.Current.Save();
+    }
+
+    /// <summary>The looks' text box style, for a window whose own style would hide it.</summary>
+    public static Style TextBoxStyle => (Style)Controls["Lb.TextBoxStyle"];
+
+    public static Style RowStyle => (Style)Controls[typeof(ListBoxItem)];
+
+    private static ResourceDictionary Controls => _controls ??=
+        (ResourceDictionary)Application.LoadComponent(new Uri("/lambda-boss;component/UI/Theme/Controls.xaml", UriKind.Relative));
+
+    /// <summary>Wider text needs a wider window, though not in full proportion.</summary>
+    private static double Grow => 1 + (Options.TextScale - 1) * 0.8;
+
+    private static LookOptions Options => Theme.Options;
+    private LookLayout Layout => Options.Look.Layout;
+    private string Key => Options.Look.Id + ":" + _id;
+
+    private double[]? Remembered =>
+        Options.On && Settings.Current.Windows.TryGetValue(Key, out var v) && v.Length == 4 ? v : null;
+
+    private void Apply()
+    {
+        var options = Options;
+        if (!options.On && !_wasOn)
+            return;
+        _wasOn = options.On;
+        var dressed = !options.Look.IsClassic;
+
+        var merged = _window.Resources.MergedDictionaries;
+        if (dressed && !_dressed)
+            merged.Add(Controls);
+        else if (!dressed && _dressed)
+            merged.Remove(Controls);
+        _dressed = dressed;
+
+        if (dressed)
+        {
+            _window.SetResourceReference(Control.FontFamilyProperty, ThemeKeys.UiFont);
+            _window.SetResourceReference(Control.FontSizeProperty, ThemeKeys.SizeBody);
+        }
+        else
+        {
+            _window.ClearValue(Control.FontFamilyProperty);
+            _window.ClearValue(Control.FontSizeProperty);
+        }
+
+        WindowChrome.SetWindowChrome(_window, options.Look.Borderless
+            ? new WindowChrome
+            {
+                CaptionHeight = 0,
+                ResizeBorderThickness = new Thickness(6),
+                GlassFrameThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false
+            }
+            : null);
+        _window.WindowStyle = !dressed ? _style : options.Look.Borderless ? WindowStyle.None : WindowStyle.SingleBorderWindow;
+        _window.ResizeMode = dressed ? ResizeMode.CanResize : _resize;
+
+        _arrange?.Invoke(Layout);
+        if (!(_stays && _window.IsVisible))
+            SetSize();
+        PaintTitleBar(_window);
+        // WPF puts its icon back after a change of frame, so once more when it has settled.
+        if (_window.IsVisible)
+            _window.Dispatcher.BeginInvoke(new Action(() => PaintTitleBar(_window)));
+        PlaceAgain();
+    }
+
+    private void SetSize()
+    {
+        _window.SizeToContent = SizeToContent.Manual;
+        _window.ClearValue(FrameworkElement.MaxHeightProperty);
+        _window.MinWidth = 320;
+        if (Remembered is { } r)
+        {
+            _window.Width = r[0];
+            _window.Height = r[1];
+            return;
+        }
+
+        var grow = Grow;
+        if (Options.Look.IsClassic)
+        {
+            _window.Width = _classicSize.Width * grow;
+            _window.Height = _classicSize.Height * grow;
+            return;
+        }
+
+        _window.MaxHeight = SystemParameters.WorkArea.Height * 0.94;
+        var size = _size(Layout);
+        _window.Width = size.Width * grow;
+        if (size.Height > 0)
+            _window.Height = size.Height * grow;
+        else
+            _window.SizeToContent = SizeToContent.Height;
+    }
+
+    /// <summary>A window sized to what it shows keeps that size from then on: it must not jump as you type.</summary>
+    private void Settle()
+    {
+        if (!Options.On || !_fits || _window.SizeToContent == SizeToContent.Manual)
+            return;
+        var height = _window.ActualHeight;
+        // The frame is styled after Windows has measured it, which costs the content a few pixels:
+        // give back what it lacks, or a window with room to spare shows a scrollbar.
+        if (_window.Content is FrameworkElement content)
+        {
+            var has = content.ActualHeight + content.Margin.Top + content.Margin.Bottom;
+            content.Measure(new Size(content.ActualWidth + content.Margin.Left + content.Margin.Right, double.PositiveInfinity));
+            height = Math.Min(_window.MaxHeight, height + Math.Max(0, Math.Ceiling(content.DesiredSize.Height - has) + 1));
+            content.InvalidateMeasure();
+        }
+
+        _window.SizeToContent = SizeToContent.Manual;
+        _window.Height = height;
+    }
+
+    private void Drag(object sender, MouseButtonEventArgs e)
+    {
+        // No title bar to hold, so the background is the handle.
+        if (Options.Look.Borderless && e.ButtonState == MouseButtonState.Pressed)
+            _window.DragMove();
+    }
+
+    // ------------------------------------------------------------ the frame Windows draws
+
+    private void OnHandle()
+    {
+        PaintTitleBar(_window);
+        HwndSource.FromHwnd(new WindowInteropHelper(_window).Handle)?.AddHook(OnMessage);
+    }
+
+    private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
+    {
+        const int enterSizeMove = 0x0231, exitSizeMove = 0x0232;
+        if (message == enterSizeMove)
+            _sizeAtDragStart = new Size(_window.ActualWidth, _window.ActualHeight);
+        else if (message == exitSizeMove && Options.On)
+            Remember(hwnd);
+        return IntPtr.Zero;
+    }
+
+    /// <summary>Keeps a size or place Tim chose by hand, for this look and window.</summary>
+    private void Remember(IntPtr hwnd)
+    {
+        var resized = Math.Abs(_window.ActualWidth - _sizeAtDragStart.Width) > 1
+                      || Math.Abs(_window.ActualHeight - _sizeAtDragStart.Height) > 1;
+        if (!resized && Options.Place != LookPlace.Left)
+            return;
+        double left = 0, top = 0;
+        if (NativeMethods.GetWindowRect(hwnd, out var me) && NativeMethods.GetWindowRect(_excel, out var excel))
+        {
+            left = me.Left - excel.Left;
+            top = me.Top - excel.Top;
+        }
+
+        Settings.Current.Windows[Key] = new[] { Math.Round(_window.ActualWidth), Math.Round(_window.ActualHeight), left, top };
+        Settings.Current.Save();
+    }
+
+    private static void PaintTitleBar(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero)
+            return;
+        var options = Options;
+        var classic = options.Look.IsClassic;
+
+        // Attributes an older Windows doesn't know are refused and do no harm.
+        Set(hwnd, 20, classic ? 0 : options.Dark ? 1 : 0);
+        Set(hwnd, 33, classic ? 0 : 2);
+        Set(hwnd, 35, classic ? -1 : ColorRef(ThemeKeys.Window));
+        Set(hwnd, 36, classic ? -1 : ColorRef(ThemeKeys.Text));
+        Set(hwnd, 34, classic ? -1 : ColorRef(ThemeKeys.Edge));
+        if (classic || window.WindowStyle != WindowStyle.SingleBorderWindow)
+            return;
+
+        // A dialog's title bar: no icon, nothing to minimise to, just the close button.
+        const int gwlStyle = -16, minimizeAndMaximize = 0x00030000, dialogFrame = 0x0001;
+        _ = NativeMethods.SetWindowLong(hwnd, gwlStyle, NativeMethods.GetWindowLong(hwnd, gwlStyle) & ~minimizeAndMaximize);
+        _ = NativeMethods.SetWindowLong(hwnd, NativeMethods.GwlExStyle,
+            NativeMethods.GetWindowLong(hwnd, NativeMethods.GwlExStyle) | dialogFrame);
+        SendMessage(hwnd, 0x0080, IntPtr.Zero, IntPtr.Zero);
+        SendMessage(hwnd, 0x0080, new IntPtr(1), IntPtr.Zero);
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate | 0x0002 | 0x0020);
+    }
+
+    private static int ColorRef(string key)
+    {
+        var c = ((SolidColorBrush)Theme.Brush(key)).Color;
+        return c.R | (c.G << 8) | (c.B << 16);
+    }
+
+    private static void Set(IntPtr hwnd, int attribute, int value) => _ = DwmSetWindowAttribute(hwnd, attribute, ref value, 4);
+
+    // ------------------------------------------------------------ where it opens
+
+    /// <summary>The active cell on screen, noted on Excel's thread before a window opens beside it.</summary>
+    public static NativeMethods.Rect? ActiveCell
+    {
+        get => (NativeMethods.Rect?)_activeCell;
+        set => _activeCell = value;
+    }
+
+    private static volatile object? _activeCell;
+
+    /// <summary>
+    ///     Places a window where the look or the settings say. False when there is nothing to say and
+    ///     it should be centred on Excel as always.
+    /// </summary>
+    public static bool TryPlace(IntPtr excel, IntPtr hwnd)
+    {
+        if (!Options.On || HwndSource.FromHwnd(hwnd)?.RootVisual is not Window window || !Frames.TryGetValue(window, out var frame))
+            return false;
+        frame._excel = excel;
+        return frame.Place(hwnd);
+    }
+
+    private void PlaceAgain()
+    {
+        if (!Options.On || _placing || _excel == IntPtr.Zero || (_stays && _window.IsVisible))
+            return;
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd != IntPtr.Zero)
+            WindowPositioner.CenterOnExcel(_excel, hwnd);
+    }
+
+    private bool Place(IntPtr hwnd)
+    {
+        var place = Options.Place ?? Options.Look.OwnPlace;
+        if (!NativeMethods.GetWindowRect(_excel, out var excel))
+            return false;
+        var monitor = NativeMethods.MonitorFromWindow(_excel, NativeMethods.MonitorDefaultToNearest);
+        var info = NativeMethods.Monitorinfo.Create();
+        NativeMethods.GetMonitorInfo(monitor, ref info);
+        var work = info.rcWork;
+        var scale = NativeMethods.GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 ? dpi / 96.0 : 1;
+        var sheet = SheetArea(_excel) ?? excel;
+
+        _placing = true;
+        try
+        {
+            _window.MaxHeight = work.Height / scale * 0.92;
+            if (_window.Width > work.Width / scale)
+                _window.Width = work.Width / scale;
+            if (place == LookPlace.Right && Layout == LookLayout.Side && Remembered == null)
+            {
+                _window.SizeToContent = SizeToContent.Manual;
+                _window.Height = Math.Max(420, sheet.Height / scale);
+            }
+        }
+        finally
+        {
+            _placing = false;
+        }
+
+        if (!NativeMethods.GetWindowRect(hwnd, out var me))
+            return false;
+        int left, top;
+        switch (place)
+        {
+            case LookPlace.Cell when ActiveCell is { } cell:
+                left = cell.Left;
+                top = cell.Bottom + 4;
+                if (top + me.Height > work.Bottom)
+                    top = cell.Top - me.Height - 4;
+                // No room above or below: beside it, so the cell stays in view.
+                if (top < work.Top)
+                {
+                    top = Math.Max(work.Top, work.Bottom - me.Height);
+                    left = cell.Right + 8;
+                    if (left + me.Width > work.Right)
+                        left = cell.Left - me.Width - 8;
+                }
+
+                break;
+            case LookPlace.Top:
+                left = excel.Left + (excel.Width - me.Width) / 2;
+                top = excel.Top + excel.Height / 8;
+                break;
+            case LookPlace.Right:
+                left = sheet.Right - me.Width - (int)(20 * scale);
+                top = sheet.Top;
+                break;
+            case LookPlace.Left when Remembered is { } r:
+                left = excel.Left + (int)r[2];
+                top = excel.Top + (int)r[3];
+                break;
+            default:
+                return false;
+        }
+
+        left = Math.Max(work.Left, Math.Min(left, work.Right - me.Width));
+        top = Math.Max(work.Top, Math.Min(top, work.Bottom - me.Height));
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        return true;
+    }
+
+    /// <summary>The grid of the workbook in front, in screen pixels: Excel's window less its ribbon and bars.</summary>
+    private static NativeMethods.Rect? SheetArea(IntPtr excel)
+    {
+        var desk = FindWindowEx(excel, IntPtr.Zero, "XLDESK", null);
+        var grid = desk == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(desk, IntPtr.Zero, "EXCEL7", null);
+        return grid != IntPtr.Zero && NativeMethods.GetWindowRect(grid, out var r) && r is { Width: > 200, Height: > 200 } ? r : null;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l);
+}

@@ -178,6 +178,33 @@ public sealed class Settings
     public string ExampleCheckMode { get; set; } = "toast";
 
     /// <summary>
+    ///     Look and feel (Labs, #584), each by name; an unknown name reads as the default. Used only
+    ///     while the <c>look-and-feel</c> switch is on. See <c>UI/Theme/LookOptions.cs</c>.
+    /// </summary>
+    public string Look { get; set; } = "classic";
+
+    /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
+    public string LookColours { get; set; } = "own";
+
+    /// <summary>"small", "normal", "large" or "larger".</summary>
+    public string TextSize { get; set; } = "normal";
+
+    /// <summary>"compact", "normal" or "roomy".</summary>
+    public string Density { get; set; } = "normal";
+
+    /// <summary>The font for formulas and names; empty is Consolas.</summary>
+    public string CodeFont { get; set; } = "";
+
+    /// <summary>Where windows open: "own" (the look's place), "centre", "cell", "right" or "left" (where it was left).</summary>
+    public string WindowPlace { get; set; } = "own";
+
+    /// <summary>
+    ///     The size a window was last dragged to, and where it stood from Excel's corner, by look and
+    ///     window: width, height (WPF units), then left, top (pixels).
+    /// </summary>
+    public Dictionary<string, double[]> Windows { get; set; } = new();
+
+    /// <summary>
     ///     Returns the current settings instance, loading from disk on first access.
     /// </summary>
     public static Settings Current => _current ??= Load();

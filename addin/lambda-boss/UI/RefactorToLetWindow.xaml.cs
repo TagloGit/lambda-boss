@@ -62,6 +62,23 @@ public partial class RefactorToLetWindow
     {
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Refactor to LET",
+            Root = Root,
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, OriginalFormulaText, false) },
+            EditLabel = EditLabel,
+            Edit = EditFrame,
+            Extras = new FrameworkElement[] { PromotablesHeader, PromotablesBorder, CalcBindingsHeader, CalcBindingsBorder },
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame, PromotablesBorder, CalcBindingsBorder },
+            Capped = new FrameworkElement[] { EditFrame }
+        });
+        LookFrame.Attach(this, "refactor", l => LookFrame.DialogSize(l), layout.Arrange);
         _result = initial;
         _recompute = recompute;
 
@@ -91,7 +108,11 @@ public partial class RefactorToLetWindow
     }
 
     // The rows take their brushes from code, so they are asked for them again.
-    private void OnThemeChanged() => InputsList.Items.Refresh();
+    private void OnThemeChanged()
+    {
+        foreach (var row in _rows)
+            row.Restyle();
+    }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
@@ -557,6 +578,9 @@ public class RefactorInputRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

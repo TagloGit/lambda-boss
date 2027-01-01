@@ -71,7 +71,7 @@ public class LetInputRow : INotifyPropertyChanged
     ///     A state row's RHS is a whole SetVars call, so it's capped to leave room for the
     ///     parameter box. Ordinary rows stay uncapped.
     /// </summary>
-    public double RhsPreviewMaxWidth => _isStateStepRow ? 200 : double.PositiveInfinity;
+    public double RhsPreviewMaxWidth => _isStateStepRow || !Theme.Options.Look.IsClassic ? 200 : double.PositiveInfinity;
 
     /// <summary>True on the rows of a state step that the input badge can move to.</summary>
     public bool CanTakeInputBadge => _isStateStepRow && Badge.Length == 0;
@@ -167,6 +167,20 @@ public partial class LetToLambdaWindow
     {
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "LET to LAMBDA",
+            Root = Root,
+            Lead = new FrameworkElement[] { LeadLabel, LambdaNameBox, NameErrorText },
+            EditLabel = EditLabel,
+            Edit = EditFrame,
+            Extras = new FrameworkElement[] { OptionalWarningText, FoldPanel },
+            Footer = Footer,
+            Status = StatusText
+        });
+        LookFrame.Attach(this, "let-to-lambda", l => LookFrame.DialogSize(l, hasResult: false), layout.Arrange);
         _parsed = parsed;
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;

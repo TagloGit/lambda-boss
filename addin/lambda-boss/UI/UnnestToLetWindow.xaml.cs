@@ -53,6 +53,22 @@ public partial class UnnestToLetWindow
     {
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Unnest",
+            Root = Root,
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, OriginalFormulaText, false) },
+            EditLabel = EditHeader,
+            Edit = EditFrame,
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame },
+            Capped = new FrameworkElement[] { EditFrame }
+        });
+        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), layout.Arrange);
         _result = initial;
         _recompute = recompute;
 
@@ -79,7 +95,11 @@ public partial class UnnestToLetWindow
     }
 
     // The rows take their brushes from code, so they are asked for them again.
-    private void OnThemeChanged() => StepsList.Items.Refresh();
+    private void OnThemeChanged()
+    {
+        foreach (var row in _rows)
+            row.Restyle();
+    }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
@@ -398,6 +418,9 @@ public class UnnestStepRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

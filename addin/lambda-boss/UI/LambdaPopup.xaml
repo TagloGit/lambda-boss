@@ -9,7 +9,7 @@
         ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource Lb.Window}">
 
-    <Grid Margin="{DynamicResource Lb.Pad.Popup}">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Popup}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -54,7 +54,7 @@
                  Grid.Row="1"
                  Margin="0,0,0,6"
                  Padding="{DynamicResource Lb.Pad.Field}"
-                 FontSize="{DynamicResource Lb.Size.Input}"
+                 FontSize="{DynamicResource Lb.Size.Search}"
                  Background="{DynamicResource Lb.Field}"
                  Foreground="{DynamicResource Lb.Text}"
                  CaretBrush="{DynamicResource Lb.Text}"
@@ -87,7 +87,7 @@
                  Foreground="{DynamicResource Lb.Text}"
                  BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 FontFamily="{DynamicResource Lb.ListFont}"
                  FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single">
             <ListBox.ItemTemplate>
@@ -97,7 +97,7 @@
                             <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                             <TextBlock Text="{Binding SourceIcon}" Foreground="{DynamicResource Lb.Text}" FontSize="{DynamicResource Lb.Size.Small}"
                                        VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <TextBlock Text="{Binding DisplayName}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <TextBlock Text="  " />
                             <TextBlock Text="{Binding LambdaCountLabel}" Foreground="{DynamicResource Lb.Info}" FontSize="{DynamicResource Lb.Size.Small}"
                                        VerticalAlignment="Center" />
@@ -122,7 +122,7 @@
                  Foreground="{DynamicResource Lb.Text}"
                  BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 FontFamily="{DynamicResource Lb.ListFont}"
                  FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  Visibility="Collapsed">
@@ -138,7 +138,7 @@
                         </Grid.ColumnDefinitions>
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="{DynamicResource Lb.Name}" />
+                            <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <Border Visibility="{Binding ConstBadgeVisibility}"
                                     Background="{DynamicResource Lb.Badge}" CornerRadius="{DynamicResource Lb.Radius}" Margin="6,0,0,0" Padding="4,0">
                                 <TextBlock Text="const" Foreground="{DynamicResource Lb.BadgeText}" FontSize="{DynamicResource Lb.Size.Tiny}"
@@ -163,7 +163,7 @@
                  Foreground="{DynamicResource Lb.Text}"
                  BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 FontFamily="{DynamicResource Lb.ListFont}"
                  FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  Visibility="Collapsed">
@@ -176,7 +176,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
-                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="Bold"
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}"
                                    Foreground="{DynamicResource Lb.Name}" VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="{DynamicResource Lb.Muted}"
                                    FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center"
@@ -220,7 +220,15 @@
         </Border>
 
         <!-- Status bar -->
-        <DockPanel Grid.Row="5" Margin="0,4,0,0">
+        <DockPanel x:Name="StatusBar" Grid.Row="5" Margin="0,4,0,0">
+            <!-- The chosen row's description, in the looks whose rows are names only -->
+            <TextBlock x:Name="DetailText"
+                       DockPanel.Dock="Top"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       TextWrapping="Wrap"
+                       TextTrimming="CharacterEllipsis"
+                       Visibility="Collapsed" />
             <TextBlock x:Name="ChannelBadge"
                        DockPanel.Dock="Right"
                        Margin="8,0,0,0"

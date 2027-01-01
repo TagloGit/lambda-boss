@@ -58,7 +58,7 @@ internal static class Walk
                 _ = content;
             }
 
-            if (Ratio(text) is { } ratio && ratio < 4.5)
+            if (!OffButton(text) && Ratio(text) is { } ratio && ratio < 4.5)
                 yield return $"FAINT {ratio:0.0} {words}";
         }
     }
@@ -70,6 +70,15 @@ internal static class Walk
     {
         var clip = System.Windows.Controls.Primitives.LayoutInformation.GetLayoutClip(e);
         return clip?.Bounds;
+    }
+
+    /// <summary>A button that is off draws another face, which its Background doesn't tell.</summary>
+    private static bool OffButton(DependencyObject element)
+    {
+        for (var p = element; p != null; p = VisualTreeHelper.GetParent(p))
+            if (p is System.Windows.Controls.Primitives.ButtonBase { IsEnabled: false } and not System.Windows.Controls.Primitives.ToggleButton)
+                return true;
+        return false;
     }
 
     private static double? Ratio(TextBlock text)

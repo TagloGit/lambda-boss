@@ -29,6 +29,14 @@ public partial class LambdaPopup
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewTextInput += OnPreviewTextInput;
+        foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
+        {
+            _classicRows[list] = list.ItemTemplate;
+            list.SelectionChanged += (_, _) => ShowDetail();
+        }
+
+        LookFrame.Attach(this, "popup", PopupSize, Arrange);
         _allCommands = PopupCommands.InOrder(BuildCommandRegistry());
         CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, "");
     }
@@ -234,8 +242,90 @@ public partial class LambdaPopup
     private void OnThemeChanged()
     {
         ArrangeModeLabels();
-        SwitchMode(_mode);
+        ShowActiveLabel();
         LibraryList.Items.Refresh();
+    }
+
+    // ------------------------------------------------------------ the looks (#584)
+
+    private readonly Dictionary<ListBox, DataTemplate> _classicRows = new();
+
+    private static Size PopupSize(LookLayout layout) => layout switch
+    {
+        LookLayout.Form => new Size(680, 470),
+        LookLayout.Panes => new Size(600, 600),
+        LookLayout.Side => new Size(460, 700),
+        _ => new Size(640, 480)
+    };
+
+    /// <summary>The rows, the mode bar and the chosen row's description, as the look has them.</summary>
+    private void Arrange(LookLayout layout)
+    {
+        var classic = layout == LookLayout.Classic;
+        foreach (var list in _classicRows.Keys)
+            list.ItemTemplate = classic
+                ? _classicRows[list]
+                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + layout
+                    : (ReferenceEquals(list, LibraryList) ? "Lb.Library" : "Lb.Lambda")
+                      + (layout is LookLayout.Minimal or LookLayout.Side ? ".Name" : ""));
+
+        // No mode bar where the box itself says what you're looking at.
+        ModeBar.Visibility = layout == LookLayout.Minimal ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var list in _classicRows.Keys)
+            list.BorderThickness = new Thickness(layout is LookLayout.Minimal or LookLayout.Side ? 0 : 1);
+        DetailText.Visibility = layout is LookLayout.Minimal or LookLayout.Side ? Visibility.Visible : Visibility.Collapsed;
+        ShowDetail();
+    }
+
+    private void ShowDetail()
+    {
+        // Two lines kept whatever the text, so the list doesn't change height as you move.
+        DetailText.Height = Math.Ceiling(DetailText.FontSize * DetailText.FontFamily.LineSpacing) * 2 + 4;
+        DetailText.Text = ActiveList.SelectedItem switch
+        {
+            SlashCommand c => c.Description,
+            LibraryDisplayItem l => l.Description,
+            LambdaDisplayItem l => l.Description,
+            _ => ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0 ? "Nothing matches. Esc to start again." : ""
+        };
+    }
+
+    private void NextLook()
+    {
+        var settings = Settings.Current;
+        settings.Look = Looks.After(Looks.Find(settings.Look)).Id;
+        settings.Save();
+        Theme.Refresh();
+        StatusText.Text = $"{Theme.Options.Look.Name}: {Theme.Options.Look.Purpose}";
+    }
+
+    /// <summary>Alt+1 to Alt+9 run that row, in the looks' popup only.</summary>
+    private bool RunRow(KeyEventArgs e)
+    {
+        if (!Theme.Options.On || Keyboard.Modifiers != ModifierKeys.Alt)
+            return false;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 : -1;
+        if (row < 0 || row >= ActiveList.Items.Count)
+            return false;
+        ActiveList.SelectedIndex = row;
+        if (_mode == PopupMode.Commands)
+            ExecuteSelectedCommand();
+        else
+            BeginLoad(fromSearchBox: false);
+        return true;
+    }
+
+    /// <summary>Typing after moving into the list goes on filtering, in the looks' popup only.</summary>
+    private void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (!Theme.Options.On || _prefixPromptActive || SearchBox.IsFocused || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0]))
+            return;
+        SearchBox.Focus();
+        SearchBox.CaretIndex = SearchBox.Text.Length;
+        SearchBox.SelectedText = e.Text;
+        SearchBox.CaretIndex = SearchBox.Text.Length;
+        e.Handled = true;
     }
 
     /// <summary>
@@ -272,6 +362,12 @@ public partial class LambdaPopup
         if (_prefixPromptActive)
         {
             HandlePrefixKeyDown(e);
+            return;
+        }
+
+        if (RunRow(e))
+        {
+            e.Handled = true;
             return;
         }
 
@@ -426,9 +522,7 @@ public partial class LambdaPopup
     {
         _nav.Set(newMode);
 
-        SetLabelActive(LibraryModeLabel, _mode == PopupMode.Library);
-        SetLabelActive(SearchModeLabel, _mode == PopupMode.Search);
-        SetLabelActive(CommandsModeLabel, _mode == PopupMode.Commands);
+        ShowActiveLabel();
 
         LibraryList.Visibility = _mode == PopupMode.Library ? Visibility.Visible : Visibility.Collapsed;
         LambdaList.Visibility = _mode == PopupMode.Search ? Visibility.Visible : Visibility.Collapsed;
@@ -440,6 +534,19 @@ public partial class LambdaPopup
             ShowIdleStatus();
 
         ApplyFilter(SearchBox.Text);
+    }
+
+    private void ShowActiveLabel()
+    {
+        SetLabelActive(LibraryModeLabel, _mode == PopupMode.Library);
+        SetLabelActive(SearchModeLabel, _mode == PopupMode.Search);
+        SetLabelActive(CommandsModeLabel, _mode == PopupMode.Commands);
+        Ui.SetPlaceholder(SearchBox, _mode switch
+        {
+            PopupMode.Commands => "Run a command",
+            PopupMode.Library => "Pick a library, or search all LAMBDAs",
+            _ => "Search all LAMBDAs"
+        });
     }
 
     private static void SetLabelActive(TextBlock label, bool active)
@@ -455,6 +562,7 @@ public partial class LambdaPopup
             CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, rawQuery);
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
+            ShowDetail();
             return;
         }
 
@@ -507,6 +615,8 @@ public partial class LambdaPopup
             if (LambdaList.Items.Count > 0)
                 LambdaList.SelectedIndex = 0;
         }
+
+        ShowDetail();
     }
 
     private ListBox ActiveList => _mode switch
@@ -720,7 +830,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => NamesCommand.NameTheSelection());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+Shift+N"),
         new SlashCommand(
             PopupCommands.Rename,
             "Rename the name at hand: a name covering the cell, its LET names, the names it reads (Ctrl+Shift+R)",
@@ -729,7 +839,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.RenameAtHand());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+Shift+R"),
         new SlashCommand(
             PopupCommands.Names,
             "Every name in a list: type to filter, Enter renames, Alt+N opens Excel's Name Manager (Ctrl+F3)",
@@ -738,7 +848,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.ShowNames());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+F3"),
         new SlashCommand(
             PopupCommands.NamesUndo,
             "Undo the add-in's last name change (a name defined, re-pointed, renamed or rewritten by the Name Box guard)",
@@ -776,6 +886,11 @@ public partial class LambdaPopup
                 Hide();
                 ShowLambdaPopupCommand.ShowSettings();
             }),
+        new SlashCommand(
+            PopupCommands.NextLook,
+            "Show Lambda Boss in the next look; press Enter again for the one after. Settings lists them all",
+            NextLook,
+            () => Labs.IsOn(Labs.LookAndFeel)),
     };
 
     internal static string MakeLoadedKey(string repoUrl, string libraryName) =>
