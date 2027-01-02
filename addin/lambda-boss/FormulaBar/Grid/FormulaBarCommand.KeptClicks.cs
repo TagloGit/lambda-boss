@@ -28,7 +28,16 @@ internal static partial class FormulaBarCommand
             (Kind, X, Y, Grid, Shift, Ctrl) = (kind, x, y, grid, shift, ctrl);
             To = (x, y);
             Released = kind == PointerPhase.RightDown;
+            _windowAt = WindowNow;
         }
+
+        private readonly PixelRect? _windowAt;
+
+        // Not the grid's: that also moves with the formula bar's height.
+        private PixelRect? WindowNow => FormulaBarNative.RectOf(FormulaBarNative.TopLevelOf(Grid));
+
+        /// <summary>Excel's window was moved, resized or minimised since: another cell may be under the point now.</summary>
+        public bool IsWindowMoved => WindowNow != _windowAt;
 
         public PointerPhase Kind { get; }
         public int X { get; }
@@ -158,7 +167,9 @@ internal static partial class FormulaBarCommand
         var done = false;
         try
         {
-            if (ExcelGate.Allows("a click"))
+            if (click.IsWindowMoved)
+                Logger.Info("FormulaBar: Excel's window moved before a click was done");
+            else if (ExcelGate.Allows("a click"))
                 done = pointing ? PointWith(click) : SelectWith(click);
         }
         catch (Exception ex)
