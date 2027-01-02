@@ -230,6 +230,15 @@ public class FormulaBarGeometryTests
     }
 
     [Theory]
+    [InlineData(1, 48, true, 3)]  // one line wrapped over three rows
+    [InlineData(1, 48, false, 1)]
+    [InlineData(9, 32, true, 2)]  // seven of nine folded away
+    [InlineData(9, 32, false, 2)]
+    [InlineData(4, 0, true, 4)]   // not laid out yet
+    public void Rows_CountsWrappedOnesAndNotFoldedOnes(int lines, double height, bool wrap, int rows) =>
+        Assert.Equal(rows, OverlayGeometry.Rows(lines, height, 16, wrap));
+
+    [Theory]
     [InlineData(10.0, 1.0, 10)]
     [InlineData(10.0, 1.25, 13)]
     [InlineData(16.0, 1.5, 24)]

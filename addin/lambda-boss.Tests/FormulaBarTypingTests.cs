@@ -1,5 +1,6 @@
 using LambdaBoss.FormulaBar.Assist;
 using LambdaBoss.FormulaBar.Commands;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Text;
 using Xunit;
 
@@ -170,10 +171,10 @@ public class FormulaBarTypingTests
         Assert.Equal("=Sales[Amount|", Accepted("=Sales[Am|", "Amount", brackets: false));
     }
 
-    private static bool Enter(string marked, string selected, bool moved = false, AssistCatalog? catalog = null)
+    private static bool Enter(string marked, string selected, bool moved = false, AssistCatalog? catalog = null, string option = "tab-enter")
     {
         var items = Items(marked, catalog);
-        return CompletionSource.EnterAccepts(Spot(marked, catalog)!, items, items.First(i => i.Text == selected), moved);
+        return CompletionSource.EnterAccepts(option, Spot(marked, catalog)!, items, items.First(i => i.Text == selected), moved);
     }
 
     private static AssistCatalog WithName(string name)
@@ -209,6 +210,25 @@ public class FormulaBarTypingTests
         Assert.True(Enter("=WEEKDAY(A1,1|", "11", moved: true));
         Assert.False(Enter("=WEEKDAY(A1,1|", "1"));
         Assert.True(Enter("=LET(a1, 5, a12, 2, a1|", "a12", moved: true));
+    }
+
+    [Fact]
+    public void Enter_InStandard_TakesOnlyAnArrowPick()
+    {
+        Assert.Equal("tab-pick", FormulaBarOptions.Accept.Standard);
+        Assert.Equal("tab", FormulaBarOptions.Accept.Minimal);
+        Assert.True(Enter("=WEEKDAY(A1,1|", "11", moved: true, option: "tab-pick"));
+        Assert.False(Enter("=ROU|", "ROUND", option: "tab-pick"));
+        Assert.False(Enter("=WEEKDAY(A1,1|", "11", moved: true, option: "tab"));
+    }
+
+    [Fact]
+    public void List_APickThatHasLeftTheListIsGone()
+    {
+        // =A, Down to ABS, then 1: only a1b is left.
+        var abs = Items("=LET(a1b,1,A|").First(i => i.Text == "ABS");
+        Assert.Equal(-1, CompletionPopup.IndexOf(Items("=LET(a1b,1,A1|"), abs));
+        Assert.True(CompletionPopup.IndexOf(Items("=LET(a1b,1,AB|"), abs) >= 0);
     }
 
     [Fact]

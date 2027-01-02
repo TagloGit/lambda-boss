@@ -33,15 +33,23 @@ internal sealed class CompletionPopup
     /// <summary>An item was clicked.</summary>
     public event Action<CompletionItem>? Clicked;
 
-    /// <summary>Shows other items, the first selected, or the same one as before when <paramref name="keep" />.</summary>
-    public void Show(IReadOnlyList<CompletionItem> items, bool keep)
+    /// <summary>
+    ///     Shows other items, the first selected, or the same one as before when <paramref name="keep" />:
+    ///     true when it's still there.
+    /// </summary>
+    public bool Show(IReadOnlyList<CompletionItem> items, bool keep)
     {
-        var index = 0;
-        if (keep && Selected is { } before)
-            for (var i = 0; i < items.Count && index == 0; i++)
-                if (items[i].Text == before.Text)
-                    index = i;
-        _rows.Set(items, index);
+        var index = keep && Selected is { } before ? IndexOf(items, before) : -1;
+        _rows.Set(items, Math.Max(0, index));
+        return index >= 0;
+    }
+
+    internal static int IndexOf(IReadOnlyList<CompletionItem> items, CompletionItem item)
+    {
+        for (var i = 0; i < items.Count; i++)
+            if (items[i].Text == item.Text)
+                return i;
+        return -1;
     }
 
     /// <summary>Moves the selection by <paramref name="delta"/> rows, stopping at the ends.</summary>

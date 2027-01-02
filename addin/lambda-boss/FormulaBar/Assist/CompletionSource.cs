@@ -342,19 +342,22 @@ internal sealed class CompletionSource
         !item.InsertsCall || item.Kind is CompletionKind.LetName or CompletionKind.LambdaParameter or CompletionKind.WorkbookLambda;
 
     /// <summary>
-    ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the word
+    ///     Whether Enter accepts rather than writes the cell (<paramref name="option" />: the value of
+    ///     <c>accept</c>; <c>tab-pick</c> is only for what was picked with the arrows): the word
     ///     typed is the unfinished start of the item, or the item was picked with the arrows, which is
     ///     asking for it. Otherwise a word that means something already (a name, a table, a cell
     ///     reference) is never changed.
     /// </summary>
-    public static bool EnterAccepts(CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
+    public static bool EnterAccepts(string option, CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
     {
         var typed = spot.Typed;
         bool IsTyped(CompletionItem i) => string.Equals(i.Text, typed, StringComparison.OrdinalIgnoreCase);
-        if (IsTyped(selected))
+        if (option == "tab" || IsTyped(selected))
             return false;
         if (moved)
             return true;
+        if (option == "tab-pick")
+            return false;
         return !spot.LooksLikeCell && !items.Any(i => IsOwnWord(i) && IsTyped(i))
                                    && (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
     }

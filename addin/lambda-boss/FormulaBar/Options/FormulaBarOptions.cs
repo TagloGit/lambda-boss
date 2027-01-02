@@ -154,8 +154,8 @@ internal static class FormulaBarOptions
         ("instant", "At once"), ("pause", "After a short pause"), ("key", "Only on Ctrl+Space"), ("off", "Off"));
 
     public static readonly BarOption Accept = Pick("accept", "Help while typing", "What accepts from the list",
-        "With Tab and Enter, Enter accepts when the word isn't finished, or after you pick with the arrows.", "tab", "tab", "tab-enter",
-        ("tab", "Tab"), ("tab-enter", "Tab and Enter"));
+        "With Tab and Enter, Enter accepts when the word isn't finished, or after you pick with the arrows.", "tab", "tab-pick", "tab-enter",
+        ("tab", "Tab"), ("tab-pick", "Tab, or Enter on an item picked with the arrows"), ("tab-enter", "Tab and Enter"));
 
     public static readonly BarOption Hints = Pick("hints", "Help while typing", "Argument hints", "", "tip", "tip", "both",
         ("tip", "A tip under the line"), ("ghost", "Grey names in the text"), ("both", "Both"), (Off, "Off"));
@@ -189,6 +189,9 @@ internal static class FormulaBarOptions
     public static readonly BarOption FontSize = Pick("font-size", "Looks", "Text size", "", "11", "11", "11",
         ("9", "9"), ("10", "10"), ("11", "11"), ("12", "12"), ("14", "14"), ("16", "16"), ("18", "18"));
 
+    public static readonly BarOption Wrap = Switch("wrap", "Looks", "Wrap long lines",
+        "Off: a long line runs out of view to the right.", true, true, true);
+
     public static readonly BarOption SyntaxColours = Switch("syntax-colours", "Looks", "Colour functions, names and text", "",
         true, true, true);
 
@@ -205,7 +208,7 @@ internal static class FormulaBarOptions
         OpenWith, ShowFor, Place, Commit, Arrows, Tab, CtrlEnter, AutoBrackets, FormatOnEdit, Chaining,
         Autocomplete, Accept, Hints, Problems, GridColours,
         F9, AutoResults, ResultsPlace, EvalUndo, Steppers,
-        FontSize, SyntaxColours, LineNumbers, CurrentLine, Minimap
+        FontSize, Wrap, SyntaxColours, LineNumbers, CurrentLine, Minimap
     };
 
     /// <summary>An option or the preset changed. Raised on the thread that changed it.</summary>

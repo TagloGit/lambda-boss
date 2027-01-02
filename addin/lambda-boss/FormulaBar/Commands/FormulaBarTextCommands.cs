@@ -113,6 +113,7 @@ internal sealed class FormulaBarTextCommands
         _editor.PreviewKeyDown += OnPreviewKeyDown;
         overlay.PreviewMouseLeftButtonDown += OnWindowMouseDown;
         overlay.EditStarted += (_, _) => OnEditStarted();
+        overlay.EditSettled += (_, _) => CaptureNames(_generation, _overlay.Source?.Workbook);
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.SourceChanged += (_, _) => UpdateFoldings();
         overlay.CommitFilter = FilterCommit;
@@ -134,7 +135,6 @@ internal sealed class FormulaBarTextCommands
         _namesGivenUp = false;
         _namesTimer.Stop();
         _generation++;
-        CaptureNames(_generation, _overlay.Source?.Workbook);
         UpdateMinimap();
 
         // After BeginEdit has set the text (a typed "=") and placed the caret.

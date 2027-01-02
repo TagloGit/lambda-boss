@@ -133,7 +133,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Ctrl+Space | open the list (also with it closed) |
 | List open | Up, Down, PgUp, PgDn | move |
 | List open | Tab | insert the selected item |
-| List open | Enter | close the list and commit what's typed; with `accept` on `tab-enter`, finish a half-typed word or insert an item picked with the arrows |
+| List open | Enter | close the list and commit what's typed; with `accept` on `tab-pick` (Standard) or `tab-enter`, insert an item picked with the arrows; on `tab-enter` also finish a half-typed word |
 | List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | a chain link at the caret, else the selection, else the innermost call (read-only too) |

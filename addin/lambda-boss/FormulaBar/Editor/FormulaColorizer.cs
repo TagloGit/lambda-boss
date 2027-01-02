@@ -19,35 +19,12 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     private bool _colours;
     private IReadOnlyList<FormulaSpan> _spans = Array.Empty<FormulaSpan>();
 
-    // A line longer than this is coloured only near what's in view: each coloured piece is laid out on
-    // its own, on every key, and a one-line formula of 5,000 characters has thousands.
-    private const int LongLine = 1000;
-    private const int Margin = 150;
-    private TextView? _view;
-    private (int From, int To) _coloured = (0, int.MaxValue);
+    /// <summary>Draws the long lines instead, when set.</summary>
+    public LongLineText? LongLines { get; set; }
 
-    /// <summary>The characters in view sideways (the font is monospaced), <paramref name="margin" /> more each side.</summary>
-    private static (int From, int To) InView(TextView view, int margin)
+    /// <summary>The colours of <paramref name="document" />'s text as it is now, worked out once per version.</summary>
+    public IReadOnlyList<FormulaSpan> SpansOf(TextDocument document)
     {
-        var width = Math.Max(1, view.WideSpaceWidth);
-        return ((int)(view.HorizontalOffset / width) - margin, (int)((view.HorizontalOffset + view.ActualWidth) / width) + margin);
-    }
-
-    /// <summary>Scrolled sideways past what's coloured: colour what's there now.</summary>
-    private void OnScrolled(object? sender, EventArgs e)
-    {
-        if (_view is null || _coloured.To == int.MaxValue)
-            return;
-        var (from, to) = InView(_view, 10);
-        if (from >= _coloured.From && to <= _coloured.To || (from < 0 && _coloured.From <= 0 && to <= _coloured.To))
-            return;
-        _coloured = (0, int.MaxValue);
-        _view.Redraw();
-    }
-
-    public void Transform(ITextRunConstructionContext context, IList<VisualLineElement> elements)
-    {
-        var document = context.Document;
         var version = document.Version;
         var colours = Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
         if (!ReferenceEquals(document, _document) || version is null || !ReferenceEquals(version, _version) || colours != _colours)
@@ -58,23 +35,21 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
             _spans = colours ? FormulaColoring.Classify(document.Text) : Array.Empty<FormulaSpan>();
         }
 
-        var lineStart = context.VisualLine.FirstDocumentLine.Offset;
-        var (first, last) = (lineStart, int.MaxValue);
-        if (context.VisualLine.FirstDocumentLine.Length > LongLine)
-        {
-            if (!ReferenceEquals(_view, context.TextView))
-            {
-                _view = context.TextView;
-                _view.ScrollOffsetChanged += OnScrolled;
-            }
+        return _spans;
+    }
 
-            _coloured = InView(_view, Margin);
-            first = lineStart + Math.Max(0, _coloured.From);
-            last = lineStart + _coloured.To;
+    public void Transform(ITextRunConstructionContext context, IList<VisualLineElement> elements)
+    {
+        if (LongLines?.Takes(context.VisualLine) == true)
+        {
+            LongLineText.Clear(elements);
+            return;
         }
 
+        SpansOf(context.Document);
+        var lineStart = context.VisualLine.FirstDocumentLine.Offset;
         var e = 0;
-        for (var s = FirstEndingAfter(first); s < _spans.Count && e < elements.Count && _spans[s].Start < last; s++)
+        for (var s = FirstEndingAfter(_spans, lineStart); s < _spans.Count && e < elements.Count; s++)
         {
             var span = _spans[s];
             if (FormulaBarTheme.BrushFor(span) is not { } brush)
@@ -114,13 +89,14 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
         }
     }
 
-    private int FirstEndingAfter(int offset)
+    /// <summary>The first span that reaches past <paramref name="offset" />; the count when none does.</summary>
+    internal static int FirstEndingAfter(IReadOnlyList<FormulaSpan> spans, int offset)
     {
-        var (low, high) = (0, _spans.Count);
+        var (low, high) = (0, spans.Count);
         while (low < high)
         {
             var middle = (low + high) / 2;
-            if (_spans[middle].End <= offset)
+            if (spans[middle].End <= offset)
                 low = middle + 1;
             else
                 high = middle;

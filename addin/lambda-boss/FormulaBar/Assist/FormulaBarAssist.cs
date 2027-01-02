@@ -36,12 +36,6 @@ internal sealed class FormulaBarAssist
     /// <summary>The pause before the red markers show with <c>problems</c> on <c>pause</c>, and after an Enter that was refused.</summary>
     private static readonly TimeSpan ProblemDelay = TimeSpan.FromMilliseconds(700);
 
-    /// <summary>
-    ///     The wait before the names are read on Excel's thread. Keys typed as the overlay opens are
-    ///     still Excel's to pass on; were it reading, they'd arrive after later ones (=SUM as =UsM).
-    /// </summary>
-    private static readonly TimeSpan NamesDelay = TimeSpan.FromMilliseconds(60);
-
     /// <summary>Names read for the same workbook less than this ago aren't read again.</summary>
     private static readonly TimeSpan NamesReuse = TimeSpan.FromSeconds(3);
 
@@ -58,7 +52,6 @@ internal sealed class FormulaBarAssist
     private readonly ArgumentTipPopup _tip;
     private readonly DispatcherTimer _openTimer;
     private readonly DispatcherTimer _problemTimer;
-    private readonly DispatcherTimer _namesTimer;
     private readonly KeyTrace? _trace;
 
     // The workbook's names, and what's built from them.
@@ -123,13 +116,6 @@ internal sealed class FormulaBarAssist
             _openNow = true;
             SchedulePass();
         };
-        _namesTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = NamesDelay };
-        _namesTimer.Tick += (_, _) =>
-        {
-            _namesTimer.Stop();
-            if (_overlay.Source is { } source)
-                CaptureNames(source);
-        };
         _problemTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = ProblemDelay };
         _problemTimer.Tick += (_, _) =>
         {
@@ -159,6 +145,7 @@ internal sealed class FormulaBarAssist
             _afterBracket = -1;
         };
         overlay.EditStarted += (_, _) => OnEditStarted();
+        overlay.EditSettled += (_, _) => ReadNamesIfOld();
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.CommitStarting += (_, _) => CloseOpenBrackets();
         overlay.Deactivated += (_, _) => HidePopups();
@@ -274,22 +261,21 @@ internal sealed class FormulaBarAssist
         _showProblems = false;
         _typed = false;
         _closedAt = null;
-        if (_overlay.Source is { } source)
-        {
-            // Another workbook's names don't belong here; this one's last ones do, until they're read again.
-            if (_namesFor?.Workbook != source.Workbook)
-                UseNames(AssistNames.Empty);
-            if (_namesFor != source || DateTime.UtcNow - _namesUtc > NamesReuse)
-                _namesTimer.Start();
-        }
-
+        // Another workbook's names don't belong here; this one's last ones do, until they're read again.
+        if (_overlay.Source is { } source && _namesFor?.Workbook != source.Workbook)
+            UseNames(AssistNames.Empty);
         SchedulePass();
+    }
+
+    private void ReadNamesIfOld()
+    {
+        if (_overlay.Source is { } source && (_namesFor != source || DateTime.UtcNow - _namesUtc > NamesReuse))
+            CaptureNames(source);
     }
 
     private void OnEditEnded()
     {
         _problemTimer.Stop();
-        _namesTimer.Stop();
         _passPending = false;
         HidePopups();
         SetHints(Array.Empty<InlineHint>(), Array.Empty<InlineHint>());
@@ -350,7 +336,7 @@ internal sealed class FormulaBarAssist
             _moved = false;
         _spot = spot;
         _spotText = text;
-        _list.Show(items, keep: sameWord && _moved);
+        _moved = _list.Show(items, keep: sameWord && _moved); // a pick that has left the list is no pick
     }
 
     private void CloseList()
@@ -632,7 +618,7 @@ internal sealed class FormulaBarAssist
                 e.Handled = true;
                 break;
             case Key.Enter:
-                if (FormulaBarOptions.Is(FormulaBarOptions.Accept, "tab-enter") && CompletionSource.EnterAccepts(spot, _list.Items, item, _moved))
+                if (CompletionSource.EnterAccepts(FormulaBarOptions.Get(FormulaBarOptions.Accept), spot, _list.Items, item, _moved))
                 {
                     Accept(item);
                     e.Handled = true;
