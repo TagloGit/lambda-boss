@@ -72,7 +72,7 @@ internal static class KeyGate
                 return;
             hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
             _freeProc ??= OnFreeTimer;
-            SetTimer(IntPtr.Zero, UIntPtr.Zero, FreeMs, _freeProc);
+            StartTimer(FreeMs, _freeProc);
             if (hook == IntPtr.Zero)
                 Log($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
             if (!excelThread || hook == IntPtr.Zero)
@@ -98,7 +98,33 @@ internal static class KeyGate
             StopTimer();
             Keeper.GiveUp("stopping");
             Keeper.Forget();
+            StopExcelTimers();
         }
+    }
+
+    // Excel's thread only. The overlay's timers end with its thread.
+    private static readonly HashSet<UIntPtr> ExcelTimers = new();
+
+    private static void StartTimer(uint ms, TimerProc proc)
+    {
+        var id = SetTimer(IntPtr.Zero, UIntPtr.Zero, ms, proc);
+        if (id != UIntPtr.Zero && FormulaBarNative.GetCurrentThreadId() == _excelThread)
+            ExcelTimers.Add(id);
+    }
+
+    private static void EndTimer(UIntPtr id)
+    {
+        KillTimer(IntPtr.Zero, id);
+        if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
+            ExcelTimers.Remove(id);
+    }
+
+    /// <summary>Not left to their next tick: after an unload Windows would call code that is gone.</summary>
+    private static void StopExcelTimers()
+    {
+        foreach (var id in ExcelTimers)
+            KillTimer(IntPtr.Zero, id);
+        ExcelTimers.Clear();
     }
 
     /// <summary>
@@ -655,7 +681,7 @@ internal static class KeyGate
         public void LetGo(IReadOnlyList<KeyStroke> keys) => KeyGate.Send(keys, LetGoScan);
 
         // A timer of this thread: the one that gets the keys is to send them.
-        public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
+        public void LookAgainIn(int ms) => StartTimer((uint)ms, LookProc);
 
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why)
         {
@@ -718,7 +744,7 @@ internal static class KeyGate
     public static Action<bool>? OnOverlay { get; set; }
 
     /// <summary>A play-back that waits looks again, on the thread now running.</summary>
-    public static void LookSoon() => SetTimer(IntPtr.Zero, UIntPtr.Zero, LookMs, LookProc);
+    public static void LookSoon() => StartTimer(LookMs, LookProc);
 
     /// <summary>The mouse was pressed in a window of ours: see <see cref="GateKeeper.NoteClick" />. Any thread.</summary>
     public static void NoteClick()
@@ -830,7 +856,7 @@ internal static class KeyGate
         var onExcel = FormulaBarNative.GetCurrentThreadId() == _excelThread;
         if ((onExcel ? _excelHook : _overlayHook) == IntPtr.Zero)
         {
-            KillTimer(IntPtr.Zero, id);
+            EndTimer(id);
             return;
         }
 
@@ -900,7 +926,7 @@ internal static class KeyGate
 
     private static readonly TimerProc LookProc = (_, _, id, _) =>
     {
-        KillTimer(IntPtr.Zero, id);
+        EndTimer(id);
         LookAgain();
     };
 

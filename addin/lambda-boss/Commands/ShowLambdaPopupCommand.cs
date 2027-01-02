@@ -30,13 +30,32 @@ public static class ShowLambdaPopupCommand
     /// </summary>
     public static event Action? SettingsSaved;
 
+    private static readonly object ClosedGate = new();
+    private static bool _closed;
+
+    /// <summary>The add-in loads: windows may be opened (again).</summary>
+    internal static void Open()
+    {
+        lock (ClosedGate)
+            _closed = false;
+    }
+
     public static void Cleanup()
     {
-        _windowDispatcher?.InvokeShutdown();
+        // The formula bar starts the window thread from the thread pool, so it can still be starting here.
+        Dispatcher? running;
+        lock (ClosedGate)
+        {
+            _closed = true;
+            running = _windowDispatcher;
+        }
+
+        running?.InvokeShutdown();
 
         if (_windowThread is { IsAlive: true })
         {
-            _windowThread.Join(TimeSpan.FromSeconds(2));
+            if (!_windowThread.Join(TimeSpan.FromSeconds(2)))
+                Logger.Info("The windows' thread hasn't ended after 2 s");
         }
 
         TypeAhead.Forget();
@@ -286,6 +305,12 @@ public static class ShowLambdaPopupCommand
             return;
         }
 
+        lock (ClosedGate)
+        {
+            if (_closed)
+                return;
+        }
+
         var readyEvent = new ManualResetEventSlim(false);
 
         _windowThread = new Thread(() =>
@@ -305,7 +330,17 @@ public static class ShowLambdaPopupCommand
             _settingsWindow = new SettingsWindow();
             _settingsWindow.SettingsChanged += OnSettingsChanged;
 
-            _windowDispatcher = Dispatcher.CurrentDispatcher;
+            // Either Cleanup finds the dispatcher and stops it, or this thread finds the add-in closed and ends.
+            lock (ClosedGate)
+            {
+                if (_closed)
+                {
+                    readyEvent.Set();
+                    return;
+                }
+
+                _windowDispatcher = Dispatcher.CurrentDispatcher;
+            }
 
             _windowDispatcher.UnhandledException += (_, e) =>
             {
