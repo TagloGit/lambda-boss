@@ -417,8 +417,56 @@ internal static partial class FormulaBarCommand
     /// </summary>
     private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel)
     {
+        if (cancel)
+            return;
+        if (HoldsClose(wb))
+        {
+            cancel = true;
+            return;
+        }
+
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
+    }
+
+    private static readonly CloseHold CloseHold = new();
+
+    /// <summary>The formula entered last is for this workbook and not in yet: see <see cref="CloseHold" />.</summary>
+    private static bool HoldsClose(Excel.Workbook wb)
+    {
+        try
+        {
+            var goingIn = FormulaBarOverlay.GoingInAnyThread || KeyGate.IsTypingOnItsWay;
+            var typed = !FormulaBarOverlay.CommittingAnyThread
+                        && (FormulaBarOverlay.HasTypedAnyThread || (FormulaBarOverlay.EditingAnyThread && KeyGate.IsOverlayAtKey));
+            if (!goingIn && !typed)
+                return false;
+            // No edit yet: the keys kept are for the cell in front. Never ask for it while Excel is editing.
+            var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? (FormulaBarKeyHook.IsExcelReady() ? ActiveSource()?.Workbook : null);
+            if (book != wb.Name)
+                return false;
+            var (usersOwn, endsSession, now) = (KeyGate.CanUserHaveClosedSince(FormulaBarOverlay.BeganAtAnyThread), FormulaBarNative.IsSessionEnding, Environment.TickCount);
+            if (!goingIn)
+            {
+                if (!CloseHold.HoldsEdit(usersOwn, endsSession, typed, FormulaBarOverlay.TypedAtAnyThread, KeyGate.IsKeyRepeating, now))
+                    return false;
+                Logger.Info("FormulaBar: the workbook was closed during an edit: it stays open");
+                Post(o => o.GoOnEditing("This formula isn't in its cell yet, so the workbook stays open. Enter to put it in, Esc to discard; closing again discards it too."));
+                return true;
+            }
+
+            var (entered, enter) = (FormulaBarOverlay.EnteredAtAnyThread, KeyGate.EnterAt);
+            if (!CloseHold.Holds(usersOwn, endsSession, goingIn, unchecked(enter - entered) > 0 ? enter : entered, now))
+                return false;
+            Logger.Info("FormulaBar: the workbook was closed before the formula was in: it stays open");
+            Post(o => o.Tell("What you typed isn't in its cell yet, so the workbook stays open. Close it again once it is."));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/hold a close", ex);
+            return false;
+        }
     }
 
     private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
@@ -804,10 +852,14 @@ internal static partial class FormulaBarCommand
             switch (end)
             {
                 case CommitEnd.Written written:
+                    FormulaBarOverlay.NoteIsIn();
                     AfterCommit(written.Window, written.Request);
                     written.Last?.Invoke();
+                    if (CloseHold.End())
+                        Post(o => o.Tell("The formula is in. The workbook stayed open for it: close it again."));
                     break;
                 case CommitEnd.Refused refused:
+                    CloseHold.End();
                     Refuse(refused.Message);
                     break;
                 case CommitEnd.ExcelCloses:
@@ -1366,6 +1418,7 @@ internal static partial class FormulaBarCommand
         {
             _editSelection = null;
             _wrongCell = null;
+            CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
                 if (ActiveSource() is var active && active != source)

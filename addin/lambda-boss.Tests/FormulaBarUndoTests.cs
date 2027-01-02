@@ -240,6 +240,101 @@ public class DialogAnswerTests
         Assert.DoesNotContain(DialogAnswer.Act.No, Sent(editOpen: true, buttons: buttons, escCloses: false));
 }
 
+/// <summary>A close that comes before the formula entered is in its cell.</summary>
+public class CloseHoldTests
+{
+    [Theory]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, false, true, false)] // a macro's Workbook.Close
+    [InlineData(true, true, true, false)] // Windows is shutting down
+    [InlineData(true, false, false, false)] // another workbook's, or nothing on its way
+    public void HeldOnlyForTheUsersOwnFormula(bool usersOwn, bool endsSession, bool goingIn, bool held) =>
+        Assert.Equal(held, new CloseHold().Holds(usersOwn, endsSession, goingIn, 0, 0));
+
+    [Fact]
+    public void ClosingAgain_IsHeldUntilTheFormulaIsIn()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, 0, 0));
+        Assert.True(hold.Holds(true, false, true, 0, 200));
+        Assert.True(hold.End());
+        Assert.False(hold.Holds(true, false, false, 0, 300));
+        Assert.False(hold.End());
+    }
+
+    [Fact]
+    public void ACommitThatHangs_DoesntKeepExcelOpen()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, int.MaxValue - 200, int.MaxValue - 100)); // the clock turns over
+        Assert.False(hold.Holds(true, false, true, int.MaxValue - 200, unchecked(int.MaxValue - 100 + CloseHold.LongestMs)));
+    }
+
+    [Theory]
+    [InlineData(100, false, true)] // a double click
+    [InlineData(600, false, false)]
+    [InlineData(600, true, true)] // Alt+F4 held down
+    [InlineData(600000, false, false)]
+    public void StillEditing_ClosingAgainGivesItUp(int later, bool isRepeat, bool held)
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.Equal(held, hold.HoldsEdit(true, false, true, 0, isRepeat, later));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)] // nothing typed
+    public void StillEditing_NotHeld(bool usersOwn, bool endsSession, bool typed) =>
+        Assert.False(new CloseHold().HoldsEdit(usersOwn, endsSession, typed, 0, false, 0));
+
+    [Fact]
+    public void TheNextEdit_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        hold.NoteNewEdit();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+    }
+
+    [Fact]
+    public void TypedOnSince_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.True(hold.HoldsEdit(true, false, true, 3000, false, 5000));
+        Assert.False(hold.HoldsEdit(true, false, true, 3000, false, 6000));
+    }
+
+    [Fact]
+    public void RefusedSince_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        hold.End();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+    }
+
+    [Fact]
+    public void HeldBeforeThisEnter_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, -5000, 0)); // a first edit that opened slowly, no Enter yet
+        Assert.True(hold.Holds(true, false, true, 8000, 8010));
+        Assert.True(hold.Holds(true, false, true, 8000, 12000));
+        Assert.False(hold.Holds(true, false, true, 8000, 14000));
+    }
+
+    [Fact]
+    public void AnOldHold_DoesntCountForTheNextFormula()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, 0, 0));
+        Assert.True(hold.Holds(true, false, true, 0, 60000));
+    }
+}
+
 public class CommitRouteTests
 {
     private static readonly TypingLocale Uk = new(",", ".", false, true);
