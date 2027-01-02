@@ -124,7 +124,7 @@ internal static class CommitKeys
     ///     What to play back of the keys held during a commit. <paramref name="released" /> are the
     ///     modifiers the batch let go while the user still held them: they go down again first, so
     ///     Shift kept down after Shift+Enter still shifts. A key whose press went elsewhere (the
-    ///     Enter coming up) is dropped, and so is a modifier that came up before any other key.
+    ///     Enter coming up) is dropped, but never a modifier's; so is a modifier that came up before any other key.
     /// </summary>
     public static List<KeyStroke> PlayBack(IEnumerable<ushort> released, IReadOnlyList<KeyStroke> held)
     {
@@ -142,7 +142,13 @@ internal static class CommitKeys
             }
 
             if (!isDown)
+            {
+                // Its press was played back or passed on already: without this it would stay down.
+                if (IsModifier(k.Vk))
+                    keys.Add(k);
                 continue;
+            }
+
             // A modifier pressed and let go with nothing in between does nothing (Alt alone would
             // open the ribbon's key tips).
             if (IsModifier(k.Vk) && !keys.Skip(last + 1).Any(x => !x.Up && !IsModifier(x.Vk)))
