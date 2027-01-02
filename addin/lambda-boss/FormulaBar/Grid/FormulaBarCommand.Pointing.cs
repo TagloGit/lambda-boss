@@ -379,7 +379,8 @@ internal static partial class FormulaBarCommand
             // for the sheet, after the formula is in.
             if (phase == PointerPhase.Down)
             {
-                EndDrag();
+                if (!_dragEnding)
+                    EndDrag();
                 _keptDown = null;
                 var origin = FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread ? KeyGate.OriginOfClick() : ClickOrigin.Ordinary;
                 _isComingBack = origin != ClickOrigin.Ordinary;
