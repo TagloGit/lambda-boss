@@ -1132,11 +1132,20 @@ internal sealed class FormulaBarOverlay : Window
         Editor.Background = FormulaBarTheme.Background;
         Editor.LineNumbersForeground = FormulaBarTheme.LineNumbers;
         Editor.TextArea.TextView.CurrentLineBackground = FormulaBarTheme.CurrentLine;
+        DressSelection(Editor);
         FoldingMargin.SetFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarker);
         FoldingMargin.SetFoldingMarkerBackgroundBrush(Editor, FormulaBarTheme.Background);
         FoldingMargin.SetSelectedFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarkerSelected);
         FoldingMargin.SetSelectedFoldingMarkerBackgroundBrush(Editor, FormulaBarTheme.Background);
         FoldingElementGenerator.TextBrush = FormulaBarTheme.FoldMarker;
+    }
+
+    internal static void DressSelection(TextEditor editor)
+    {
+        editor.TextArea.SelectionBrush = FormulaBarTheme.Look.Selection;
+        editor.TextArea.SelectionBorder = FormulaBarTheme.Look.SelectionEdge;
+        // Selected text keeps its colour. By default commas and the like go white, for Windows' blue.
+        editor.TextArea.SelectionForeground = null;
     }
 
     private static void DressButton(Button button) => FormulaBarTheme.Attach(button

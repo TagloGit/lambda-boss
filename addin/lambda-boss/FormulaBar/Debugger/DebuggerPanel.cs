@@ -930,7 +930,8 @@ internal sealed class DebuggerPanel : Border
     {
         Margin = new Thickness(2, 1, 2, 1),
         VerticalContentAlignment = VerticalAlignment.Center
-    }.Paint(Control.FontFamilyProperty, nameof(FormulaBarTheme.Font)).Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
+    }.Paint(Control.FontFamilyProperty, nameof(FormulaBarTheme.Font)).Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+        .Paint(TextBoxBase.SelectionOpacityProperty, nameof(FormulaBarTheme.BoxSelection));
 
     private static Button SmallButton(string text, string tip, Action onClick)
     {

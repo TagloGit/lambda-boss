@@ -19,10 +19,11 @@ internal sealed class BarLook
     public const double EditorFontSize = 11 * 96.0 / 72.0;
 
     private const double TextClearOfMarks = 0.6;
+    private const double SelectionStrength = 0.25;
 
     // As Excel colours them. Before Excel, which is made from it.
     private static readonly Color[] ExcelBrackets =
-        new[] { "#C0392B", "#7B3FC4", "#1E8449", "#C26A00", "#006DB3", "#B02A7C" }.Select(Parse).ToArray();
+        new[] { "#C0392B", "#7B3FC4", "#1E8449", "#B06000", "#006DB3", "#B02A7C" }.Select(Parse).ToArray();
 
     private readonly Dictionary<string, object> _values = new();
     private readonly LookOptions? _madeFrom;
@@ -40,6 +41,14 @@ internal sealed class BarLook
 
     /// <summary>Brackets by depth: the outermost pair has the text's colour, then this cycle.</summary>
     public IReadOnlyList<Brush> Brackets { get; private set; } = Array.Empty<Brush>();
+
+    /// <summary>Behind selected text in the formula, over any marks, and its edge.</summary>
+    public Brush Selection { get; private set; } = null!;
+
+    public Pen SelectionEdge { get; private set; } = null!;
+
+    /// <summary>How a card with an old value is greyed: by its opacity, or in italics, which stay readable.</summary>
+    public double OldCardOpacity { get; private set; } = 0.55;
 
     /// <summary>The bar as it was before it followed the theme: white, dark text, Excel's green.</summary>
     public static BarLook Excel { get; } = MakeExcel();
@@ -63,7 +72,7 @@ internal sealed class BarLook
 
         Set(nameof(FormulaBarTheme.Background), "#FFFFFF");
         Set(nameof(FormulaBarTheme.Foreground), "#1F1F1F");
-        Set(nameof(FormulaBarTheme.SpilledForeground), "#9A9A9A");
+        Set(nameof(FormulaBarTheme.SpilledForeground), "#8E8E8E");
         Set(nameof(FormulaBarTheme.HelpForeground), "#6A6A6A");
         Set(nameof(FormulaBarTheme.ReadOnlyBorder), "#D4D4D4");
         Set(nameof(FormulaBarTheme.EditingBorder), "#217346");
@@ -74,7 +83,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.BracketMatch), "#C8DCF5");
         Set(nameof(FormulaBarTheme.BracketLone), "#F8C4C4");
         Set(nameof(FormulaBarTheme.ButtonForeground), "#808080");
-        Set(nameof(FormulaBarTheme.ModeForeground), "#9A9A9A");
+        Set(nameof(FormulaBarTheme.ModeForeground), "#8E8E8E");
         look._values[nameof(FormulaBarTheme.WindowText)] = SystemColors.ControlTextBrush;
         look._values[nameof(FormulaBarTheme.PanelText)] = Brushes.Black;
         Set(nameof(FormulaBarTheme.PopupText), "#1F1F1F");
@@ -114,7 +123,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.ListThumb), "#C8C8C8");
         Set(nameof(FormulaBarTheme.TipBackground), "#FBFBF4");
 
-        Set(nameof(FormulaBarTheme.Ghost), "#9A9A9A");
+        Set(nameof(FormulaBarTheme.Ghost), "#8E8E8E");
         Set(nameof(FormulaBarTheme.Problem), "#C00000");
         Set(nameof(FormulaBarTheme.ProblemBackground), "#FDE2E2");
         Set(nameof(FormulaBarTheme.Evaluated), "#559CC3E6");
@@ -134,6 +143,11 @@ internal sealed class BarLook
         look._values[nameof(FormulaBarTheme.SheetBorder)] = Brushes.Gray;
         look._values[nameof(FormulaBarTheme.SheetMuted)] = Brushes.Gray;
 
+        look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.4; // WPF's own
+        // Windows' blue left numbers at 1.6 to 1. Pale yellow is the tint that costs these colours least:
+        // the green of numbers has nothing to spare, even on white. Solid, so that no mark darkens it.
+        look.Selection = Frozen(Parse("#FFFFD8"));
+        look.SelectionEdge = FrozenPen(Parse("#005FB8"));
         look.Sizes(1, new FontFamily("Consolas"), new FontFamily("Segoe UI"));
         return look;
     }
@@ -161,6 +175,13 @@ internal sealed class BarLook
         // All that can lie behind a letter of the formula.
         var plain = new[] { page, line, match, lone };
         var behind = plain.Concat(from mark in new[] { evaluated, origin, occurrence } from p in plain select Over(mark, p)).ToArray();
+        // The editor's text colours stay as they are when selected, so they have to do for that too. The fill
+        // is faint to leave them their colour: the edge shows where it ends.
+        var selection = WithAlpha(Of(ThemeKeys.FocusBorder), SelectionStrength);
+        behind = behind.Concat(behind.Select(b => Over(selection, b))).ToArray();
+        look.Selection = Frozen(selection);
+        look.SelectionEdge = FrozenPen(Of(ThemeKeys.FocusBorder));
+        look.OldCardOpacity = 1;
         var panels = new[] { page, panel, line, status, tip };
         var rows = new[] { page, row };
 
@@ -181,7 +202,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.WindowText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PanelText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PopupText), Readable(Of(ThemeKeys.Text), panels));
-        Set(nameof(FormulaBarTheme.FoldMarker), Readable(Of(ThemeKeys.Muted), page, line));
+        Set(nameof(FormulaBarTheme.FoldMarker), Readable(Of(ThemeKeys.Muted), behind));
         Set(nameof(FormulaBarTheme.FoldMarkerSelected), Readable(Of(ThemeKeys.Text), page, line));
 
         Set(nameof(FormulaBarTheme.CardBackground), panel);
@@ -241,6 +262,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.SheetBorder), Of(ThemeKeys.FieldBorder));
         Set(nameof(FormulaBarTheme.SheetMuted), Readable(Of(ThemeKeys.Muted), page));
 
+        look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.2;
         look.Sizes(options.TextScale, (FontFamily)theme.Resources[ThemeKeys.CodeFont], (FontFamily)theme.Resources[ThemeKeys.UiFont]);
 
         // The theme's controls at the bar's own, smaller sizes.
