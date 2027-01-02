@@ -752,7 +752,10 @@ internal sealed class FormulaBarOverlay : Window
         {
             _lastOpening = null;
             if (!IsEditing)
+            {
+                StepTimes.Opening.Forget(); // the clock of an F2 that was left to Excel
                 Interlocked.Exchange(ref _openedIn, _xlMain.ToInt64()); // clicked: on the bar of this window
+            }
         }
 
         var starting = !IsEditing;
@@ -845,6 +848,8 @@ internal sealed class FormulaBarOverlay : Window
                 Editor.TextArea.Caret.BringCaretToView();
                 UpdateLayout();
             }
+
+            ShowOnceUnseen();
         }
         finally
         {
@@ -854,6 +859,40 @@ internal sealed class FormulaBarOverlay : Window
             Editor.CaretOffset = 0;
             Editor.ScrollToHome();
         }
+    }
+
+    /// <summary>
+    ///     The first showing of the window and the first key each load more: done here, off the screen and without
+    ///     the keyboard. Shown and hidden in one go, so that no edit can begin while it is out there.
+    /// </summary>
+    private void ShowOnceUnseen()
+    {
+        if (IsVisible || IsFloating)
+            return;
+        // By Excel's own screen: with another one's scaling, hint and list would be made again at the first edit.
+        const int width = 400, height = 24;
+        var (screen, all) = FormulaBarNative.Screens(_xlMain);
+        if (OverlayGeometry.Waiting(screen, all, width * 3, height * 3) is not { } away) // WPF enlarges it there by the scaling
+            return;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        FormulaBarNative.MoveTo(new WindowInteropHelper(this).EnsureHandle(), new PixelRect(away.X, away.Y, width, height));
+        try
+        {
+            Show(); // ShowActivated is false: Excel keeps the keyboard
+            UpdateLayout();
+            if (PresentationSource.FromVisual(Editor.TextArea) is { } source)
+            {
+                // Not editing: a letter does nothing, it only goes through everyone who listens.
+                foreach (var key in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent })
+                    Editor.TextArea.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.A) { RoutedEvent = key });
+            }
+        }
+        finally
+        {
+            HideByPoll(); // the next look at Excel's bar puts it in its place
+        }
+
+        Logger.Info($"FormulaBar: shown once unseen in {watch.ElapsedMilliseconds} ms");
     }
 
     /// <summary>The write worked: leave edit mode. Excel has the keyboard, and the cell to show comes next.</summary>
