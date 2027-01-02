@@ -36,7 +36,8 @@ public static class ShowLambdaPopupCommand
 
         if (_windowThread is { IsAlive: true })
         {
-            _windowThread.Join(TimeSpan.FromSeconds(2));
+            if (!_windowThread.Join(TimeSpan.FromSeconds(2)))
+                Logger.Info("The windows' thread hasn't ended after 2 s");
         }
 
         _windowDispatcher = null;

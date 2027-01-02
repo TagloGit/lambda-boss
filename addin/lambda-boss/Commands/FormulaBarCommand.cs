@@ -173,7 +173,11 @@ internal static partial class FormulaBarCommand
     ///     Stops everything <see cref="StartIfEnabled"/> started. Main thread. At Excel's shutdown the
     ///     add-in then calls <see cref="ReleaseExcelObjects"/>.
     /// </summary>
-    internal static void Stop()
+    /// <param name="unloading">
+    ///     The code goes next, with Excel still running: waits for the overlay's windows to close. The thread's
+    ///     shutdown drops what is still queued, and windows left behind, owned by Excel's, share its input.
+    /// </param>
+    internal static void Stop(bool unloading = false)
     {
         if (!_started)
             return;
@@ -220,8 +224,10 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        _dispatcher?.BeginInvoke(new Action(() =>
+        var closing = _dispatcher?.BeginInvoke(new Action(() =>
         {
+            if (unloading)
+                FormulaBarNative.DetachOwnWindows();
             // Timers first: a tick after the switch is off mustn't queue an evaluation.
             Debugger?.Shutdown();
             Results?.Shutdown();
@@ -231,9 +237,14 @@ internal static partial class FormulaBarCommand
             Debugger = null;
             TextCommands = null;
         }));
+        // The one time Excel's thread waits for the overlay's, so with a limit.
+        if (unloading && closing?.Wait(TimeSpan.FromMilliseconds(UnloadWaitMs)) is { } status and not DispatcherOperationStatus.Completed)
+            Logger.Info($"FormulaBar: its windows aren't closed after {UnloadWaitMs} ms ({status})");
 
         Logger.Info("FormulaBar: stopped");
     }
+
+    private const int UnloadWaitMs = 2000;
 
     /// <summary>
     ///     The overlay has the keyboard: its Excel window gets it, before the overlay goes. Otherwise Windows

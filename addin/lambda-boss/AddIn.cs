@@ -157,7 +157,7 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         ShowLambdaPopupCommand.SettingsSaved -= ExampleCheckCommand.ApplySwitch;
         ExampleCheckCommand.Stop();
         ShowLambdaPopupCommand.SettingsSaved -= FormulaBarCommand.ApplySwitch;
-        FormulaBarCommand.Stop();
+        FormulaBarCommand.Stop(unloading: true);
         ShowLambdaPopupCommand.SettingsSaved -= NamesCommand.ApplySwitch;
         NamesCommand.Stop();
         Dispose();
