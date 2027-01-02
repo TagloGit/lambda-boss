@@ -68,6 +68,9 @@ internal static class FormulaBarNative
     /// <summary>The top-level window <paramref name="hwnd"/> sits in (a grid's <c>XLMAIN</c>), or zero.</summary>
     public static IntPtr TopLevelOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
 
+    /// <summary>The same, and from there on to its owner: for the overlay or a dialog, the workbook's window.</summary>
+    public static IntPtr RootOwnerOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, 3); // GA_ROOTOWNER
+
     private const uint GaRoot = 2;
 
     [DllImport("user32.dll")]

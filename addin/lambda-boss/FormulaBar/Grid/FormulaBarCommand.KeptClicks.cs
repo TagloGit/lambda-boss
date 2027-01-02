@@ -137,20 +137,6 @@ internal static partial class FormulaBarCommand
             Look();
         }));
 
-    /// <summary>Window thread: keys played back can have gone to another window, and no click waits for them for ever.</summary>
-    private static void LookForLost()
-    {
-        if (!KeyGate.LookForLost())
-            return;
-        var again = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
-        again.Tick += (_, _) =>
-        {
-            again.Stop();
-            LookForLost();
-        };
-        again.Start();
-    }
-
     /// <summary>Excel's thread, as a macro.</summary>
     private static void DoClick(ClickTurn turn)
     {

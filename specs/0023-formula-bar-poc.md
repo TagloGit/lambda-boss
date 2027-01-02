@@ -242,7 +242,9 @@ is typed from then on waits for the click. The same while keys are kept already 
 formula is being written, a key waits for Excel). Where the button went is kept too. In its turn a press
 points, or, once the edit has ended, selects what Excel's own click or drag would have. One that can't be
 done then (a right or double click, Ctrl, a group button, Excel in an edit of its own) is dropped together with
-the keys after it: they were meant for where it led.
+the keys after it: they were meant for where it led. It counts as a missing key: see "No formula with a hole in
+it" below. That also stops the arrow or click that would enter the formula. Not stopped: a click in an edit of
+Excel's own.
 
 Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, so a total counts it.
 
@@ -294,6 +296,20 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   A key kept from Excel isn't swallowed but emptied (`KeyGate.Swallow`): swallowed, Excel's call goes on
   through all waiting presses, past the releases between them, and letters get a Shift that was let go.
   Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+  Between our last look at the keyboard and our keys reaching the queue, the user can press Alt, Shift or
+  Ctrl: F2 then is Save As (seen after Alt+Tab 20 ms after Enter). So each key of a commit is checked as
+  Excel takes it; with a modifier it wasn't meant to have, it and those after it are emptied and only those
+  are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
+  Keys played back are checked the same way. What can't be closed: another program coming in front in that
+  same moment gets keys that were being played back; the log says how many.
+  **No formula with a hole in it.** If any key typed for an entry was given up, that entry's Enter (or Tab) is
+  kept once: the overlay stays open and says how many are missing; the next Enter is meant. Keys typed after
+  an Enter that Excel refused are dropped, and the same message says how many.
+  With another program in front, kept keys wait, however long, for the cell they were typed for. They are
+  given up if the user comes back by clicking or to another workbook window. What is typed in the other
+  program is never kept.
+  A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
+  (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
   rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that

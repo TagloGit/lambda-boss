@@ -248,7 +248,11 @@ internal sealed class FormulaBarOverlay : Window
             if (IsMouseDown())
                 NoteClick(null);
         };
-        PreviewMouseDown += (_, e) => NoteClick(e.OriginalSource as DependencyObject);
+        PreviewMouseDown += (_, e) =>
+        {
+            KeyGate.NoteClick();
+            NoteClick(e.OriginalSource as DependencyObject);
+        };
         AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
@@ -626,6 +630,13 @@ internal sealed class FormulaBarOverlay : Window
         Keyboard.Focus(Editor.TextArea);
     }
 
+    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    public void TellOfKeys(string message)
+    {
+        if (IsEditing && !_committing)
+            SetStatus(string.IsNullOrEmpty(Status) || Status == message ? message : $"{Status} {message}");
+    }
+
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
     ///     at the caret (replacing the one pointing typed just before, if the caret is still after
@@ -714,7 +725,11 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>Enters the formula, then makes the move that asked for it.</summary>
-    internal void CommitThenMove() => Commit(FinishKey.Pointed);
+    internal void CommitThenMove()
+    {
+        if (!KeyGate.BlocksMove())
+            Commit(FinishKey.Pointed);
+    }
 
     /// <summary>
     ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut

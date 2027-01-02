@@ -394,11 +394,7 @@ internal static partial class FormulaBarCommand
                 _keptDown = click;
             KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread);
             var number = ++_clicksKept;
-            _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-            {
-                _caughtUp = number;
-                LookForLost();
-            }));
+            _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => _caughtUp = number));
             return true;
         }
         catch (Exception ex)
