@@ -59,6 +59,10 @@ internal static partial class FormulaBarCommand
             if (RangeOutlines.RequestAnyThread is { } request && FormulaBarKeyHook.IsExcelReady() && ExcelGate.Allows("the sheet's outlines"))
                 Look(request);
         }
+        catch (COMException)
+        {
+            // Ready, but recalculating: it takes no calls. The next tick looks.
+        }
         catch (Exception ex)
         {
             StopWatching(); // once, not every 60 ms
