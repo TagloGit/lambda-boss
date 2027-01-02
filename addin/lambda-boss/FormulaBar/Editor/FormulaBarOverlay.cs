@@ -70,6 +70,7 @@ internal sealed class FormulaBarOverlay : Window
     private readonly BracketHighlightRenderer _brackets = new();
     private readonly Border _frame;
     private readonly TextBlock _status;
+    private bool _statusPasses;
     private readonly Button _floatButton;
     private readonly ContextMenu _menu;
     private readonly KeySheetPopup _keySheet;
@@ -389,10 +390,20 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
+        _statusPasses = false;
         Status = message ?? "";
         _status.Text = Status;
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         RequestLayout();
+    }
+
+    /// <summary>A message outside an edit, until another cell is shown.</summary>
+    public void SetPassingStatus(string message)
+    {
+        if (IsEditing)
+            return;
+        SetStatus(message);
+        _statusPasses = true;
     }
 
     /// <summary>A message with a link after it.</summary>
@@ -580,6 +591,8 @@ internal sealed class FormulaBarOverlay : Window
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
         UpdateFlags();
+        if (changed && _statusPasses)
+            SetStatus(null);
         if (changed)
             SourceChanged?.Invoke(this, EventArgs.Empty);
     }
