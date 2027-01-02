@@ -27,7 +27,7 @@ public class FormulaBarRefusalTests
                 overlay = new FormulaBarOverlay();
                 Field("_dispatcher").SetValue(null, Dispatcher.CurrentDispatcher);
                 typeof(FormulaBarCommand).GetProperty("Overlay", Statics)!.SetValue(null, overlay);
-                overlay.CommitRequested += FormulaBarCommand.WriteCell;
+                overlay.CommitRequested += r => FormulaBarCommand.WriteCell(r);
                 overlay.ShowCell(source, "=1", CellView.Covered);
                 Assert.True(overlay.BeginEdit("=1+2", caretAtEnd: true));
                 Field("_wrongCell").SetValue(null, source);

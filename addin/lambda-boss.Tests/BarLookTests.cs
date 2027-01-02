@@ -31,7 +31,7 @@ public class BarLookTests
             ["Background"] = "#FFFFFFFF", ["Foreground"] = "#FF1F1F1F", ["SpilledForeground"] = "#FF8E8E8E", ["HelpForeground"] = "#FF6A6A6A",
             ["ReadOnlyBorder"] = "#FFD4D4D4", ["EditingBorder"] = "#FF217346", ["LineNumbers"] = "#FFA0A0A0", ["CurrentLine"] = "#FFF2F7F4",
             ["StatusBackground"] = "#FFFDECEA", ["StatusForeground"] = "#FFA4262C", ["BracketMatch"] = "#FFC8DCF5", ["BracketLone"] = "#FFF8C4C4",
-            ["ButtonForeground"] = "#FF808080", ["WindowText"] = SystemColors.ControlTextBrush.ToString(), ["PanelText"] = "#FF000000",
+            ["ButtonForeground"] = "#FF808080", ["ModeForeground"] = "#FF8E8E8E", ["ModeFontSize"] = "10", ["WindowText"] = SystemColors.ControlTextBrush.ToString(), ["PanelText"] = "#FF000000",
             ["PopupText"] = "#FF1F1F1F", ["FoldMarker"] = "#FF808080", ["FoldMarkerSelected"] = "#FF000000",
             ["CardBackground"] = "#FFFAFAFA", ["CardBorder"] = "#FFC8C8C8", ["CardPinned"] = "#FF217346", ["CardHeader"] = "#FF404040",
             ["CardMuted"] = "#FF707070", ["CardError"] = "#FFC00000", ["CardBoolean"] = "#FF0033B3", ["CardGridLine"] = "#FFE6E6E6",
@@ -98,7 +98,7 @@ public class BarLookTests
         var pairs = new List<(string Text, string On)>();
         void Each(string[] texts, params string[] backs) => pairs.AddRange(from t in texts from b in backs select (t, b));
         Each(formula, behind);
-        Each(new[] { "LineNumbers", "FoldMarkerSelected" }, "Background", "CurrentLine");
+        Each(new[] { "LineNumbers", "ModeForeground", "FoldMarkerSelected" }, "Background", "CurrentLine");
         Each(new[] { "ButtonForeground", "HelpForeground", "PopupText", "WindowText", "CardLink", "SheetMuted", "StatusForeground", "PanelText" }, "Background");
         Each(new[] { "StatusForeground", "CardLink" }, "StatusBackground");
         Each(new[] { "PanelText", "CardLink" }, "CurrentLine");

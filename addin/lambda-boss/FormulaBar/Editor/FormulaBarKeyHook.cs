@@ -63,7 +63,10 @@ internal enum ForwardedKey
     /// <summary>Shift+Enter: commit and move back (up), as Excel does.</summary>
     ShiftEnter,
     Escape,
-    Tab
+    Tab,
+
+    /// <summary>Any other key, pressed again in the overlay: arrows, F2, F4, Ctrl+V, Ctrl+Z.</summary>
+    Press
 }
 
 /// <summary>Which keys reaching Excel's grid mid-edit belong to the overlay. Pure.</summary>
@@ -74,19 +77,25 @@ internal static class EditingKeys
     public const int VkReturn = 0x0D;
     public const int VkEscape = 0x1B;
     public const int VkDelete = 0x2E;
+    public const int VkPageUp = 0x21;
+    public const int VkPageDown = 0x22;
 
     /// <summary>
     ///     What a key-down on the grid means while the overlay edits. <paramref name="typed"/> is what
-    ///     the key types (<c>ToUnicode</c>), or null. Text, Backspace, Delete, Enter, Esc and Tab go to
-    ///     the overlay; arrows, other navigation and Ctrl/Alt shortcuts stay with Excel.
+    ///     the key types (<c>ToUnicode</c>), or null. Everything goes to the overlay, so nothing acts
+    ///     on the cells behind the formula, but the modifiers themselves and Alt (the ribbon's keys).
     /// </summary>
     public static ForwardedKey Classify(int vk, bool ctrl, bool alt, string? typed)
     {
         // AltGr is Ctrl+Alt and types a character: the character decides.
         if (!string.IsNullOrEmpty(typed) && typed!.All(c => c >= 0x20 && c != 0x7F))
             return ForwardedKey.Text;
-        if (ctrl || alt)
+        if (IsModifier(vk))
             return ForwardedKey.None;
+        if (alt)
+            return !ctrl && (vk is VkReturn or VkPageUp or VkPageDown) ? ForwardedKey.Press : ForwardedKey.None;
+        if (ctrl)
+            return ForwardedKey.Press;
         return vk switch
         {
             VkBack => ForwardedKey.Backspace,
@@ -94,9 +103,13 @@ internal static class EditingKeys
             VkReturn => ForwardedKey.Enter,
             VkEscape => ForwardedKey.Escape,
             VkTab => ForwardedKey.Tab,
-            _ => ForwardedKey.None
+            _ => ForwardedKey.Press
         };
     }
+
+    /// <summary>Shift, Ctrl, Alt, the Windows keys, Caps, Num and Scroll Lock.</summary>
+    private static bool IsModifier(int vk) =>
+        vk is >= 0x10 and <= 0x12 or >= 0xA0 and <= 0xA5 or 0x5B or 0x5C or 0x14 or 0x90 or 0x91;
 }
 
 /// <summary>
@@ -118,7 +131,7 @@ internal static class FormulaBarKeyHook
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _hook;
     private static Func<OverlayKey, bool>? _handler;
-    private static Action<ForwardedKey, string?>? _forward;
+    private static Action<ForwardedKey, string?, int>? _forward;
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static UIntPtr _timer;
     private static volatile bool _excelEditing;
@@ -136,7 +149,7 @@ internal static class FormulaBarKeyHook
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, must return fast
     ///     and make no COM calls; it returns true when the overlay takes the key.
     /// </summary>
-    public static void Install(Func<OverlayKey, bool> handler, Action<ForwardedKey, string?> forward)
+    public static void Install(Func<OverlayKey, bool> handler, Action<ForwardedKey, string?, int> forward)
     {
         if (_hook != IntPtr.Zero)
             return;
@@ -203,7 +216,7 @@ internal static class FormulaBarKeyHook
                     kind = ForwardedKey.ShiftEnter;
                 if (kind != ForwardedKey.None)
                 {
-                    forward(kind, kind == ForwardedKey.Text ? typed : null);
+                    forward(kind, kind == ForwardedKey.Text ? typed : null, vk);
                     return KeyGate.Swallow();
                 }
             }

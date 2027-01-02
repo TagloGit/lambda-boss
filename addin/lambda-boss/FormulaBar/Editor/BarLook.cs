@@ -83,6 +83,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.BracketMatch), "#C8DCF5");
         Set(nameof(FormulaBarTheme.BracketLone), "#F8C4C4");
         Set(nameof(FormulaBarTheme.ButtonForeground), "#808080");
+        Set(nameof(FormulaBarTheme.ModeForeground), "#8E8E8E");
         look._values[nameof(FormulaBarTheme.WindowText)] = SystemColors.ControlTextBrush;
         look._values[nameof(FormulaBarTheme.PanelText)] = Brushes.Black;
         Set(nameof(FormulaBarTheme.PopupText), "#1F1F1F");
@@ -197,6 +198,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.BracketMatch), match);
         Set(nameof(FormulaBarTheme.BracketLone), lone);
         Set(nameof(FormulaBarTheme.ButtonForeground), Readable(Of(ThemeKeys.Muted), page));
+        Set(nameof(FormulaBarTheme.ModeForeground), Readable(Of(ThemeKeys.Muted), page, line));
         Set(nameof(FormulaBarTheme.WindowText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PanelText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PopupText), Readable(Of(ThemeKeys.Text), panels));
@@ -281,7 +283,7 @@ internal sealed class BarLook
         foreach (var (name, size) in new[]
                  {
                      (nameof(FormulaBarTheme.SmallFontSize), 11.0), (nameof(FormulaBarTheme.MetaFontSize), 10.5),
-                     (nameof(FormulaBarTheme.TinyFontSize), 10), (nameof(FormulaBarTheme.ListFontSize), 12),
+                     (nameof(FormulaBarTheme.TinyFontSize), 10), (nameof(FormulaBarTheme.ModeFontSize), 10), (nameof(FormulaBarTheme.ListFontSize), 12),
                      (nameof(FormulaBarTheme.OptionsGroupFontSize), 14),
                      (nameof(FormulaBarTheme.CardRowHeight), 17), (nameof(FormulaBarTheme.CardCellMaxWidth), 140),
                      (nameof(FormulaBarTheme.NearMaxWidth), 560), (nameof(FormulaBarTheme.SideWidth), 300),
@@ -334,6 +336,9 @@ internal sealed class BarLook
     private static Color WithAlpha(Color c, double alpha) => Color.FromArgb((byte)Math.Round(alpha * 255), c.R, c.G, c.B);
 
     private static Color Parse(string colour) => (Color)ColorConverter.ConvertFromString(colour);
+
+    /// <summary>A frozen brush of a fixed colour.</summary>
+    public static Brush Solid(string colour) => Frozen(Parse(colour));
 
     private static SolidColorBrush Frozen(Color colour)
     {
