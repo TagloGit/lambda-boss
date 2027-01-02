@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Media;
 
 using LambdaBoss.Common;
 
@@ -44,6 +45,33 @@ internal static class FormulaBarNative
         NativeMethods.GetMonitorInfo(monitor, ref info);
         return new PixelRect(info.rcWork.Left, info.rcWork.Top, info.rcWork.Width, info.rcWork.Height);
     }
+
+    /// <summary>The whole screen the window is on, and every screen, in physical pixels.</summary>
+    public static (PixelRect Screen, List<PixelRect> All) Screens(IntPtr hwnd)
+    {
+        var all = new List<PixelRect>();
+        var mine = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest);
+        var screen = default(PixelRect);
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            var info = NativeMethods.Monitorinfo.Create();
+            if (NativeMethods.GetMonitorInfo(monitor, ref info))
+            {
+                var r = new PixelRect(info.rcMonitor.Left, info.rcMonitor.Top, info.rcMonitor.Width, info.rcMonitor.Height);
+                all.Add(r);
+                if (monitor == mine)
+                    screen = r;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        return (screen, all);
+    }
+
+    private delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
 
     public static string ClassOf(IntPtr hwnd)
     {
@@ -141,6 +169,30 @@ internal static class FormulaBarNative
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
+    /// <summary>The window with the keyboard focus on <paramref name="thread" />. Any thread.</summary>
+    public static IntPtr FocusOf(uint thread)
+    {
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        return GetGUIThreadInfo(thread, ref info) ? info.Focus : IntPtr.Zero;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size;
+        public int Flags;
+        public IntPtr Active;
+        public IntPtr Focus;
+        public IntPtr Capture;
+        public IntPtr MenuOwner;
+        public IntPtr MoveSize;
+        public IntPtr Caret;
+        public int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
     /// <summary>The window with the keyboard focus on the calling thread.</summary>
     [DllImport("user32.dll")]
     public static extern IntPtr GetFocus();
@@ -153,6 +205,25 @@ internal static class FormulaBarNative
 
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    ///     A window's title bar: dark or light, in these colours, or Windows' own when null. A Windows
+    ///     that doesn't know them refuses, which does no harm.
+    /// </summary>
+    public static void PaintTitleBar(IntPtr hwnd, bool dark, Brush? back, Brush? text)
+    {
+        if (hwnd == IntPtr.Zero)
+            return;
+        Set(20, dark ? 1 : 0);
+        Set(35, Ref(back));
+        Set(36, Ref(text));
+
+        void Set(int attribute, int value) => _ = DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int));
+        static int Ref(Brush? brush) => brush is SolidColorBrush { Color: var c } ? c.R | (c.G << 8) | (c.B << 16) : -1;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 

@@ -17,6 +17,21 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     private object? _version;
     private TextDocument? _document;
     private bool _colours;
+
+    /// <summary>Off: everything in the editor's own colour.</summary>
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled != value)
+                Forget();
+            _enabled = value;
+        }
+    }
+
+    private bool _enabled = true;
+
     private IReadOnlyList<FormulaSpan> _syntax = Array.Empty<FormulaSpan>();
     private IReadOnlyList<FormulaSpan>? _spans;
 
@@ -45,12 +60,12 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     public IReadOnlyList<FormulaSpan> SpansOf(TextDocument document)
     {
         var syntax = SyntaxOf(document);
-        var colours = Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
+        var colours = Enabled && Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
         if (_spans is null || colours != _colours)
         {
             _colours = colours;
             _spans = colours ? syntax : Array.Empty<FormulaSpan>();
-            if (Ranges?.Invoke() is { } ranges)
+            if (Enabled && Ranges?.Invoke() is { } ranges)
                 _spans = OnSheet.RangeColours.Over(_spans, ranges);
         }
 

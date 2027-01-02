@@ -8,6 +8,8 @@ using System.Windows.Media;
 using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Rendering;
 
+using LambdaBoss.FormulaBar.Editor;
+
 namespace LambdaBoss.FormulaBar.Commands;
 
 /// <summary>
@@ -48,11 +50,12 @@ internal sealed class RenameBox : Adorner
         AutomationProperties.SetAutomationId(_box, "RenameBox");
         _frame = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x30, 0x70, 0xD0)),
             BorderThickness = new Thickness(1),
-            Background = Brushes.White,
             Child = _box
         };
+        _box.Paint(System.Windows.Controls.Primitives.TextBoxBase.SelectionOpacityProperty, nameof(FormulaBarTheme.BoxSelection));
+        _frame.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.RenameBorder)).Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background));
+        FormulaBarTheme.Attach(_frame, controls: true);
         AddVisualChild(_frame);
         _box.PreviewKeyDown += OnKey;
         _box.LostKeyboardFocus += (_, _) => Close();

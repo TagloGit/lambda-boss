@@ -15,17 +15,20 @@ internal sealed class ArgumentTipPopup
 {
     private readonly TextBlock _text = new()
     {
-        FontFamily = FormulaBarTheme.ListFont,
-        FontSize = FormulaBarTheme.ListFontSize,
-        Foreground = FormulaBarTheme.Foreground,
         TextWrapping = TextWrapping.Wrap,
-        MaxWidth = FormulaBarTheme.TipWidth,
         Padding = new Thickness(6, 2, 6, 3)
     };
 
     private string _key = "";
 
-    public ArgumentTipPopup() => Panel = new FloatingPanel(PopupSurface.Frame(_text, FormulaBarTheme.TipBackground));
+    public ArgumentTipPopup()
+    {
+        _text.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.ListFont))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.ListFontSize))
+            .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.PopupText))
+            .Paint(FrameworkElement.MaxWidthProperty, nameof(FormulaBarTheme.TipWidth));
+        Panel = new FloatingPanel(PopupSurface.Frame(_text, nameof(FormulaBarTheme.TipBackground)));
+    }
 
     public FloatingPanel Panel { get; }
 
@@ -58,7 +61,7 @@ internal sealed class ArgumentTipPopup
         if (tip.Note.Length > 0)
         {
             _text.Inlines.Add(new LineBreak());
-            _text.Inlines.Add(new Run(tip.Note) { Foreground = FormulaBarTheme.ListDetail });
+            _text.Inlines.Add(new Run(tip.Note).Paint(TextElement.ForegroundProperty, nameof(FormulaBarTheme.ListDetail)));
         }
     }
 

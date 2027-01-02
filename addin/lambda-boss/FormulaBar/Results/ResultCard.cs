@@ -28,29 +28,37 @@ internal sealed class ResultCard : Border
     private readonly Button _pin;
     private readonly ContentControl _body;
 
+    /// <summary>Draws the value again, in another look: a grid of cells has its colours from the start.</summary>
+    private Action? _draw;
+
+    private bool _old;
+
     public ResultCard()
     {
-        Background = FormulaBarTheme.CardBackground;
-        BorderBrush = FormulaBarTheme.CardBorder;
+        this.Paint(BackgroundProperty, nameof(FormulaBarTheme.CardBackground)).Paint(BorderBrushProperty, nameof(FormulaBarTheme.CardBorder));
+        FormulaBarTheme.Attach(this, changed: () =>
+        {
+            Grey(_old);
+            _draw?.Invoke();
+        });
         BorderThickness = new Thickness(1);
         Margin = new Thickness(2, 1, 2, 1);
         Padding = new Thickness(4, 1, 4, 2);
 
         _title = new TextBlock
         {
-            FontFamily = FormulaBarTheme.Font,
-            FontSize = FormulaBarTheme.SmallFontSize,
-            Foreground = FormulaBarTheme.CardHeader,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        _title.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+            .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardHeader));
         _meta = new TextBlock
         {
-            FontSize = 10.5,
-            Foreground = FormulaBarTheme.CardMuted,
             Margin = new Thickness(8, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        _meta.Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.MetaFontSize)).Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardMuted));
         _pin = HeaderButton("📌", "Pin: keep this result and re-evaluate it as you edit", "Pin");
         _pin.Visibility = Visibility.Collapsed;
         _pin.Click += (_, _) => (IsPinned ? UnpinClicked : PinClicked)?.Invoke(this, EventArgs.Empty);
@@ -105,8 +113,8 @@ internal sealed class ResultCard : Border
     public void MarkPinned()
     {
         IsPinned = true;
-        BorderBrush = FormulaBarTheme.CardPinned;
-        _pin.Foreground = FormulaBarTheme.CardPinned;
+        this.Paint(BorderBrushProperty, nameof(FormulaBarTheme.CardPinned));
+        _pin.Paint(Control.ForegroundProperty, nameof(FormulaBarTheme.CardPinned));
         _pin.ToolTip = "Unpin";
         AutomationProperties.SetName(_pin, "Unpin");
     }
@@ -115,8 +123,8 @@ internal sealed class ResultCard : Border
     public void MarkUnpinned()
     {
         IsPinned = false;
-        BorderBrush = FormulaBarTheme.CardBorder;
-        _pin.Foreground = FormulaBarTheme.CardMuted;
+        this.Paint(BorderBrushProperty, nameof(FormulaBarTheme.CardBorder));
+        _pin.Paint(Control.ForegroundProperty, nameof(FormulaBarTheme.CardMuted));
         _pin.ToolTip = "Pin: keep this result and re-evaluate it as you edit";
         AutomationProperties.SetName(_pin, "Pin");
     }
@@ -127,19 +135,22 @@ internal sealed class ResultCard : Border
     /// </summary>
     public void ShowResult(string expression, EvalResult result, IReadOnlyList<DateKind>? dates = null, string? step = null)
     {
-        Opacity = 1;
+        Grey(false);
         Shown = result;
         _title.Text = ResultTargets.Shorten(expression);
         _title.ToolTip = expression;
         _meta.Text = Meta(expression, result, step);
         _body.ToolTip = null;
+        _draw = null;
         if (result.IsRefused)
             _body.Content = Note(result.Refusal!);
         else if (result.IsFunction)
-            _body.Content = new TextBlock { Text = "function", FontStyle = FontStyles.Italic, Foreground = FormulaBarTheme.CardBoolean };
+            _body.Content = new TextBlock { Text = "function", FontStyle = FontStyles.Italic }
+                .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardBoolean));
         else
         {
-            _body.Content = BuildGrid(result, dates);
+            _draw = () => _body.Content = BuildGrid(result, dates);
+            _draw();
             _body.ToolTip = "Click to copy";
         }
     }
@@ -209,39 +220,52 @@ internal sealed class ResultCard : Border
     /// </summary>
     public void MarkOld(string why)
     {
-        Opacity = 0.55;
+        Grey(true);
         _meta.Text = why;
+    }
+
+    private void Grey(bool old)
+    {
+        _old = old;
+        var opacity = FormulaBarTheme.Look.OldCardOpacity;
+        Opacity = old ? opacity : 1;
+        TextElement.SetFontStyle(this, old && opacity == 1 ? FontStyles.Italic : FontStyles.Normal);
     }
 
     /// <summary>Greys the card with a message (a pinned expression that's gone from the formula).</summary>
     public void ShowStale(string message)
     {
-        Opacity = 0.55;
+        Grey(true);
         Shown = null;
         _meta.Text = "";
+        _draw = null;
         _body.Content = Note(message);
     }
 
     /// <summary>A card of lines (error origins): a title and the lines under it.</summary>
     public void ShowLines(string title, string meta, IEnumerable<(string Text, bool Muted)> lines)
     {
-        Opacity = 1;
+        Grey(false);
         Shown = null;
         _title.Text = title;
         _title.ToolTip = null;
         _meta.Text = meta;
+        _draw = null;
         var stack = new StackPanel();
         foreach (var (text, muted) in lines)
             stack.Children.Add(muted
                 ? Note(text)
-                : new TextBlock { Text = text, FontFamily = FormulaBarTheme.Font, FontSize = FormulaBarTheme.SmallFontSize, TextWrapping = TextWrapping.Wrap });
+                : new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }
+                    .Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font))
+                    .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize)));
         _body.Content = stack;
     }
 
     /// <summary>A clickable "⚠ find error" style link.</summary>
     public static TextBlock Link(string text, string tip, string automationName, Action onClick)
     {
-        var block = new TextBlock(LinkText(text, tip, automationName, onClick)) { FontSize = FormulaBarTheme.SmallFontSize, Margin = new Thickness(6, 1, 6, 1) };
+        var block = new TextBlock(LinkText(text, tip, automationName, onClick)) { Margin = new Thickness(6, 1, 6, 1) }
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
         AutomationProperties.SetName(block, automationName);
         return block;
     }
@@ -249,7 +273,8 @@ internal sealed class ResultCard : Border
     /// <summary>The link alone, to go in a line of text. It never takes the keyboard.</summary>
     public static Hyperlink LinkText(string text, string? tip, string automationName, Action onClick)
     {
-        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink, ToolTip = tip, Focusable = false };
+        var link = new Hyperlink(new Run(text)) { ToolTip = tip, Focusable = false }
+            .Paint(TextElement.ForegroundProperty, nameof(FormulaBarTheme.CardLink));
         AutomationProperties.SetName(link, automationName);
         link.Click += (_, _) => onClick();
         return link;
@@ -263,17 +288,17 @@ internal sealed class ResultCard : Border
     {
         var note = Note(FormulaEvaluator.AskQuestion);
         note.Inlines.Add(GoAheadLink(goAhead));
+        _draw = null;
         _body.Content = note;
     }
 
-    private static TextBlock Note(string text) => new()
-    {
-        Text = text,
-        FontStyle = FontStyles.Italic,
-        Foreground = FormulaBarTheme.CardMuted,
-        FontSize = FormulaBarTheme.SmallFontSize,
-        TextWrapping = TextWrapping.Wrap
-    };
+    private static TextBlock Note(string text) => new TextBlock
+        {
+            Text = text,
+            FontStyle = FontStyles.Italic,
+            TextWrapping = TextWrapping.Wrap
+        }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardMuted))
+        .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
 
     private static FrameworkElement BuildGrid(EvalResult result, IReadOnlyList<DateKind>? dates)
     {
@@ -370,19 +395,17 @@ internal sealed class ResultCard : Border
         return button;
     }
 
-    private static Button NewHeaderButton(string content, string tip) => new()
+    private static Button NewHeaderButton(string content, string tip) => new Button
     {
         Content = content,
         FontFamily = new FontFamily("Segoe UI Symbol"),
-        FontSize = 10,
         Width = 18,
         Height = 16,
         Padding = new Thickness(0),
         Focusable = false,
         BorderThickness = new Thickness(0),
         Background = Brushes.Transparent,
-        Foreground = FormulaBarTheme.CardMuted,
         ToolTip = tip,
         VerticalAlignment = VerticalAlignment.Center
-    };
+    }.Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.TinyFontSize)).Paint(Control.ForegroundProperty, nameof(FormulaBarTheme.CardMuted));
 }

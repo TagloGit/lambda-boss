@@ -217,7 +217,7 @@ internal static partial class FormulaBarCommand
                 : SelectCells(click));
             if (!done)
                 return false;
-            ExcelEditCommit.FocusGrid(new IntPtr((int)((dynamic)_app!).Hwnd));
+            ExcelEditCommit.FocusGrid(FormulaBarNative.TopLevelOf(click.Grid));
             ReadActiveCell(); // the next key typed edits the cell this finds
             return true;
         }
