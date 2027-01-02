@@ -58,7 +58,6 @@ internal sealed class FormulaBarOverlay : Window
 {
     private const int PollMs = 150;
     private const int AwakeMs = 50;
-    private static readonly PixelRect OffScreen = new(-32000, -32000, 600, 24);
     private const double ChromeDips = 2 /* border */ + 2 /* editor padding */;
 
     // The floating window's place, kept for the session (also across a switch off and on).
@@ -854,9 +853,13 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (IsVisible || IsFloating)
             return;
+        // By Excel's own screen: with another one's scaling, hint and list would be made again at the first edit.
+        const int width = 400, height = 24;
+        var (screen, all) = FormulaBarNative.Screens(_xlMain);
+        if (OverlayGeometry.Waiting(screen, all, width, height) is not { } away)
+            return;
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var hwnd = new WindowInteropHelper(this).EnsureHandle();
-        FormulaBarNative.MoveTo(hwnd, OffScreen);
+        FormulaBarNative.MoveTo(new WindowInteropHelper(this).EnsureHandle(), new PixelRect(away.X, away.Y, width, height));
         try
         {
             Show(); // ShowActivated is false: Excel keeps the keyboard

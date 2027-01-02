@@ -93,6 +93,8 @@ internal sealed class KeyTrace
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (!_overlay.IsEditing)
+            return; // the key of the loading
         _keyAt = Now;
         _changed = false;
         // No wait before the key: WPF's time for it is often that of an earlier message, so a pause looked like a wait.
