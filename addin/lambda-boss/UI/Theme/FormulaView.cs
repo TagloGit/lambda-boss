@@ -44,7 +44,7 @@ internal sealed class FormulaView
             IsUndoEnabled = false,
             Padding = box.Padding,
             VerticalScrollBarVisibility = box.VerticalScrollBarVisibility,
-            HorizontalScrollBarVisibility = box.HorizontalScrollBarVisibility
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         AutomationProperties.SetAutomationId(_view, box.Name);
         _view.SetResourceReference(Control.FontFamilyProperty, ThemeKeys.CodeFont);
@@ -150,7 +150,7 @@ internal sealed class FormulaView
         _soon.Cancel();
         if (!Coloured)
             return;
-        double down = _view.VerticalOffset, along = _view.HorizontalOffset;
+        var down = _view.VerticalOffset;
         _names.Clear();
         _marked = null;
         var text = _box.Text.Replace("\r\n", "\n");
@@ -165,12 +165,9 @@ internal sealed class FormulaView
         var document = new FlowDocument(lines) { PagePadding = default, TextAlignment = TextAlignment.Left };
         document.SetResourceReference(FlowDocument.FontFamilyProperty, ThemeKeys.CodeFont);
         document.FontSize = _view.FontSize;
-        // A rich text box always wraps at its page, so text that shouldn't gets a page as wide as it is.
-        if (_box.TextWrapping == TextWrapping.NoWrap)
-            document.PageWidth = Math.Ceiling(WidthOf(text)) + 16;
+        // A long line wraps, so none of it is off to the side.
         _view.Document = document;
         _view.ScrollToVerticalOffset(down);
-        _view.ScrollToHorizontalOffset(along);
         Mark(show: false);
     }
 
@@ -254,13 +251,5 @@ internal sealed class FormulaView
             if (!at.IsEmpty && (at.Top < 0 || at.Bottom > _view.ViewportHeight))
                 _view.ScrollToVerticalOffset(_view.VerticalOffset + at.Top - _view.ViewportHeight / 2);
         }
-    }
-
-    private double WidthOf(string text)
-    {
-        var longest = text.Split('\n').OrderByDescending(l => l.Length).First();
-        return new FormattedText(longest, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(Theme.CodeFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-            _view.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(_view), 1).WidthIncludingTrailingWhitespace;
     }
 }

@@ -530,7 +530,7 @@
     </DataTemplate>
     <DataTemplate x:Key="Lb.Command.Side">
         <DockPanel Margin="{DynamicResource Lb.Pad.RowLine}">
-            <Border x:Name="Digit" Style="{StaticResource Lb.KeyCapStyle}" MinWidth="46" Padding="4,0" Margin="0,0,12,0">
+            <Border x:Name="Digit" Style="{StaticResource Lb.KeyCapStyle}" Width="54" Padding="0" Margin="0,0,12,0">
                 <TextBlock x:Name="DigitText" TextAlignment="Center" FontWeight="Bold" Foreground="{DynamicResource Lb.Accent}"
                            Text="{Binding AltKey}" />
             </Border>
