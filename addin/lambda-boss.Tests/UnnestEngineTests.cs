@@ -663,6 +663,74 @@ public class UnnestEngineTests
         Assert.False(LetParser.IsLetFormula(result.SynthesisedLet));
     }
 
+    // #610: a binding was whole under its name, so what goes in its place has to stay whole.
+    [Theory]
+    [InlineData("=LET(a, B1+1, b, a*3, b)", "=(B1 + 1) * 3")]
+    [InlineData("=LET(a, B1-1, 500-a)", "=500 - (B1 - 1)")]
+    [InlineData("=LET(a, B1*2, 500/a)", "=500 / (B1 * 2)")]
+    [InlineData("=LET(a, B1+1, a^2)", "=(B1 + 1) ^ 2")]
+    [InlineData("=LET(a, 2^3, 3^a)", "=3 ^ (2 ^ 3)")]
+    [InlineData("=LET(a, B1^2, -a)", "=-(B1 ^ 2)")]
+    [InlineData("=LET(a, B1^2, -a^3)", "=-(B1 ^ 2) ^ 3")]
+    [InlineData("=LET(a, B1+1, a%)", "=(B1 + 1)%")]
+    [InlineData("=LET(a, B1=102, a&\"!\")", "=(B1 = 102) & \"!\"")]
+    [InlineData("=LET(a, B1=2, C1=a)", "=C1 = (B1 = 2)")]
+    [InlineData("=LET(n, -5, n^2)", "=(-5) ^ 2")]
+    [InlineData("=LET(n, -5, 2^n)", "=2 ^ (-5)")]
+    [InlineData("=LET(a, -B1^2, 2^a)", "=2 ^ (-B1 ^ 2)")]
+    [InlineData("=LET(a, B1+1, b, a, c, b, c*2)", "=(B1 + 1) * 2")]
+    [InlineData("=LET(a, B1+1, LAMBDA(x, x*a))", "=LAMBDA(x, x * (B1 + 1))")]
+    [InlineData("=LET(a, A1:C1 B:B, a:D4)", "=(A1:C1 B:B):D4")]
+    public void Recompute_UnIncludedBinding_KeepsItsValueWithBrackets(string formula, string expected) =>
+        Assert.Equal(expected, CollapseAll(formula));
+
+    [Theory]
+    [InlineData("=LET(a, B1*2, a+1)", "=B1 * 2 + 1")]
+    [InlineData("=LET(a, B1+2, a-1)", "=B1 + 2 - 1")]
+    [InlineData("=LET(a, B1*2, 1+a)", "=1 + B1 * 2")]
+    [InlineData("=LET(a, B1+1, (a)*3)", "=(B1 + 1) * 3")]
+    [InlineData("=LET(a, B1+1, MAX(a, 3))", "=MAX(B1 + 1, 3)")]
+    [InlineData("=LET(a, SUM(B1:B3), a*3)", "=SUM(B1:B3) * 3")]
+    [InlineData("=LET(a, (B1+1), a*3)", "=(B1 + 1) * 3")]
+    [InlineData("=LET(a, \"x\"&B1, \"y\"&a)", "=\"y\" & \"x\" & B1")]
+    [InlineData("=LET(a, B1&\"x\", a=\"102x\")", "=B1 & \"x\" = \"102x\"")]
+    [InlineData("=LET(n, -5, 2*n)", "=2 * -5")]
+    [InlineData("=LET(a, B1%, -a)", "=-B1%")]
+    [InlineData("=LET(a, B1, a^2)", "=B1 ^ 2")]
+    [InlineData("=LET(a, B1:B3, a C1:C3)", "=B1:B3 C1:C3")]
+    public void Recompute_UnIncludedBinding_AddsNoBracketsItDoesNotNeed(string formula, string expected) =>
+        Assert.Equal(expected, CollapseAll(formula));
+
+    [Fact]
+    public void Recompute_UnIncludedBinding_BracketsInTheStepsThatStay()
+    {
+        const string formula = "=LET(a, B1+1, b, a*3, b)";
+        var states = UnnestEngine.Unnest(formula).Steps
+            .Select(s => new UnnestRowState(s.Key, s.Name, s.Name != "a")).ToList();
+
+        var result = UnnestEngine.Recompute(formula, states);
+
+        Assert.Equal("=LET(\n    b, (B1 + 1) * 3,\n    b\n)", result.SynthesisedLet);
+    }
+
+    // A part that stays a step is a name where the binding goes back, and a name needs no brackets.
+    [Fact]
+    public void Recompute_UnIncludedBinding_WithAKeptStepInside()
+    {
+        const string formula = "=LET(a, SUM(B1:B3)+1, a*3)";
+        var states = UnnestEngine.Unnest(formula).Steps
+            .Select(s => new UnnestRowState(s.Key, s.Name, s.Name != "a")).ToList();
+
+        Assert.Contains("(" + states[0].Name + " + 1) * 3", UnnestEngine.Recompute(formula, states).SynthesisedLet);
+    }
+
+    private static string CollapseAll(string formula)
+    {
+        var states = UnnestEngine.Unnest(formula).Steps
+            .Select(s => new UnnestRowState(s.Key, s.Name, false)).ToList();
+        return UnnestEngine.Recompute(formula, states).SynthesisedLet;
+    }
+
     [Fact]
     public void Recompute_LetWithInput_OneStepKept_KeepsLetWithInput()
     {
