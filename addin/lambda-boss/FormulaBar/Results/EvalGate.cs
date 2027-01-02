@@ -75,12 +75,12 @@ internal sealed class EvalGate
 
     /// <summary>Evaluates a ready formula.</summary>
     public Task<EvalResult> FormulaAsync(string formula, string? address, string? workbook, EvalAsk ask,
-        Func<bool>? wanted = null) =>
-        Run(ask, wanted, may => FormulaEvaluator.EvaluateFormulaAsync(formula, address, workbook, asked: false, may));
+        Func<bool>? wanted = null, string? sheet = null) =>
+        Run(ask, wanted, may => FormulaEvaluator.EvaluateFormulaAsync(formula, address, workbook, asked: false, may, sheet));
 
     /// <summary>A fold stepper whose evaluations are asked for like this.</summary>
     public FoldStepper Stepper(EvalAsk ask, Func<bool>? wanted = null) =>
-        new((formula, address, workbook) => FormulaAsync(formula, address, workbook, ask, wanted));
+        new((formula, address, workbook, sheet) => FormulaAsync(formula, address, workbook, ask, wanted, sheet));
 
     /// <param name="ask">Who wants it.</param>
     /// <param name="wanted">For what nobody asked for: false once something newer took its place.</param>

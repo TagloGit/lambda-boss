@@ -460,6 +460,91 @@ public class EvalSafetyTests
     }
 }
 
+public class HiddenSheetCheckTests
+{
+    private static string? WhyNot(string formula, bool sameAddress = true, params (string Name, string? RefersTo, bool IsLocal)[] names) =>
+        Check(formula, sameAddress, names).WhyNot;
+
+    private static HiddenSheetVerdict Check(string formula, bool sameAddress, params (string Name, string? RefersTo, bool IsLocal)[] names) =>
+        HiddenSheetCheck.Of(formula, sameAddress, n => names.Where(d => string.Equals(d.Name, n, StringComparison.OrdinalIgnoreCase))
+            .Select(d => new FoundName(d.RefersTo, d.IsLocal)).FirstOrDefault());
+
+    [Theory]
+    [InlineData("=INDIRECT(\"B2\")*2", "INDIRECT")]
+    [InlineData("=SUM(IF(TRUE,indirect(\"B\"&2)))", "INDIRECT")]
+    [InlineData("=MAP(Sheet1!A1:A3,INDIRECT)", "INDIRECT")]
+    [InlineData("=CELL(\"address\")", "CELL")]
+    [InlineData("=_xlfn.SHEET()", "SHEET")]
+    [InlineData("=SHEETS()", "SHEETS")]
+    [InlineData("=INFO(\"numfile\")", "INFO")]
+    [InlineData("=LET(cell,Sheet1!B2,CELL(\"address\",cell))", "CELL")]
+    [InlineData("=LAMBDA(cell,CELL(\"address\",cell))(Sheet1!B2)", "CELL")]
+    [InlineData("=LET(indirect,1,INDIRECT(\"B2\")+indirect)", "INDIRECT")]
+    public void WhatDependsOnTheSheet_GivesNoValue(string formula, string function) =>
+        Assert.Equal($"No value: {function} depends on the sheet the formula is on.", WhyNot(formula));
+
+    [Theory]
+    [InlineData("=\"INDIRECT(\"&1")]
+    [InlineData("=LET(cell, 1, sheet, 2, info, 3, cell+sheet+info)")]
+    [InlineData("=LAMBDA(indirect, indirect+1)(2)")]
+    [InlineData("=SUMIFS(Data!C:C,Data!A:A,Sales[@Item])")]
+    [InlineData("=SUM(A:A)*@Sheet1!B1:B3")]
+    [InlineData("=SUM(Data!1:1)*@Sheet1!B1:B3")]
+    [InlineData("=IFERROR(Data!#REF!,1)")]
+    [InlineData("=ROW()+COLUMN()")]
+    [InlineData("=SUM(@Sheet1!A1:A3)")]
+    [InlineData("=SUM(Sales[Price])")]
+    [InlineData("=OFFSET(Sheet1!A1,1,0)")]
+    public void WhatDoesnt_StillGivesOne(string formula) => Assert.Null(WhyNot(formula));
+
+    [Theory]
+    [InlineData("=ROW()")]
+    [InlineData("=@Sheet1!A1:A3")]
+    [InlineData("=Sales[@Price]")]
+    [InlineData("=here")]
+    public void AtAnotherAddress_WhatReadsItsCellGivesNone(string formula)
+    {
+        var here = ("here", "=Sheet1!B2", false);
+        Assert.NotNull(WhyNot(formula, sameAddress: false, here));
+        Assert.Null(WhyNot(formula, sameAddress: true, here));
+    }
+
+    [Fact]
+    public void NamesAreFollowed_NestedOnesToo()
+    {
+        var outer = ("OUTER", "=LAMBDA(x, INNER(x)+1)", false);
+        Assert.Equal("No value: INDIRECT, used in INNER, depends on the sheet the formula is on.",
+            WhyNot("=OUTER(1)", true, outer, ("INNER", "=LAMBDA(y, SUM(INDIRECT(y)))", false)));
+        Assert.Null(WhyNot("=OUTER(1)", true, outer, ("INNER", "=LAMBDA(y, IF(y>9, y, INNER(y+1)))", false)));
+    }
+
+    [Theory]
+    [InlineData("=Other.xlsx!rate")]
+    [InlineData("=Other.xlam!MYUDF(1)")]
+    [InlineData("=old")]
+    [InlineData("=hidden+1")]
+    [InlineData("=broken+1")]
+    [InlineData("=away")]
+    [InlineData("=mine")]
+    public void WhatCantBeLookedInto_GivesNone(string formula) =>
+        Assert.StartsWith("No value: ", WhyNot(formula, true, ("hidden", null, false), ("broken", "=SUM(", false), ("old", "=GET.CELL(48,A1)", false),
+            ("away", "=!$B$2", false), ("mine", "=Sheet1!$B$2", true)));
+
+    [Fact]
+    public void AnotherAddInsFunction_GivesAValueWithAHint()
+    {
+        Assert.Equal(new HiddenSheetVerdict(null, "MYUDF, OTHER"),
+            Check("=MYUDF(1)+FN(2)", true, ("FN", "=LAMBDA(x, OTHER(x))", false)));
+        Assert.Equal(new HiddenSheetVerdict(null), Check("=SUM(1)", true));
+        Assert.Equal(new HiddenSheetVerdict(null, "MYUDF"), Check("=MYUDF(A:A)", true));
+        Assert.Null(Check("=MYUDF(INDIRECT(\"A1\"))", true).FromAddIn);
+        Assert.NotNull(Check("=MYUDF(INDIRECT(\"A1\"))", true).WhyNot);
+    }
+
+    [Fact]
+    public void AnUnknownNameThatIsntCalled_IsATable() => Assert.Null(WhyNot("=ROWS(Sales)"));
+}
+
 public class UndoConfirmTests
 {
     private static readonly DateTime T0 = new(2027, 1, 1);
