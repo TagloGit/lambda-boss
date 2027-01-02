@@ -103,6 +103,12 @@ internal static partial class FormulaBarCommand
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
             KeyGate.Tell = message => Post(o => o.TellOfKeys(message));
+            KeyGate.OnOverlay = takeKeyboard => Post(o =>
+            {
+                if (takeKeyboard)
+                    o.FinishPointing();
+                KeyGate.LookSoon();
+            });
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             _namesWarmed = false;
@@ -427,12 +433,14 @@ internal static partial class FormulaBarCommand
                 return false;
             // No edit yet: the keys kept are for the cell in front. Never ask for it while Excel is editing.
             var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? (FormulaBarKeyHook.IsExcelReady() ? ActiveSource()?.Workbook : null);
+            if (book is null)
+                Logger.Info($"FormulaBar: a workbook is closed while keys are on their way, and nobody can tell for which (Excel ready: {FormulaBarKeyHook.IsExcelReady()})");
             if (book != wb.Name)
                 return false;
             var (usersOwn, endsSession, now) = (KeyGate.CanUserHaveClosedSince(FormulaBarOverlay.BeganAtAnyThread), FormulaBarNative.IsSessionEnding, Environment.TickCount);
             if (!goingIn)
             {
-                if (!CloseHold.HoldsEdit(usersOwn, endsSession, typed, FormulaBarOverlay.TypedAtAnyThread, KeyGate.IsKeyRepeating, now))
+                if (!CloseHold.HoldsEdit(endsSession, typed, FormulaBarOverlay.TypedAtAnyThread, KeyGate.IsKeyRepeating, now))
                     return false;
                 Logger.Info("FormulaBar: the workbook was closed during an edit: it stays open");
                 Post(o => o.GoOnEditing("This formula isn't in its cell yet, so the workbook stays open. Enter to put it in, Esc to discard; closing again discards it too."));

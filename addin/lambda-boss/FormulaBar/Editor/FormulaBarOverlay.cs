@@ -78,6 +78,7 @@ internal sealed class FormulaBarOverlay : Window
     private readonly Border _frame;
     private readonly TextBlock _status;
     private bool _statusPasses;
+    private int _passesFrom; // not with the move to the next cell, which comes right after an entry
     private readonly Button _floatButton;
     private readonly ContextMenu _menu;
     private readonly KeySheetPopup _keySheet;
@@ -422,6 +423,7 @@ internal sealed class FormulaBarOverlay : Window
             return;
         SetStatus(message);
         _statusPasses = true;
+        _passesFrom = Environment.TickCount + 1000;
     }
 
     /// <summary>A message in an edit as well as outside one.</summary>
@@ -649,7 +651,7 @@ internal sealed class FormulaBarOverlay : Window
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
         UpdateFlags();
-        if (changed && _statusPasses)
+        if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
         if (changed)
             SourceChanged?.Invoke(this, EventArgs.Empty);
