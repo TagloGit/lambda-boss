@@ -121,7 +121,8 @@ internal sealed class LookFrame
     {
         LookLayout.Form => new Size(720, 0),
         LookLayout.Panes => new Size(hasResult ? 1060 : 680, 0),
-        LookLayout.Side => new Size(560, 0),
+        // Wider where there is the screen for it, so that the formula can be larger with its lines unbroken.
+        LookLayout.Side => new Size(hasResult && SystemParameters.WorkArea.Width >= 1400 ? 660 : 560, 0),
         LookLayout.Script => new Size(640, 0),
         _ => new Size(680, 0)
     };

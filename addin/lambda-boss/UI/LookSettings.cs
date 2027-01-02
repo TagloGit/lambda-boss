@@ -49,7 +49,7 @@ internal sealed class LookSettings : StackPanel
             var radio = new RadioButton
             {
                 GroupName = "Look", Content = Text(look.Name, ThemeKeys.Text, ThemeKeys.SizeBody, bold: true),
-                Margin = new Thickness(0, 3, 12, 3), ToolTip = look.Purpose
+                Margin = new Thickness(4, 3, 12, 3), ToolTip = look.Purpose
             };
             AutomationProperties.SetAutomationId(radio, "look-" + look.Id);
             AutomationProperties.SetName(radio, look.Name);

@@ -168,7 +168,7 @@ internal sealed class DialogLayout
         if (width < 100)
             return;
         var normal = Height(1);
-        foreach (var size in new[] { 1.3, 1.2, 1.1 })
+        foreach (var size in new[] { 1.3, 1.2, 1.15, 1.1 })
         {
             var height = Height(size);
             if (height <= most && height <= normal * size * 1.03 + 2)

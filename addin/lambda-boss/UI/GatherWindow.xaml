@@ -212,7 +212,7 @@
                     BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     MaxHeight="200">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="EditScroll" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                     <ItemsControl x:Name="BindingsList">
                         <ItemsControl.ItemTemplate>
