@@ -118,6 +118,27 @@ internal static class FormulaBarNative
     public static void Raise(IntPtr hwnd) =>
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, NativeMethods.SwpNoSize | SwpNoMove | NativeMethods.SwpNoActivate);
 
+    /// <summary>
+    ///     An owned window can end up behind its owner: it was hidden while the owner came to the front, and a
+    ///     window that is shown again keeps its old place. Looks down from <paramref name="hwnd" />, where the
+    ///     owner is nearly always the next one.
+    /// </summary>
+    public static bool IsBehind(IntPtr hwnd, IntPtr owner)
+    {
+        for (var at = GetWindow(hwnd, 2); at != IntPtr.Zero; at = GetWindow(at, 2)) // GW_HWNDNEXT
+        {
+            if (at == owner)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Right in front of <paramref name="other" />, so behind a dialog of Excel's that is open. Without the keyboard.</summary>
+    public static void PutInFrontOf(IntPtr hwnd, IntPtr other) =>
+        NativeMethods.SetWindowPos(hwnd, GetWindow(other, 3), 0, 0, 0, 0, // GW_HWNDPREV; none: to the top
+            NativeMethods.SwpNoSize | SwpNoMove | NativeMethods.SwpNoActivate);
+
     private const uint SwpNoMove = 0x2;
 
     public static void MoveTo(IntPtr hwnd, PixelRect rect) =>

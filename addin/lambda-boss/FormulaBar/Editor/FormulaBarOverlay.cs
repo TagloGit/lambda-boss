@@ -1223,13 +1223,13 @@ internal sealed class FormulaBarOverlay : Window
             RequestLayout();
     }
 
-    /// <summary>Opens the options window, or closes it.</summary>
+    /// <summary>Opens the options window, brings it to the front, or closes it when it is the one in front.</summary>
     public void ToggleOptions()
     {
-        if (_options is null)
-            OpenOptions();
-        else
+        if (_options is { IsActive: true })
             _options.Close();
+        else
+            OpenOptions();
     }
 
     /// <summary>Opens the options window, or brings it to the front. The edit goes on.</summary>
@@ -1603,13 +1603,25 @@ internal sealed class FormulaBarOverlay : Window
             Show();
         }
 
+        // Hidden for a moment as an edit ends, while Excel comes to the front: then it came back behind Excel,
+        // and the options window with it.
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (_xlMain != IntPtr.Zero && FormulaBarNative.IsBehind(hwnd, _xlMain))
+        {
+            FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
+            Logger.Info($"FormulaBar: the bar was behind Excel's window; in front again: {!FormulaBarNative.IsBehind(hwnd, _xlMain)}");
+        }
+
         UpdateFlags();
     }
 
     private void HideByPoll()
     {
         if (IsVisible)
+        {
+            Logger.Info($"DIAG hide: barThere {_barThere}, excelEditing {FormulaBarKeyHook.ExcelEditingAnyThread}, view {_view}, editing {IsEditing}");
             Hide();
+        }
         _lastRect = null;
         UpdateFlags();
     }
