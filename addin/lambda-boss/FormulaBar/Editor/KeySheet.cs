@@ -26,7 +26,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Enter", "Write into every selected cell (option ctrl-enter: new line)"),
         new KeyEntry("Editing", "Ctrl+Shift+Enter", "Write as a legacy array formula"),
         new KeyEntry("Editing", "Alt+Enter", "New line"),
-        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
+        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D, a result or this sheet)"),
         new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "To the previous, next name, number, operator or bracket (Shift selects)"),
         new KeyEntry("Editing", "Double-click", "Select the whole reference or name (A1:B5, Sales[Amount])"),
         new KeyEntry("Editing", "Ctrl+Shift+A", "After a function's name or bracket: write its argument names"),
@@ -43,6 +43,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Completion list", "Esc", "Close the list"),
 
         new KeyEntry("Results", "F9", "Show the value of the selection, else the call at the caret, else the formula; again: the call around it (option: put the value in the text)"),
+        new KeyEntry("Results", "Ctrl+Z after F9", "Only close the result; the next one undoes"),
         new KeyEntry("Results", "Shift+F9", "Back to the smaller part"),
         new KeyEntry("Results", "Alt+F9", "The other one: put the value in the text, or show it"),
         new KeyEntry("Results", "Ctrl+Click", "Show the value of the call or name clicked (also read-only)"),

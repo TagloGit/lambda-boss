@@ -376,6 +376,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
 
+    /// <summary>Asked before Esc ends the edit (true: a repeat of a held key): true when Esc closed something else.</summary>
+    public Func<bool, bool>? EscapeFirst { get; set; }
+
     /// <summary>The message in the strip under the editor, or empty.</summary>
     public string Status { get; private set; } = "";
 
@@ -726,6 +729,8 @@ internal sealed class FormulaBarOverlay : Window
             case ForwardedKey.ShiftEnter:
                 Commit(FinishKey.ShiftEnter);
                 break;
+            case ForwardedKey.Escape when EscapeFirst?.Invoke(false) == true:
+                break;
             case ForwardedKey.Escape:
                 Cancel();
                 EscapePressed?.Invoke(this, EventArgs.Empty);
@@ -879,6 +884,8 @@ internal sealed class FormulaBarOverlay : Window
                 break;
             case Key.Escape when mods == ModifierKeys.None:
                 e.Handled = true;
+                if (EscapeFirst?.Invoke(e.IsRepeat) == true)
+                    break;
                 Cancel();
                 EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
