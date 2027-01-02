@@ -51,6 +51,14 @@ public class CommitKeysTests
     }
 
     [Fact]
+    public void PlayBack_ShiftComingUpAfterItsPressWasPlayed_StillComesUp()
+    {
+        // =C6 typed fast: C was in the play-back before, and 6 came out as ^ with Shift left down.
+        var held = new[] { Up(Shift), Down(A), Up(A) };
+        Assert.Equal(held, CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+    }
+
+    [Fact]
     public void PlayBack_AModifierLetGoUnused_DoesNothing()
     {
         Assert.Empty(CommitKeys.PlayBack(new[] { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }));
