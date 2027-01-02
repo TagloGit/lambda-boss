@@ -341,6 +341,9 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
+- **A message to act on** ("Save again", "close it again"; `Notice`) stays until the next key or click in
+  Excel, 10 s at most; what comes in its first second doesn't count. On a cell where the bar is hidden it shows
+  in a strip under Excel's own bar (`NoticeStrip`), which takes no clicks and no keys.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
   and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
   Excel's earlier undo steps are gone. `DirectUndo`

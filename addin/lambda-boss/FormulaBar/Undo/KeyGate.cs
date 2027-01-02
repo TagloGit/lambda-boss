@@ -390,7 +390,17 @@ internal static class KeyGate
     }
 
     /// <summary>See <see cref="CanUserHaveClosedSince" />. Any thread.</summary>
-    public static void NoteUserActs() => _userActed = Environment.TickCount;
+    public static void NoteUserActs()
+    {
+        _userActed = Environment.TickCount;
+        if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
+            _excelActed = _userActed;
+    }
+
+    private static volatile int _excelActed = Environment.TickCount - 60000;
+
+    /// <summary>When the user last clicked or pressed a key in Excel itself, not in the overlay. Any thread.</summary>
+    public static int ExcelActedAt => _excelActed;
 
     /// <summary>Typed keys are kept or on their way back, or the overlay's thread got an Enter just now. Any thread.</summary>
     public static bool IsTypingOnItsWay
@@ -459,6 +469,8 @@ internal static class KeyGate
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && CommitKeys.KindOf((ushort)wParam.ToInt64()) == 0
                     && (!IsDown(CommitKeys.VkMenu) || IsDown(CommitKeys.VkControl)))
                     _overlayKeyAt = Environment.TickCount;
+                if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread && !IsPlayBackScan(scan))
+                    _excelActed = Environment.TickCount;
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
                     _enterAt = Environment.TickCount;
 
