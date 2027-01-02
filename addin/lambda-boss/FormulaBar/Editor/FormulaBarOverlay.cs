@@ -1098,20 +1098,31 @@ internal sealed class FormulaBarOverlay : Window
         }
     }
 
-    /// <summary>Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit.</summary>
+    /// <summary>
+    ///     Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit. Below
+    ///     500 ms, as keys typed after Esc are kept for at least that long. One timer, started again by each Esc:
+    ///     an earlier one could ask just as Excel's thread does.
+    /// </summary>
     private void FocusExcelIfStillHere()
     {
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        timer.Tick += (_, _) =>
+        if (_stillHere is null)
         {
-            timer.Stop();
-            if (!IsActive || IsEditing || _committing)
-                return;
-            Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
-            FocusExcel();
-        };
-        timer.Start();
+            _stillHere = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _stillHere.Tick += (_, _) =>
+            {
+                _stillHere.Stop();
+                if (!IsActive || IsEditing || _committing || _menu.IsOpen || Keyboard.FocusedElement is TextBox)
+                    return;
+                Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
+                FocusExcel();
+            };
+        }
+
+        _stillHere.Stop();
+        _stillHere.Start();
     }
+
+    private DispatcherTimer? _stillHere;
 
     /// <summary>
     ///     The edit opened on a cell that isn't the active one (a click before the bar had caught up):
