@@ -547,13 +547,13 @@ internal sealed class FormulaBarTextCommands
             return;
         }
 
-        Assist.WorkbookNames.Read(workbook, rows =>
+        Assist.WorkbookNames.Read(workbook, parts =>
         {
             ChainNames? names = null;
             try
             {
-                if (rows is not null)
-                    names = new ChainNames(rows.Select(r => (r.Name, r.RefersTo)).ToList(), ReadTables(workbook), LambdaHints.Catalog.Names());
+                if (parts is not null)
+                    names = new ChainNames(parts.Names.Select(r => (r.Name, r.RefersTo)).ToList(), parts.Tables.Select(t => t.Name).ToList(), LambdaHints.Catalog.Names());
             }
             catch (Exception ex)
             {
@@ -592,56 +592,6 @@ internal sealed class FormulaBarTextCommands
 
         _overlay.SetStatus(null);
         _overlay.RetryCommit();
-    }
-
-    /// <summary>Macro context: the names of the workbook's tables. Each COM object is released before returning.</summary>
-    internal static List<string> ReadTables(string workbook)
-    {
-        object? books = null;
-        object? wb = null;
-        try
-        {
-            books = (object)((dynamic)ExcelDnaUtil.Application).Workbooks;
-            wb = (object)((dynamic)books)[workbook];
-            var tables = new List<string>();
-            ForEachItem((object)((dynamic)wb).Worksheets, ws =>
-                ForEachItem((object)((dynamic)ws).ListObjects, lo => tables.Add((string)((dynamic)lo).Name)));
-            return tables;
-        }
-        finally
-        {
-            Evaluation.HiddenSheetEvaluator.Release(wb);
-            Evaluation.HiddenSheetEvaluator.Release(books);
-        }
-    }
-
-    /// <summary>Runs <paramref name="each" /> over a COM collection by index, releasing every item and the collection.</summary>
-    private static void ForEachItem(object? collection, Action<object> each)
-    {
-        if (collection is null)
-            return;
-        try
-        {
-            dynamic items = collection;
-            int count = items.Count;
-            for (var i = 1; i <= count; i++)
-            {
-                object? item = null;
-                try
-                {
-                    item = (object)items.Item(i);
-                    each(item);
-                }
-                finally
-                {
-                    Evaluation.HiddenSheetEvaluator.Release(item);
-                }
-            }
-        }
-        finally
-        {
-            Evaluation.HiddenSheetEvaluator.Release(collection);
-        }
     }
 
     // ------------------------------------------------------------ helpers
