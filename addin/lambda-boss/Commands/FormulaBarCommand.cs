@@ -428,7 +428,7 @@ internal static partial class FormulaBarCommand
             var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? ActiveSource()?.Workbook;
             if (book != wb.Name)
                 return false;
-            var (usersOwn, endsSession, now) = (KeyGate.HasUserJustActed, FormulaBarNative.IsSessionEnding, Environment.TickCount);
+            var (usersOwn, endsSession, now) = (KeyGate.CanUserHaveClosedSince(FormulaBarOverlay.BeganAtAnyThread), FormulaBarNative.IsSessionEnding, Environment.TickCount);
             if (!goingIn)
             {
                 if (!CloseHold.HoldsEdit(usersOwn, endsSession, typed, FormulaBarOverlay.TypedAtAnyThread, KeyGate.IsKeyRepeating, now))

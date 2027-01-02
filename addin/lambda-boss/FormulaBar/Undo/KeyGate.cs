@@ -343,19 +343,18 @@ internal static class KeyGate
 
     private static volatile int _userActed = Environment.TickCount - 60000;
     private static volatile bool _isRepeat;
-    private static volatile int _typedInOverlay = Environment.TickCount - 60000;
     private static volatile int _enterAt = Environment.TickCount - 60000;
 
     /// <summary>
-    ///     The user pressed a key or a mouse button in Excel, or a window of it was told to close, just now, and
-    ///     not before typing in the overlay: the = that began the edit says nothing about a close. Excel's thread.
+    ///     Since then the user has done what closing takes: a click in Excel, a key with Alt or Ctrl, or a
+    ///     window told to close. Without any of that, a macro or an add-in closes the workbook. Excel's thread.
     /// </summary>
-    public static bool HasUserJustActed => Environment.TickCount - _userActed < 2000 && _userActed - _typedInOverlay > -300;
+    public static bool CanUserHaveClosedSince(int then) => _userActed - then >= 0;
 
     /// <summary>The last key pressed, in Excel or the overlay, is held down and repeats. Any thread.</summary>
     public static bool IsKeyRepeating => _isRepeat;
 
-    /// <summary>See <see cref="HasUserJustActed" />.</summary>
+    /// <summary>See <see cref="CanUserHaveClosedSince" />. Any thread.</summary>
     public static void NoteUserActs() => _userActed = Environment.TickCount;
 
     /// <summary>Typed keys are kept or on their way back, or the overlay's thread got an Enter just now. Any thread.</summary>
@@ -417,10 +416,8 @@ internal static class KeyGate
 
                 var down = (lParam.ToInt64() & 0x80000000L) == 0;
                 _isRepeat = down && (lParam.ToInt64() & 0x40000000L) != 0;
-                if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread)
+                if (down && (CommitKeys.KindOf((ushort)wParam.ToInt64()) is CommitKeys.VkMenu or CommitKeys.VkControl || IsDown(CommitKeys.VkMenu) || IsDown(CommitKeys.VkControl)))
                     NoteUserActs();
-                else if (down)
-                    _typedInOverlay = Environment.TickCount;
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
                     _enterAt = Environment.TickCount;
 

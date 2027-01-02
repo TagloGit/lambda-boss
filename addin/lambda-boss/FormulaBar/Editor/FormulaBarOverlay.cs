@@ -109,6 +109,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _isInFlag;
     private static volatile bool _typedFlag;
     private static volatile int _typedAt;
+    private static volatile int _beganAt;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -478,6 +479,8 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public static void Opening(Opening? opening = null)
     {
+        if (opening is not null)
+            _beganAt = Environment.TickCount;
         _lastOpening = opening ?? _lastOpening;
         _openingFlag = true;
     }
@@ -516,6 +519,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: the edit holds something its cell doesn't.</summary>
     public static bool HasTypedAnyThread => _typedFlag;
+
+    /// <summary>Any thread: when the last edit began, with the key that asked for it.</summary>
+    public static int BeganAtAnyThread => _beganAt;
 
     /// <summary>Any thread: when it last changed.</summary>
     public static int TypedAtAnyThread => _typedAt;
@@ -663,6 +669,8 @@ internal sealed class FormulaBarOverlay : Window
         Assist.KeyTrace.Step("opening");
         if (starting)
         {
+            if (opening is null)
+                _beganAt = Environment.TickCount;
             IsEditing = true;
             UpdateColours();
             _pointed = null;
