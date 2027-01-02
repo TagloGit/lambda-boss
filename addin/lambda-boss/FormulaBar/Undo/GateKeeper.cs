@@ -352,6 +352,7 @@ internal sealed class GateKeeper
         if (_home != 0 && EditWindow != 0 && !_fromExcel && (_mode == Mode.PlayingBack || !IsSinceWindow(_world.OverlayFreeAt)))
             _home = EditWindow; // this Enter can be from before the user went to the other workbook
         HoldNumber++;
+        NoteHold();
         _asks = 0;
         _releasedInTurn = false;
         _heldAgain.HandOver();
@@ -391,6 +392,7 @@ internal sealed class GateKeeper
     {
         if (_mode == Mode.Open)
         {
+            NoteHold();
             _turned.Clear();
             _upsUnheard.RemoveWhere(m => _world.IsDown(m) || !_world.WasDown(m));
             _downAtFirst = new HashSet<ushort>(CommitKeys.Modifiers.Where(m => _world.WasDown(m) && !_upsUnheard.Contains(m)));
@@ -485,6 +487,33 @@ internal sealed class GateKeeper
         _held.Add(CommitKeys.Click, onFirstThread: false);
         Lose(0, ClickLate);
     }
+
+    public const string OrderUnknown = "typed around a change of workbook: their order isn't known";
+    private bool _keptByExcel;
+    private bool _keptByOverlay;
+    private int _keptFrom;
+
+    /// <summary>A new keeping begins: not within one still going on.</summary>
+    private void NoteHold()
+    {
+        if (_mode == Mode.Open)
+            _keptFrom = _world.Now;
+    }
+
+    /// <summary>Which of the threads keeps letters.</summary>
+    private void NoteThread()
+    {
+        if (!_held.Any(k => !k.Up && IsLetter(k.Vk)))
+            _keptByExcel = _keptByOverlay = false;
+        _keptByExcel |= _world.OnExcelThread;
+        _keptByOverlay |= !_world.OnExcelThread;
+    }
+
+    /// <summary>
+    ///     Both threads keep letters, and another workbook came in front meanwhile: each can have some from before
+    ///     and some from after. Played back in the wrong order they can make a valid formula, with a wrong value.
+    /// </summary>
+    private bool IsOrderUnknown => _keptByExcel && _keptByOverlay && _world.WindowSince - _keptFrom >= 0 && _held.Any(k => !k.Up && IsLetter(k.Vk));
 
     public const string KeyLate = "it came to Excel as the overlay took the keyboard";
 
@@ -798,6 +827,8 @@ internal sealed class GateKeeper
         {
             if (!ours && !key.Up && IsLetter(key.Vk))
                 NoteWindow(0);
+            if (!ours && !key.Up && IsLetter(key.Vk))
+                NoteThread();
             (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
             if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
                 _turned.Add(key.Vk);
@@ -1421,6 +1452,12 @@ internal sealed class GateKeeper
 
         var front = _world.Front;
         var acts = keys.Count > 0 || click;
+        if (IsOrderUnknown)
+        {
+            Drop(OrderUnknown);
+            return;
+        }
+
         // Another workbook of this Excel would take them: the user has gone there since.
         if ((_isMixed && front == FrontWindow.Ours && !_world.IsOverlayOpen) || (IsElsewhere && held.Any(k => !k.Up && IsLetter(k.Vk))))
         {

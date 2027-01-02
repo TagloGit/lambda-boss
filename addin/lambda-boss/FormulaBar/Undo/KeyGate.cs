@@ -633,7 +633,7 @@ internal static class KeyGate
             if (!_beeped)
                 MessageBeep(0xFFFFFFFF);
             _beeped = true;
-            Tell?.Invoke(LostText(keys, afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
+            Tell?.Invoke(LostText(afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
@@ -663,21 +663,19 @@ internal static class KeyGate
         {
             if (typedOn == 0 && !again)
                 MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again."
-                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
+            Tell?.Invoke("Keys or clicks were lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : " (What you typed after Enter was dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
     }
 
     /// <param name="isOpen">There is an entry that the keys can be missing from.</param>
-    internal static string LostText(int keys, bool afterEnter, bool isOpen)
-    {
-        var (what, were) = keys == 1 ? ("1 key or click", "was") : ($"{keys} keys or clicks", "were");
-        return afterEnter ? $"{what} after Enter {were} dropped."
-            : isOpen ? $"{what} {were} lost. Check the formula before you press Enter."
-            : $"{what} {were} lost. If something didn't happen, do it again.";
-    }
+    /// <remarks>Without a number: it can't always be known, and one too low has the user look for too little.</remarks>
+    internal static string LostText(bool afterEnter, bool isOpen) =>
+        afterEnter ? "Keys or clicks after Enter were dropped."
+        : isOpen ? "Keys or clicks were lost. Check the formula before you press Enter."
+        : "Keys or clicks were lost. If something didn't happen, do it again.";
 
     /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
     public static Action<string>? Tell { get; set; }
