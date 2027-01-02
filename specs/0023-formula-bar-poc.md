@@ -126,7 +126,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
 | Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
-| Editing | Esc | discard the edit and the unpinned card |
+| Editing | Esc | close the result that was asked for, if one is open; else discard the edit |
 | Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
 | Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
 | Sheet, editing | Ctrl+, | options (Ctrl+Shift+O is Excel's: it selects the cells with notes) |
@@ -139,6 +139,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
+| Results | Ctrl+Z straight after F9 | only close the result: nothing in the text changes. After typing or moving, and the second time, undo as usual |
 | Results | Shift+F9 | back to the narrower part |
 | Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
@@ -156,8 +157,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 **Order, where keys meet.** Window first (Ctrl+Shift+D, F1, Ctrl+Shift+/, Esc while the key sheet
 is open, Ctrl+Shift+G), then the editor (the completion list, then the text commands: F9 on a chain
 link, Ctrl+D, Esc ending Ctrl+D), then the text area (the overlay's Enter/Esc/Tab, the results' F9 and
-Ctrl+Shift+E, the steppers' Alt+arrows). So Esc closes the key sheet, then the list, then Ctrl+D, and
-only then discards the edit; Enter inserts from the list only as above, and with a dot chain waiting
+Ctrl+Shift+E, the steppers' Alt+arrows). So Esc closes the key sheet, then the list, then Ctrl+D, then
+the result asked for, and only then discards the edit; Enter inserts from the list only as above, and with a dot chain waiting
 on the workbook's names (≤300 ms) it commits once they arrive, with the move the Enter asked for.
 **Not bound:** Ctrl+Shift+U stays Excel's (grow the bar) when the grid has focus and does nothing in
 the overlay; F1 on the grid stays Excel's help. AvalonEdit's own Ctrl+D (delete line) is never
@@ -254,6 +255,10 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
 - A value shows only when asked for, and goes by itself: in `near` at the next key, in `card` and
   `line` at the next edit; `side` keeps the last 8 and greys the ones from before the last edit. All
   but pins go when the edit ends. `line` has no pins.
+- **Excel's habit.** There F9 replaces the text and Ctrl+Z or Esc brings it back. Here F9 changes nothing,
+  so the first Ctrl+Z or Esc after it only closes the result (`ResultClosing`), also one still on its
+  way ("Working out the value…" after 300 ms); held down, it does no more. A value that came by itself never takes the Esc. Where F9 replaces,
+  Ctrl+Z brings the formula back.
 - **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
   if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
   the yes to "this would clear Excel's undo list"; only F9 does, pressed while that
