@@ -260,9 +260,11 @@ taste decides, both ways exist behind an option.
   are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
   Keys played back are checked the same way. What can't be closed: another program coming in front in that
   same moment gets keys that were being played back; the log says how many.
-  **No formula with a hole in it.** If any key typed for an entry was given up, that entry's Enter (or Tab) is
-  kept once: the overlay stays open and says how many are missing; the next Enter is meant. Keys typed after
-  an Enter that Excel refused are dropped, and the same message says how many.
+  **No formula with a hole in it.** If any typed key was lost, or Excel refused the formula, everything more of
+  that burst is dropped as it comes, its Enter too, until the user has paused for half a second. The overlay
+  stays open and says how many are gone. The pause counts from the last key or click, and only once Excel's
+  thread and the overlay's have both had nothing waiting: a busy Excel can have older keys to come. All ways
+  to lose keys go through `GateKeeper.Lose`.
   With another program in front, kept keys wait, however long, for the cell they were typed for. They are
   given up if the user comes back by clicking or to another workbook window. What is typed in the other
   program is never kept.

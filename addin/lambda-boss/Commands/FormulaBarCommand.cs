@@ -1232,7 +1232,7 @@ internal static class FormulaBarCommand
             return (string)ws.Name == source.Sheet && (string)ws.Parent.Name == source.Workbook
                                                    && (string)active.Address(false, false) == source.Address;
         }
-        catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        catch (Exception ex) // any: what goes up from here lets the F2 through
         {
             Logger.Info($"FormulaBar: Excel doesn't say which cell is active: {ex.Message}");
             return false;

@@ -46,11 +46,17 @@ internal interface IKeyWorld
     /// <summary>The window in front, when it is ours: a workbook's, with the overlay and dialogs over it.</summary>
     long Window { get; }
 
-    /// <summary>A cell is being edited, in the overlay or by Excel itself.</summary>
-    bool IsEntryOpen { get; }
+    /// <summary>The overlay isn't opening, and no commit is running.</summary>
+    bool IsSettled { get; }
 
-    /// <summary>An Enter wasn't let through: so many keys typed for its entry are missing.</summary>
-    void Blocked(int missing);
+    /// <summary>When Excel's thread last came round with no key and no click waiting.</summary>
+    int ExcelFreeAt { get; }
+
+    /// <summary>The same for the overlay's.</summary>
+    int OverlayFreeAt { get; }
+
+    /// <summary>So many keys are gone in all, for the user to know; or all were typed after the Enter of a refused formula.</summary>
+    void Lost(int keys, bool afterEnter);
 
     void Log(string message);
 }
@@ -70,6 +76,9 @@ internal sealed class GateKeeper
 
     /// <summary>The reason of a <see cref="Drop" /> after a refused formula.</summary>
     public const string Refused = "refused";
+
+    /// <summary>Typed on after lost keys.</summary>
+    public const string TypedOn = "typed on after lost keys";
     private const int AwayLookMs = 50;
 
     /// <summary>The same, when the thread that gets them has looked and has no key waiting: with another program in front, and after it.</summary>
@@ -142,10 +151,14 @@ internal sealed class GateKeeper
     private bool _isAway;
 
     private bool _isBack;
+    private bool _isClicked;
+    private int _backAt;
 
     /// <summary>The window the kept keys were typed in.</summary>
     private long _home;
-    private bool _playedLetters;
+
+    /// <summary>Of the keys being played back, the letters still to come.</summary>
+    private int _comingLetters;
     private bool _releaseAsked;
 
     /// <summary>The held keys are given up once the last of the play-back has come: why.</summary>
@@ -172,21 +185,17 @@ internal sealed class GateKeeper
     public bool IsIdle => _mode == Mode.Open;
 
     /// <summary>A key needs no look at all. Any thread.</summary>
-    public bool IgnoresKeys => IsIdle && _upsUnheard.Count == 0 && _missing == 0;
+    public bool IgnoresKeys => IsIdle && _upsUnheard.Count == 0 && !_isDropping;
 
-    /// <summary>
-    ///     Letters given up since the last Enter. What was typed with them may still come: its Enter mustn't
-    ///     write a formula with a hole in it, so that one is kept (<see cref="IKeyWorld.Blocked" />).
-    /// </summary>
-    private int _missing;
+    /// <summary>Typed keys were lost, and the user hasn't paused since: see <see cref="Lose" />.</summary>
+    private volatile bool _isDropping;
+    private int _lost;
+    private bool _lostAfterEnter;
+    private int _lastPress;
+    private const int PauseMs = 500;
 
-    /// <summary>They were typed after the Enter of a refused formula, which itself is whole: a pause, and the next Enter is meant.</summary>
-    private bool _missingAfterEnter;
-    private int _quietLooks;
-    private int _quietAt;
-    private bool _quietOnExcel;
-    private const int QuietLooks = 10;
-    private const int QuietLookMs = 100;
+    /// <summary>Lost keys are being cleared up. Any thread.</summary>
+    public bool IsDropping => _isDropping;
 
     /// <summary>The batch's keys have all reached Excel.</summary>
     public bool BatchDelivered => Volatile.Read(ref _batchLeft) <= 0;
@@ -238,8 +247,13 @@ internal sealed class GateKeeper
     /// <summary>The key that began this hold is to be played back too, before all others.</summary>
     public void PutBack(ushort vk)
     {
-        if (_mode != Mode.Holding)
+        if (_mode != Mode.Holding || _isDropping)
+        {
+            _world.Dropped(new[] { new KeyStroke(vk, false) }, TypedOn);
+            Lose(1, "the overlay didn't open");
             return;
+        }
+
         _heldAgain.PutFirst(new KeyStroke(vk, true));
         _heldAgain.PutFirst(new KeyStroke(vk, false));
     }
@@ -280,14 +294,13 @@ internal sealed class GateKeeper
     /// <summary>A release that had to wait looks again.</summary>
     public void LookAgain()
     {
-        LookForPause();
         if (_playBackLeft > 0 && _mode != Mode.Open && _world.OnExcelThread == _playedToExcel)
         {
             // Sent as another program came in front, the keys went there. Our queue is empty here, so they
             // aren't on their way: what the user types once back mustn't wait for them.
             var age = _world.Now - _playedAt;
             _wasOtherInFront |= _world.Front == FrontWindow.Other;
-            if (!_world.IsKeyWaiting && _wasOtherInFront && age > (_world.Front == FrontWindow.Other ? GoneMs : GoneOursMs))
+            if (PlayBackLost() || (_wasOtherInFront && AreFreeSince(_playedAt + GoneMs) && age > (_world.Front == FrontWindow.Other ? GoneMs : GoneOursMs)))
             {
                 _world.Log($"FormulaBar: {_playBackLeft} key(s) played back went to another program");
                 if (_world.Front == FrontWindow.Other && _mode == Mode.PlayingBack)
@@ -296,8 +309,8 @@ internal sealed class GateKeeper
                     return;
                 }
 
-                if (_playedLetters)
-                    Miss(_playBackLeft, afterEnter: false);
+                if (_comingLetters > 0)
+                    Lose(_comingLetters, "another program got them");
                 _playBackLeft = 0;
                 _downAtFirst = new HashSet<ushort>(_downAfter);
                 if (_mode == Mode.PlayingBack)
@@ -385,15 +398,10 @@ internal sealed class GateKeeper
     /// </param>
     public bool Takes(KeyStroke key, bool ours, bool withAlt = false)
     {
-        if (!ours && !key.Up)
-        {
-            _quietLooks = 0;
-        }
-
         if (_mode == Mode.Open)
         {
             _upsUnheard.Remove(key.Vk);
-            return Blocks(key);
+            return IsTypedOn(key, ours);
         }
 
         if (!ours && _mode == Mode.Holding && !IsPlayBackComing && _world.Now - _since > ForgottenMs
@@ -412,13 +420,15 @@ internal sealed class GateKeeper
             GiveUp("the play-back never came");
         }
 
-        if (_mode == Mode.PlayingBack && ours && Blocks(key))
+        if (IsTypedOn(key, ours))
         {
-            _downAtFirst = CommitKeys.DownAfter(_downAtFirst, new[] { key });
-            if (--_playBackLeft <= 0)
+            if (ours && --_playBackLeft <= 0 && _mode == Mode.PlayingBack)
                 PlayBack();
             return true;
         }
+
+        if (ours && !key.Up && IsLetter(key.Vk))
+            _comingLetters--;
 
         // A modifier pressed just before the play-back was sent: with Alt, a letter opens a menu.
         if (ours && _mode == Mode.PlayingBack && !key.Up && !CommitKeys.IsModifier(key.Vk) && !CommitKeys.IsLock(key.Vk))
@@ -476,53 +486,101 @@ internal sealed class GateKeeper
     /// </summary>
     public void NoteClick()
     {
-        if (_isAway && _mode == Mode.Holding)
-            GiveUp("another cell was clicked first");
+        NotePress();
+        if (!_isAway || _isClicked || _mode != Mode.Holding)
+            return;
+        _isClicked = true; // what comes after it is for where it leads
+        Lose(_comingLetters, "another cell was clicked first");
     }
 
-    /// <summary>A program gets this key: false, unless it is the Enter of an entry that misses some.</summary>
-    private bool Blocks(KeyStroke key)
+    /// <summary>It goes the way of the lost keys it was typed with: see <see cref="Lose" />.</summary>
+    private bool IsTypedOn(KeyStroke key, bool ours)
     {
-        if (_missing == 0 || key.Up || key.Vk is not (CommitKeys.VkReturn or CommitKeys.VkTab or CommitKeys.VkEscape))
+        if (!_isDropping || key.Up)
             return false;
-        var missing = _missing;
-        _missing = 0;
-        if (key.Vk == CommitKeys.VkEscape || !_world.IsEntryOpen)
+        NotePress();
+        if (!IsLetter(key.Vk))
             return false;
-        _world.Log($"FormulaBar: Enter kept: {missing} key(s) typed for this cell are missing");
-        _world.Blocked(missing);
+        _world.Dropped(new[] { key }, TypedOn);
+        Lose(ours && _mode == Mode.Open ? 0 : 1, TypedOn); // 0: counted when the play-back was given up
         return true;
     }
 
-    private void Miss(int letters, bool afterEnter)
+    private static bool IsLetter(ushort vk) => !CommitKeys.IsModifier(vk) && !CommitKeys.IsLock(vk);
+
+    /// <summary>
+    ///     Typed keys are gone, and the kept ones go with them: what was typed along with them makes no sense
+    ///     without. A formula with a hole in it can be a valid one, with a wrong value. So everything more of
+    ///     the same burst is dropped as it comes, its Enter too, until the user has paused.
+    /// </summary>
+    /// <param name="letters">How many, besides those kept here.</param>
+    /// <param name="why">See <see cref="Refused" />: then what is typed on is dropped even if nothing is lost yet.</param>
+    public void Lose(int letters, string why)
     {
-        if (letters == 0)
+        _comingLetters = 0;
+        var kept = _heldAgain.Concat(_held).Where(k => !k.Up && IsLetter(k.Vk)).ToList();
+        if (kept.Count > 0)
+        {
+            _heldAgain.RemoveLetters();
+            _held.RemoveLetters();
+            _world.Dropped(kept, why);
+        }
+
+        letters += kept.Count;
+        if (letters == 0 && why != Refused)
             return;
-        _missingAfterEnter = afterEnter && (_missing == 0 || _missingAfterEnter);
-        _quietLooks = 0;
-        _quietAt = _world.Now;
-        _quietOnExcel = _world.OnExcelThread;
-        _world.LookAgainIn(QuietLookMs + 5);
-        _missing += letters;
+        if (!_isDropping)
+        {
+            _lost = 0;
+            _lostAfterEnter = true;
+            _lastPress = _world.Now;
+            _isDropping = true;
+        }
+
+        _lostAfterEnter &= why is Refused or TypedOn;
+        _lost += letters;
+        if (_lost > 0)
+            _world.Lost(_lost, _lostAfterEnter);
     }
 
     /// <summary>
-    ///     No key for a while, on a thread that was free to take one: nothing typed with the missing keys is
-    ///     still to come. An open entry goes on missing them, unless it was whole before.
+    ///     Both threads have been without a waiting key since half a second after the last press came: what
+    ///     comes from now on was pressed after a pause. And the overlay can show what was lost.
     /// </summary>
-    private void LookForPause()
+    public void LookForPause()
     {
-        if (_missing == 0 || _world.OnExcelThread != _quietOnExcel || _world.Now - _quietAt < QuietLookMs)
+        if (!_isDropping || !_world.IsSettled)
             return;
-        _quietAt = _world.Now;
-        if (++_quietLooks >= QuietLooks && (_missingAfterEnter || !_world.IsEntryOpen))
-            _missing = 0;
-        else
-            _world.LookAgainIn(QuietLookMs + 5);
+        if (AreFreeSince(_lastPress + PauseMs) || _world.ExcelFreeAt - _lastPress >= ForgottenMs)
+            EndDropping();
+    }
+
+    /// <summary>A key or a mouse button was pressed: no pause yet.</summary>
+    public void NotePress() => _lastPress = _world.Now;
+
+    /// <summary>The next key is an ordinary one.</summary>
+    public void EndDropping()
+    {
+        if (_isDropping && _lost > 0)
+            _world.Lost(_lost, _lostAfterEnter); // said before the overlay was open, nobody saw it
+        _isDropping = false;
     }
 
     /// <summary>Something went wrong: the keyboard is the user's.</summary>
-    public void Fail() => _mode = Mode.Open;
+    public void Fail()
+    {
+        _mode = Mode.Open;
+        Lose(_comingLetters, "a fault");
+        _playBackLeft = 0;
+        _isAway = _isBack = _releaseAsked = false;
+        _dropWhy = null;
+        _switchingSince = null;
+        _heldAgain.Clear();
+        _held.Clear();
+        _released.Clear();
+        _releaseDue.Clear();
+        _letGoByUs.Clear();
+    }
 
     /// <summary>
     ///     Gives up the letters kept, and opens the gate. Shift and Ctrl end up as the user has them:
@@ -549,9 +607,7 @@ internal sealed class GateKeeper
 
         _dropWhy = null;
         _isAway = _isBack = false;
-        Report(why);
-        _heldAgain.RemoveLetters();
-        _held.RemoveLetters();
+        Lose(_comingLetters, why);
         _mode = Mode.Holding;
         PlayBack();
     }
@@ -564,9 +620,7 @@ internal sealed class GateKeeper
     {
         if (_mode == Mode.Open)
             return;
-        if (_playBackLeft > 0 && _playedLetters)
-            Miss(_playBackLeft, afterEnter: false);
-        Report(why);
+        Lose(_comingLetters, why);
         _isAway = _isBack = false;
         var kept = _heldAgain.Concat(_held).ToList();
         var user = _playBackLeft > 0 ? CommitKeys.DownAfter(_downAfter, _held) : CommitKeys.DownAfter(_downAtFirst, kept);
@@ -584,7 +638,7 @@ internal sealed class GateKeeper
         _releaseAsked = false;
         _dropWhy = null;
         _switchingSince = null;
-        _playBackLeft = 0;
+        _playBackLeft = _comingLetters = 0;
         _heldAgain.Clear();
         _held.Clear();
         _released.Clear();
@@ -601,14 +655,6 @@ internal sealed class GateKeeper
         return sent;
     }
 
-    private void Report(string why)
-    {
-        var letters = _heldAgain.Concat(_held).Where(k => !k.Up && !CommitKeys.IsModifier(k.Vk) && !CommitKeys.IsLock(k.Vk)).ToList();
-        Miss(letters.Count, afterEnter: why == Refused);
-        if (letters.Count > 0)
-            _world.Dropped(letters, why);
-    }
-
     /// <summary>
     ///     Keys played back haven't come and aren't waiting on this thread. While Excel is busy they
     ///     do wait, behind it, and are not lost.
@@ -616,8 +662,13 @@ internal sealed class GateKeeper
     private bool PlayBackLost()
     {
         var age = _world.Now - _playedAt;
-        return _playBackLeft > 0 && (age > ForgottenMs || (age > LostMs && !_world.IsKeyWaiting));
+        // A busy Excel takes nothing, however long: they still wait behind the key it takes first. They can be
+        // for Excel though the overlay sent them.
+        return _playBackLeft > 0 && ((age > ForgottenMs && _world.Now - _world.ExcelRunsSince > ForgottenMs) || (age > LostMs && AreFreeSince(_playedAt + LostMs)));
     }
+
+    /// <summary>Both threads have been without a waiting key or click at some time after this.</summary>
+    private bool AreFreeSince(int then) => _world.ExcelFreeAt - then >= 0 && _world.OverlayFreeAt - then >= 0;
 
     private void Wait(int ms)
     {
@@ -628,8 +679,8 @@ internal sealed class GateKeeper
 
     private void PlayBack()
     {
-        if (_playBackLeft > 0 && _playedLetters)
-            Miss(_playBackLeft, afterEnter: false); // they never came
+        if (_comingLetters > 0)
+            Lose(_comingLetters, "the play-back never came");
         _playBackLeft = 0;
         // All of the last play-back has come, and with it every key typed before: a release still not
         // here went to another program.
@@ -642,12 +693,16 @@ internal sealed class GateKeeper
             if (!_isBack)
             {
                 _isBack = true;
-                _since = _world.Now;
-                Wait(AwayLookMs); // a click that brought the window back comes first: NoteClick
+                _since = _backAt = _world.Now;
+            }
+
+            if (_world.ExcelFreeAt - _backAt <= 0)
+            {
+                Wait(AwayLookMs); // a click that brought the window back comes first, when Excel gets to it: NoteClick
                 return;
             }
 
-            if (_home != 0 && _world.Window != _home)
+            if (_home != 0 && !_isClicked && _world.Window != _home)
             {
                 GiveUp("another window came in front");
                 return;
@@ -707,6 +762,7 @@ internal sealed class GateKeeper
         {
             // Kept until the user is back. Given up, a formula would miss its middle: the keys after
             // these, its Enter too, can still be waiting for the overlay.
+            _isClicked &= _isAway;
             _isAway = true;
             _isBack = false;
             _since = _world.Now; // not forgotten, however long the user stays away
@@ -759,7 +815,7 @@ internal sealed class GateKeeper
         _playedAt = _world.Now;
         _playedToExcel = _world.OnExcelThread;
         _wasOtherInFront = false;
-        _playedLetters = keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk) && !CommitKeys.IsLock(k.Vk));
+        _comingLetters = keys.Take(sent).Count(k => !k.Up && IsLetter(k.Vk));
         _playBackLeft = sent;
         _world.LookAgainIn(SwitchLookMs);
         if (sent < keys.Count)
