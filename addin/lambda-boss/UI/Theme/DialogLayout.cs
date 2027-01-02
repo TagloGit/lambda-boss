@@ -112,6 +112,8 @@ internal sealed class DialogLayout
     {
         if (_stack == null || _parts.Result == null || _parts.InFormula)
             return;
+        // A row added just now isn't counted until it has been laid out once.
+        _parts.Root.UpdateLayout();
         var width = Math.Max(100, _parts.Root.ActualWidth);
         double Needs(FrameworkElement e)
         {

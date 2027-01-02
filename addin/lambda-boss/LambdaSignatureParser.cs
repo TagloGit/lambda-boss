@@ -2,7 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace LambdaBoss;
 
-public record LambdaSignature(IReadOnlyList<string> Parameters, string Body);
+public record LambdaSignature(IReadOnlyList<string> Parameters, string Body)
+{
+    /// <summary>The parameters in brackets, which a call may leave out.</summary>
+    public IReadOnlyList<string> Optional { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 ///     Parses an Excel <c>=LAMBDA(param1, ..., paramN, body)</c> formula into
@@ -51,6 +55,7 @@ public static class LambdaSignatureParser
             throw new FormatException("LAMBDA must have at least a body expression.");
 
         var parameters = new List<string>();
+        var optional = new List<string>();
         for (var i = 0; i < args.Count - 1; i++)
         {
             var raw = args[i].Trim();
@@ -58,9 +63,11 @@ public static class LambdaSignatureParser
             if (!m.Success)
                 throw new FormatException($"Invalid LAMBDA parameter name: '{raw}'.");
             parameters.Add(m.Groups[1].Value);
+            if (raw[0] == '[')
+                optional.Add(m.Groups[1].Value);
         }
 
         var body = args[^1].Trim();
-        return new LambdaSignature(parameters, body);
+        return new LambdaSignature(parameters, body) { Optional = optional };
     }
 }

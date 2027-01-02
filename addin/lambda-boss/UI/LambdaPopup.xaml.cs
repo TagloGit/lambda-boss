@@ -31,6 +31,8 @@ public partial class LambdaPopup
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewTextInput += OnPreviewTextInput;
         foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
+            RunOnDoubleClick(list);
+        foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
         {
             _classicRows[list] = list.ItemTemplate;
             list.SelectionChanged += (_, _) => ShowDetail();
@@ -793,6 +795,26 @@ public partial class LambdaPopup
         HidePrefixPrompt();
         LibraryLoadRequested?.Invoke(this, request);
         Hide();
+    }
+
+    /// <summary>A double-click does what Enter does on the row, with look and feel on.</summary>
+    private void RunOnDoubleClick(ListBox list)
+    {
+        var twice = false;
+        list.PreviewMouseLeftButtonDown += (_, e) => twice = Theme.Options.On && e.ClickCount == 2
+            && e.OriginalSource is DependencyObject at && ItemsControl.ContainerFromElement(list, at) is ListBoxItem;
+        // As the button comes up: on the way down, the rest of the click would land in what opens.
+        list.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (!twice)
+                return;
+            twice = false;
+            e.Handled = true;
+            if (_mode == PopupMode.Commands)
+                ExecuteSelectedCommand();
+            else
+                BeginLoad(fromSearchBox: false);
+        };
     }
 
     private void ExecuteSelectedCommand()

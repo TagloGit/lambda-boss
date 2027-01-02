@@ -39,6 +39,8 @@ internal sealed class CheckFormulaWindow : Window
     private readonly FixTarget? _target;
     private readonly bool _canRevert;
     private bool _closing;
+    private readonly List<Button> _fixes = new();
+    private Button? _onlyFix;
 
     private CheckFormulaWindow(IntPtr excelHwnd, FormulaCheckResult? result, string source, DateTime? namesTakenUtc,
         FixTarget? target)
@@ -58,7 +60,15 @@ internal sealed class CheckFormulaWindow : Window
         ShowInTaskbar = false;
         Background = Of(ThemeKeys.Window);
         Foreground = Of(ThemeKeys.Text);
-        Content = Build(result, source, namesTakenUtc);
+        var content = Build(result, source, namesTakenUtc);
+        Content = Theme.Options.On ? Filling(content) : content;
+        if (Theme.Options.On && _fixes.Count == 1)
+        {
+            if (Settings.Current.CheckEnter == "fix")
+                Ui.SetKey(_onlyFix = _fixes[0], "Enter");
+            else
+                Ui.SetKey(_fixes[0], "Tab, Enter");
+        }
 
         PreviewKeyDown += (_, e) =>
         {
@@ -68,6 +78,10 @@ internal sealed class CheckFormulaWindow : Window
                 FormulaFixer.Revert(_target, Close);
                 return;
             }
+
+            // Enter on a fix reached by Tab uses it; it used to close the window instead.
+            if (e.Key == Key.Enter && Keyboard.FocusedElement is Button)
+                return;
 
             if (e.Key is Key.Escape or Key.Enter)
             {
@@ -116,13 +130,49 @@ internal sealed class CheckFormulaWindow : Window
             var hwnd = new WindowInteropHelper(w).EnsureHandle();
             if (excelHwnd != IntPtr.Zero)
                 WindowPositioner.CenterOnExcel(excelHwnd, hwnd);
+            // Centred again once it has its height, or a tall one runs off the bottom of the screen.
+            if (Theme.Options.On && excelHwnd != IntPtr.Zero)
+                w.ContentRendered += (_, _) => WindowPositioner.CenterOnExcel(excelHwnd, hwnd);
             w.Show();
             w.Activate();
+            if (w._onlyFix is { } fix)
+            {
+                fix.Focus();
+                Keyboard.Focus(fix);
+            }
         }
         catch (Exception ex)
         {
             Logger.Error("CheckFormulaWindow", ex);
         }
+    }
+
+    /// <summary>
+    ///     The same parts, but when the window can't be as tall as they are, the list of problems gives
+    ///     way and the last line, how to close it, stays.
+    /// </summary>
+    private static FrameworkElement Filling(StackPanel parts)
+    {
+        var all = parts.Children.Cast<FrameworkElement>().ToList();
+        if (all.LastOrDefault(e => e is ScrollViewer) is not { } list)
+            return parts;
+        parts.Children.Clear();
+        var panel = new DockPanel { Margin = parts.Margin };
+        var at = all.IndexOf(list);
+        foreach (var e in all.Take(at))
+        {
+            DockPanel.SetDock(e, Dock.Top);
+            panel.Children.Add(e);
+        }
+
+        foreach (var e in all.Skip(at + 1).Reverse())
+        {
+            DockPanel.SetDock(e, Dock.Bottom);
+            panel.Children.Add(e);
+        }
+
+        panel.Children.Add(list);
+        return panel;
     }
 
     // ------------------------------------------------------------ layout
@@ -170,7 +220,7 @@ internal sealed class CheckFormulaWindow : Window
             if (_canRevert)
                 bar.Children.Add(ActionButton("Revert last fix (Ctrl+Z)", () => FormulaFixer.Revert(_target!, Close)));
             if (fixes?.All is { } all)
-                bar.Children.Add(ActionButton($"{all.Label} — the formula becomes the one below", () => FormulaFixer.Apply(all, _target!, Close)));
+                bar.Children.Add(FixButton($"{all.Label} — the formula becomes the one below", all));
             root.Children.Add(bar);
             if (fixes?.All is { } a)
                 root.Children.Add(new TextBlock
@@ -344,7 +394,7 @@ internal sealed class CheckFormulaWindow : Window
                 item.Children.Add(new WrapPanel
                 {
                     Margin = new Thickness(0, 6, 0, 0),
-                    Children = { ActionButton(bracketFix.Label, () => FormulaFixer.Apply(bracketFix, _target!, Close)) }
+                    Children = { FixButton(bracketFix.Label, bracketFix) }
                 });
 
             panel.Children.Add(item);
@@ -394,6 +444,13 @@ internal sealed class CheckFormulaWindow : Window
         return block;
     }
 
+    private Button FixButton(string text, FormulaFix fix)
+    {
+        var button = ActionButton(text, () => FormulaFixer.Apply(fix, _target!, Close));
+        _fixes.Add(button);
+        return button;
+    }
+
     private static Button ActionButton(string text, Action onClick)
     {
         var b = new Button
@@ -424,7 +481,7 @@ internal sealed class CheckFormulaWindow : Window
     private FrameworkElement FixRow(FormulaFix fix, string label)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-        row.Children.Add(ActionButton(label, () => FormulaFixer.Apply(fix, _target!, Close)));
+        row.Children.Add(FixButton(label, fix));
 
         var (start, end) = fix.PreviewLine;
         var hs = Math.Max(start, Math.Min(fix.HighlightStart, end));

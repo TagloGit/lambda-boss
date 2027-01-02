@@ -67,10 +67,9 @@ public static class LetToLambdaBuilder
         }
 
         // On a state step the dialog lists the role bindings, and a row keeps its choice when
-        // the input badge moves away, so any listed calculation counts.
-        var roleNames = (request.StateStep == null
-                ? Enumerable.Empty<string>()
-                : request.Inputs.Select(c => c.OriginalBindingName))
+        // the input badge moves away, so any listed calculation counts. So does an edited LAMBDA's
+        // input that the cell gave as a calculation: F(A1, B1+2).
+        var roleNames = request.Inputs.Select(c => c.OriginalBindingName)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var bindingsByName = parsed.Bindings

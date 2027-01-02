@@ -85,6 +85,7 @@ internal static class EditLambdaCommand
             try
             {
                 activeCell!.Formula2 = letFormula;
+                LambdaEdits.Remember((string)activeCell.Address[External: true], LambdaEdits.Of(call.Name, signature));
                 Logger.Info($"EditLambda: Expanded '{call.Name}' into LET");
             }
             catch (Exception ex)
