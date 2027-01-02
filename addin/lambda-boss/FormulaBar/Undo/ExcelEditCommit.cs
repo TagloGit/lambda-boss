@@ -15,14 +15,17 @@ internal sealed record EditCommit(
     Func<bool> IsWritten,
     Action Succeeded,
     Action<string?> Failed,
-    Action NoEdit);
+    Action NoEdit,
+    Func<bool> IsOnCell,
+    Action OtherCell);
 
 /// <summary>
 ///     Writes a cell the way the user would in Excel's bar: F2, paste, Enter, as real keys (spec 0023,
 ///     second pass). So Ctrl+Z works, with everything before it still there. F2 goes alone; once Excel
 ///     is seen to be editing, the rest goes in one piece, and a timer watches Excel work through it.
 ///     F2 not opening an edit (a macro has the key) is <see cref="EditCommit.NoEdit" />. Excel refusing (a dialog, or staying in
-///     its edit) is cleared away and reported, and the overlay still has the text. Excel's thread only.
+///     its edit) is cleared away and reported, and the overlay still has the text. F2 is only for the
+///     commit's own cell: see <see cref="MayOpen" />. Excel's thread only.
 /// </summary>
 internal static class ExcelEditCommit
 {
@@ -48,8 +51,18 @@ internal static class ExcelEditCommit
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
 
+    /// <summary>When Alt or Win was first seen down; null: it's up.</summary>
+    private static int? _switchingSince;
+
     private static CommitKeys.Content _content;
     private static int _notDelivered;
+    private static double _cellMs; // to see which cell is active, as Excel takes F2
+
+    /// <summary>Times keys had to be sent again, for a modifier the user pressed just before them.</summary>
+    private static int _sentAgain;
+
+    /// <summary>About a second of Excel being ready.</summary>
+    private const int MaxSentAgain = 60;
     private static string? _reason;
 
     /// <summary>A commit's keys are on their way: selection and cell changes now are its own.</summary>
@@ -57,6 +70,23 @@ internal static class ExcelEditCommit
 
     /// <summary>Excel says a cell on the sheet changed: the formula is in.</summary>
     public static void NoteChange() => _changed = true;
+
+    /// <summary>
+    ///     Asked as Excel takes the F2, and only then. A click on a sheet tab, or a macro, can have moved the
+    ///     selection since it was sent, and the text would go over another cell. Anything but a clear yes is
+    ///     a no. Never ask for the active cell while Excel is editing: it hung when we did.
+    /// </summary>
+    public static bool MayOpen()
+    {
+        if (_job is not { } job || !FormulaBarKeyHook.IsExcelReady() || !IsWindowEnabled(job.ExcelWindow))
+            return false;
+        var clock = Stopwatch.StartNew();
+        var onCell = job.IsOnCell();
+        _cellMs = clock.Elapsed.TotalMilliseconds;
+        if (!onCell)
+            KeyGate.Log($"FormulaBar: not on the formula's cell as Excel takes F2: kept from it (looked in {_cellMs:0.0} ms)");
+        return onCell;
+    }
 
     /// <summary>
     ///     Starts a commit; the source cell must be active and the key gate holding. False, with
@@ -99,8 +129,9 @@ internal static class ExcelEditCommit
         _clipboard = clipboard;
         _content = content;
         _opening = true;
-        _ticks = _quietTicks = _escapes = _notDelivered = 0;
+        _ticks = _quietTicks = _escapes = _notDelivered = _sentAgain = 0;
         _changed = _refused = _away = false;
+        _switchingSince = null;
         _reason = null;
         _timerProc = OnTimer;
         _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TickMs, _timerProc);
@@ -111,7 +142,7 @@ internal static class ExcelEditCommit
     ///     What to let go first. Enter itself is usually still down: let go, so Excel sees a fresh press.
     /// </summary>
     private static List<ushort> Down(IEnumerable<ushort> modifiers) =>
-        modifiers.Concat(KeyGate.UpsHeldBack())
+        modifiers.Concat(KeyGate.UpsHeldBack()).Concat(KeyGate.ModifiersTaken())
             .Concat(new[] { CommitKeys.VkReturn, CommitKeys.VkTab }.Where(KeyGate.IsDown)).Distinct().ToList();
 
     /// <summary>Gives the sheet of <paramref name="excelWindow" /> the keyboard. Excel's thread.</summary>
@@ -177,16 +208,25 @@ internal static class ExcelEditCommit
             {
                 _away = true;
                 Logger.Info("FormulaBar: another program came in front during a commit");
-                KeyGate.Drop();
             }
+
+            KeyGate.HoldOn(); // what was typed after Enter is dropped once the overlay has its text again
 
             if (_opening || KeyGate.BatchDelivered)
                 _clipboard?.Restore(); // Excel has pasted already, or won't
         }
 
         if (KeyGate.IsSwitching)
-            return; // wait for Alt or Win to come up, and see who is in front then
+        {
+            // Wait for Alt or Win to come up, and see who is in front then.
+            var now = Environment.TickCount;
+            _switchingSince ??= now;
+            if (ours && now - _switchingSince > KeyGate.ForgottenMs)
+                GiveUp(job);
+            return;
+        }
 
+        _switchingSince = null;
         if (ours)
             _ticks++;
         if (_ticks > MaxTicks)
@@ -227,13 +267,39 @@ internal static class ExcelEditCommit
         }
 
         var editing = !FormulaBarKeyHook.IsExcelReady();
+        if (KeyGate.BatchRest is { Count: > 0 } rest && !_refused && !_away)
+        {
+            if (_opening && !editing && !job.IsOnCell())
+            {
+                StopTimer();
+                _job = null;
+                _clipboard?.Restore();
+                _clipboard = null;
+                job.OtherCell();
+                return;
+            }
+
+            if (_sentAgain++ < MaxSentAgain)
+            {
+                _notDelivered = _quietTicks = 0;
+                KeyGate.HoldOn();
+                var modifiers = KeyGate.HeldModifiers();
+                // Not sent: the next tick tries again.
+                KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(rest).ToList(), modifiers, job.ExcelWindow);
+                return;
+            }
+
+            _refused = true;
+            _reason = "Shift, Ctrl or Alt seems to be held down. Tap it, then press Enter again.";
+        }
+
         if (_opening && !_refused && !_away)
         {
             if (editing)
             {
                 _opening = false;
                 _notDelivered = 0;
-                KeyGate.Hold(); // after a long wait for Alt it may have opened
+                KeyGate.HoldOn(); // after a long wait for Alt it may have opened
                 var modifiers = KeyGate.HeldModifiers();
                 if (!KeyGate.SendBatch(CommitKeys.Fill(Down(modifiers), _content, job.Finish), modifiers, job.ExcelWindow))
                 {
@@ -273,10 +339,25 @@ internal static class ExcelEditCommit
         End(_refused || _away ? !_opening && job.IsWritten() : _changed || job.Unchanged || job.IsWritten());
     }
 
+    /// <summary>
+    ///     Alt or Win has seemed down for so long that its release was lost. With it, a real Esc could
+    ///     switch programs, so Excel's edit window is posted one; the overlay still has the text.
+    /// </summary>
+    private static void GiveUp(EditCommit job)
+    {
+        Logger.Info("FormulaBar: Alt or Win down for 10 s during a commit: given up");
+        var editing = !FormulaBarKeyHook.IsExcelReady();
+        if (editing)
+            PostMessage(FormulaBarNative.GetFocus(), WmKeyDown, new IntPtr(CommitKeys.VkEscape), new IntPtr(1));
+        _reason = "Alt or the Windows key seems to be held down. Tap it, then press Enter again.";
+        End(!editing && !_opening && (_changed || job.IsWritten()));
+    }
+
     /// <summary>One key to <paramref name="front" />, a window of Excel's own thread. False when it isn't in front.</summary>
     private static bool Press(ushort vk, IntPtr front) =>
         FormulaBarNative.GetWindowThreadProcessId(front, out _) == FormulaBarNative.GetCurrentThreadId()
-        && KeyGate.SendBatch(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }, Array.Empty<ushort>(), front);
+        && KeyGate.HeldModifiers() is var modifiers
+        && KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }).ToList(), modifiers, front);
 
     private static void End(bool written)
     {
@@ -288,7 +369,7 @@ internal static class ExcelEditCommit
         if (job is null)
             return;
         Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : "refused")} in {_clock.ElapsedMilliseconds} ms "
-                    + $"({job.Text.Length} characters, {job.Finish})");
+                    + $"({job.Text.Length} characters, {job.Finish}; cell checked in {_cellMs:0.0} ms)");
         if (written)
             job.Succeeded();
         else
@@ -326,6 +407,7 @@ internal static class ExcelEditCommit
     }
 
     private const uint WmClose = 0x0010;
+    private const uint WmKeyDown = 0x0100;
     private const uint WmCommand = 0x0111;
     private const int IdNo = 7;
 

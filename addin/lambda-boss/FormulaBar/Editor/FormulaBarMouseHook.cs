@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -75,8 +76,11 @@ internal static class FormulaBarMouseHook
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
+        using var quiet = QuietWaits.Begin();
         try
         {
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
+                KeyGate.NoteClick();
             if (code == 0 && _handler is { } handler)
             {
                 if (!FormulaBarOverlay.EditingAnyThread)

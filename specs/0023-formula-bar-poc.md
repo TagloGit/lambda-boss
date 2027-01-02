@@ -241,6 +241,43 @@ taste decides, both ways exist behind an option.
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
+  They are played back only once the window giving the keyboard away has taken every key still waiting
+  for it, a key it takes late goes before the others', and they bring their own Shift and Ctrl. If Alt
+  or Win seems down for 10 s, its release was lost: what was kept is dropped, the commit ends as
+  refused and the keyboard is the user's again.
+  What to keep and what to play back is decided in `GateKeeper`, which makes no Windows calls:
+  `KeyGateRandomTests` runs it through 6,000 random typings on a model of Windows, and checks that
+  every key arrives once, in order and in the right window, and that no modifier stays down. A new rule
+  goes in there first. The one exception: keys still on their way when another program comes in front may
+  lose their Shift or Ctrl, and until Excel has refused that commit, come after keys typed on coming back.
+  Known limit: Ctrl pressed within milliseconds of an AltGr letter can be lost.
+  A key kept from Excel isn't swallowed but emptied (`KeyGate.Swallow`): swallowed, Excel's call goes on
+  through all waiting presses, past the releases between them, and letters get a Shift that was let go.
+  Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+  Between our last look at the keyboard and our keys reaching the queue, the user can press Alt, Shift or
+  Ctrl: F2 then is Save As (seen after Alt+Tab 20 ms after Enter). So each key of a commit is checked as
+  Excel takes it; with a modifier it wasn't meant to have, it and those after it are emptied and only those
+  are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
+  Keys played back are checked the same way. What can't be closed: another program coming in front in that
+  same moment gets keys that were being played back; the log says how many.
+  **No formula with a hole in it.** If any typed key was lost, or Excel refused the formula, everything more of
+  that burst is dropped as it comes, its Enter too, until the user has paused for half a second. The overlay
+  stays open and says how many are gone. The pause counts from the last key or click, and only once Excel's
+  thread and the overlay's have both had nothing waiting: a busy Excel can have older keys to come. All ways
+  to lose keys go through `GateKeeper.Lose`.
+  The open entry stays marked after the pause, until it ends: its first Enter (or Tab, or in Excel's own edit an
+  arrow) is kept with a message, and the next one is meant. A second Esc within a burst always gets through.
+  With another program in front, kept keys wait, however long, for the cell they were typed for. They are
+  given up if the user comes back by clicking or to another workbook window. What is typed in the other
+  program is never kept.
+  A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
+  (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
+- **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
+  for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
+  rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
+  comes later takes nothing (`Opening`).
+- **After a refused formula** the keys typed since Enter are given up only once both threads have
+  taken theirs, so that a late one can't end in the formula that is still open.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown

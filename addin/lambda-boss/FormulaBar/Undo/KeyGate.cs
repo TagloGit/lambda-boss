@@ -9,7 +9,8 @@ namespace LambdaBoss.FormulaBar.Undo;
 ///     Keeps typing in order while the keyboard changes hands between the overlay and Excel. From
 ///     <see cref="Hold" /> every key pressed, in either window, is kept; <see cref="Release" /> plays
 ///     them back to whichever window has the keyboard by then. A keyboard hook on both threads, in
-///     front of the formula bar's other hooks. Our own keys carry a scan code no keyboard sends, so
+///     front of the formula bar's other hooks. What to keep and play back is decided in
+///     <see cref="GateKeeper" />; here is the Windows side. Our own keys carry a scan code no keyboard sends, so
 ///     they are told apart from the user's: those of a commit always pass, and those played back pass
 ///     unless a hold has begun again (an = played back opens the overlay, say), which keeps them.
 ///     Keys are only ever sent while this Excel is in front; otherwise what is held is given up. Every
@@ -18,125 +19,191 @@ namespace LambdaBoss.FormulaBar.Undo;
 internal static class KeyGate
 {
     private const int WhKeyboard = 2;
+    private const int WhGetMessage = 3;
 
-    /// <summary>Scan codes of our keys: unused on every keyboard we know of.</summary>
+    /// <summary>Scan codes of our keys: none is assigned to a key (0x64 to 0x6E are F13 to F23).</summary>
     private const ushort BatchScan = 0x6F;
-    private const ushort PlayBackScan = 0x6E;
+    private const ushort PlayBackScan = 0x61;
+
+    /// <summary>The right Shift's: the hook only says Shift, and tells the two apart by scan code.</summary>
+    private const ushort PlayBackRightShiftScan = 0x62;
 
     /// <summary>A hold this old was forgotten.</summary>
-    private const int ForgottenMs = 10000;
+    public const int ForgottenMs = GateKeeper.ForgottenMs;
 
-    /// <summary>Keys played back this long ago, and no longer on their way, went somewhere else.</summary>
-    private const int LostMs = 2000;
-
-    private enum Mode
-    {
-        Open,
-        Holding,
-        PlayingBack
-    }
-
-    private static readonly object Gate = new();
-    private static readonly List<KeyStroke> Held = new();
-
-    /// <summary>Keys being played back when a hold began again: typed before any in <see cref="Held" />.</summary>
-    private static readonly List<KeyStroke> HeldAgain = new();
-    private static readonly List<ushort> Released = new();
-
-    /// <summary>Modifiers down because we pressed them, and not seen going up since.</summary>
-    private static readonly HashSet<ushort> PressedByUs = new();
-    private static volatile Mode _mode = Mode.Open;
-    private static int _since;
-    private static int _batchLeft;
-    private static int _playBackLeft;
-    private static int _playedAt;
-
-    private const int SwitchLookMs = 20;
-    private static readonly Timer Again = new(_ => ReleaseIfAsked(), null, Timeout.Infinite, Timeout.Infinite);
-    private static bool _releaseAsked;
-
-    /// <summary>When a release began to wait for Alt or Win to come up; null: none is waiting.</summary>
-    private static int? _switchingSince;
+    private static readonly HookLock Gate = new();
+    private static readonly GateKeeper Keeper = new(new Windows());
 
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _excelHook;
     private static IntPtr _overlayHook;
+    private static FormulaBarNative.HookProc? _messageProc; // kept alive while installed
+    private static IntPtr _messageHook;
+    private static bool _emptyNext; // Excel's thread only
+    private static uint _excelThread;
+
+    private const int LookMs = 10;
+    private const int MaxLooks = 50;
+    private static TimerProc? _timerProc; // kept alive while the timer runs
+    private static Func<bool>? _ready;
+    private static Action<Action>? _release;
+    private static string? _dropWhy;
+    private static Func<bool>? _andSoon;
+    private static int _soonLooks;
+
+    private static int _holdToRelease;
+    private static UIntPtr _timer;
+    private static int _looks;
 
     /// <summary>Installs one thread's hook: call on Excel's thread and on the overlay's.</summary>
     public static void Install(bool excelThread)
     {
-        lock (Gate)
+        using (Gate.Enter())
         {
             _proc ??= Proc;
+            if (excelThread)
+                _excelThread = FormulaBarNative.GetCurrentThreadId();
             ref var hook = ref excelThread ? ref _excelHook : ref _overlayHook;
             if (hook != IntPtr.Zero)
                 return;
             hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
+            _freeProc ??= OnFreeTimer;
+            SetTimer(IntPtr.Zero, UIntPtr.Zero, FreeMs, _freeProc);
             if (hook == IntPtr.Zero)
-                Logger.Info($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
+                Log($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
+            if (!excelThread || hook == IntPtr.Zero)
+                return;
+            _messageProc ??= OnMessage;
+            _messageHook = FormulaBarNative.SetWindowsHookEx(WhGetMessage, _messageProc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
+            if (_messageHook == IntPtr.Zero)
+                Log($"FormulaBar: message hook not installed (error {Marshal.GetLastWin32Error()}); very fast typing after Enter may come out of order");
         }
     }
 
     public static void Uninstall()
     {
-        lock (Gate)
+        using (Gate.Enter())
         {
             if (_excelHook != IntPtr.Zero)
                 FormulaBarNative.UnhookWindowsHookEx(_excelHook);
             if (_overlayHook != IntPtr.Zero)
                 FormulaBarNative.UnhookWindowsHookEx(_overlayHook);
-            _excelHook = _overlayHook = IntPtr.Zero;
-            GiveUpLocked();
+            if (_messageHook != IntPtr.Zero)
+                FormulaBarNative.UnhookWindowsHookEx(_messageHook);
+            _excelHook = _overlayHook = _messageHook = IntPtr.Zero;
+            StopTimer();
+            Keeper.GiveUp("stopping");
+            Keeper.Forget();
         }
     }
 
-    /// <summary>Keeps every key from now on. Any thread.</summary>
+    /// <summary>Keeps every key from now on. Called on the thread that is giving the keyboard away.</summary>
     public static void Hold()
     {
-        lock (Gate)
-        {
-            _since = Environment.TickCount;
-            _releaseAsked = false;
-            _switchingSince = null;
-            _mode = Mode.Holding;
-        }
+        using (Gate.Enter())
+            Keeper.Hold();
     }
 
-    /// <summary>Plays the kept keys back to the window that has the keyboard, and opens the gate. Any thread.</summary>
-    public static void Release()
+    /// <summary>The same hold goes on, but the keyboard goes back from the overlay to Excel. Before it does.</summary>
+    public static void TurnBack()
     {
-        lock (Gate)
-        {
-            if (_mode != Mode.Holding)
+        using (Gate.Enter())
+            Keeper.TurnBack();
+    }
+
+    /// <summary>The key that began this hold is to be played back too, before all others. Any thread.</summary>
+    public static void PutBack(ushort vk)
+    {
+        using (Gate.Enter())
+            Keeper.PutBack(vk);
+    }
+
+    /// <summary>Goes on keeping keys, for as long again. Any thread.</summary>
+    public static void HoldOn()
+    {
+        using (Gate.Enter())
+            Keeper.HoldOn();
+    }
+
+    /// <summary>Plays the kept keys back to the window that has the keyboard, and opens the gate. On the thread that gets them.</summary>
+    private static void Release(int hold, string? dropWhy)
+    {
+        using (Gate.Enter())
+            Keeper.Release(hold, dropWhy);
+    }
+
+    /// <summary>
+    ///     For when the overlay has the keyboard, and Excel has taken every key that was still waiting
+    ///     for it: released sooner, such a key would come after later ones. Excel's thread.
+    /// </summary>
+    /// <param name="onOverlay">Runs what it is given on the overlay's thread. See <see cref="ReleaseWhen" />.</param>
+    /// <param name="dropWhy">Give up the letters kept, for this reason, instead of playing them back.</param>
+    public static void ReleaseOnceOpen(Action<Action> onOverlay, string? dropWhy = null) =>
+        ReleaseOnce(() => !FormulaBarOverlay.OpeningAnyThread, onOverlay, dropWhy);
+
+    /// <summary>The same, for when <paramref name="ready" /> says so.</summary>
+    public static void ReleaseOnce(Func<bool> ready, Action<Action> onOverlay, string? dropWhy = null) =>
+        ReleaseWhen(() => ready() && (!IsKeyWaiting || _looks >= MaxLooks), onOverlay, dropWhy);
+
+    /// <summary>
+    ///     Looks from a timer on Excel's thread, whose message only comes when nothing else waits.
+    ///     <paramref name="onReceiver" /> runs the play-back on the thread that gets the keys: sent from
+    ///     another while that one is taking a key, Windows lost some and let others through.
+    /// </summary>
+    /// <param name="ready">Waited for, however long it takes.</param>
+    /// <param name="dropWhy">See <see cref="ReleaseOnceOpen" />.</param>
+    /// <param name="andSoon">Waited for after that, for half a second or so.</param>
+    public static void ReleaseWhen(Func<bool> ready, Action<Action> onReceiver, string? dropWhy = null, Func<bool>? andSoon = null)
+    {
+        StopTimer();
+        _looks = 0;
+        _ready = ready;
+        _release = onReceiver;
+        _dropWhy = dropWhy;
+        _andSoon = andSoon;
+        _soonLooks = 0;
+        _holdToRelease = Keeper.HoldNumber;
+        _timerProc ??= OnTimer;
+        _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, LookMs, _timerProc);
+        if (_timer == UIntPtr.Zero)
+            onReceiver(() => Release(_holdToRelease, dropWhy));
+    }
+
+    private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        NoteExcelRuns();
+        _looks++;
+        if (_ready?.Invoke() == false)
+            return;
+        // Some of the last play-back may still be on its way: those keys come first.
+        using (Gate.Enter())
+            if (Keeper.IsPlayBackComing)
                 return;
-            // Some of the last play-back may still be on its way: those keys come first.
-            if (_playBackLeft > 0 && !PlayBackLost())
-                _releaseAsked = true;
-            else
-                PlayBackLocked();
-        }
+        if (_andSoon?.Invoke() == false && _soonLooks++ < MaxLooks)
+            return;
+        StopTimer();
+        var (hold, why) = (_holdToRelease, _dropWhy);
+        _release?.Invoke(() => Release(hold, why));
     }
 
-    private static void ReleaseIfAsked()
+    private static void StopTimer()
     {
-        lock (Gate)
-            if (_mode == Mode.Holding && _releaseAsked && _playBackLeft <= 0)
-                PlayBackLocked();
+        if (_timer != UIntPtr.Zero)
+            KillTimer(IntPtr.Zero, _timer);
+        _timer = UIntPtr.Zero;
     }
+
+    /// <summary>A key waits for this thread to take it.</summary>
+    private static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
     ///     or another program in front. Any thread.
     /// </summary>
-    public static void Drop()
+    public static void Drop(string why)
     {
-        lock (Gate)
-        {
-            var dropped = HeldAgain.Concat(Held).Count(k => !k.Up);
-            if (dropped > 0)
-                Logger.Info($"FormulaBar: {dropped} key(s) typed meanwhile dropped");
-            GiveUpLocked();
-        }
+        using (Gate.Enter())
+            Keeper.Drop(why);
     }
 
     /// <summary>Any thread: a window of this Excel, or the overlay, has the keyboard.</summary>
@@ -146,41 +213,11 @@ internal static class KeyGate
         return window != IntPtr.Zero && process == OwnProcess;
     }
 
-    /// <summary>
-    ///     Opens the gate and forgets everything. No key is pressed: the only ones sent let go of a
-    ///     modifier the user has released, which we pressed or whose release we kept.
-    /// </summary>
-    private static void GiveUpLocked()
-    {
-        var let = CommitKeys.StillDownByUs(PressedByUs, Held).Where(IsDown);
-        if (IsOurs(FormulaBarNative.GetForegroundWindow()))
-            let = let.Union(CommitKeys.UpsHeldBack(HeldAgain.Concat(Held)));
-        var up = let.Select(m => new KeyStroke(m, true)).ToList();
-        _mode = Mode.Open;
-        _releaseAsked = false;
-        _switchingSince = null;
-        _playBackLeft = 0;
-        HeldAgain.Clear();
-        Held.Clear();
-        Released.Clear();
-        if (up.Count > 0)
-            Send(up, PlayBackScan);
-        PressedByUs.Clear();
-        Again.Change(Timeout.Infinite, Timeout.Infinite);
-    }
-
-    /// <summary>
-    ///     Keys played back haven't come and aren't waiting on this thread. While Excel is busy they
-    ///     do wait, behind it, and are not lost.
-    /// </summary>
-    private static bool PlayBackLost()
-    {
-        var age = Environment.TickCount - _playedAt;
-        return _playBackLeft > 0 && (age > ForgottenMs || (age > LostMs && (GetQueueStatus(QsKey) >> 16 & QsKey) == 0));
-    }
-
     /// <summary>The batch's keys have all reached Excel.</summary>
-    public static bool BatchDelivered => Volatile.Read(ref _batchLeft) <= 0;
+    public static bool BatchDelivered => Keeper.BatchDelivered;
+
+    /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
+    public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
 
     /// <summary>
     ///     Sends Excel a commit's keys in one piece. <paramref name="released" /> are the modifiers it
@@ -189,13 +226,11 @@ internal static class KeyGate
     /// </summary>
     public static bool SendBatch(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released, IntPtr front)
     {
-        lock (Gate)
+        using (Gate.Enter())
         {
             if (front == IntPtr.Zero || IsSwitching || FormulaBarNative.GetForegroundWindow() != front)
                 return false;
-            Released.AddRange(released);
-            Volatile.Write(ref _batchLeft, keys.Count);
-            return Send(keys, BatchScan) == keys.Count;
+            return Keeper.SendBatch(keys, released);
         }
     }
 
@@ -203,11 +238,15 @@ internal static class KeyGate
     public static List<ushort> HeldModifiers() =>
         CommitKeys.Modifiers.Where(IsDown).ToList();
 
+    /// <summary>The modifiers this thread still has as down.</summary>
+    public static IEnumerable<ushort> ModifiersTaken() =>
+        CommitKeys.Modifiers.Where(m => FormulaBarNative.GetKeyState(m) < 0);
+
     /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
     public static List<ushort> UpsHeldBack()
     {
-        lock (Gate)
-            return CommitKeys.UpsHeldBack(HeldAgain.Concat(Held));
+        using (Gate.Enter())
+            return Keeper.UpsHeldBack();
     }
 
     /// <summary>Alt or Win is down: letting it go, or any key with it, could act on another program.</summary>
@@ -215,123 +254,86 @@ internal static class KeyGate
 
     public static bool IsDown(ushort vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    private static void PlayBackLocked()
+    /// <summary>
+    ///     What a keyboard hook returns for a key its window isn't to get. Excel looks at a key first,
+    ///     then asks for the next message of that kind, press or release. Swallowed, the same call would
+    ///     go on through all others of that kind, past those of the other kind between them: the 1 of
+    ///     =C6+1 came before Shift was up. So on Excel's thread the key goes through, emptied: the call
+    ///     ends with it, and Excel has nothing to do.
+    /// </summary>
+    public static IntPtr Swallow()
     {
-        var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
-        keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
-        if (keys.Count > 0 && IsSwitching)
-        {
-            // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
-            var now = Environment.TickCount;
-            _switchingSince ??= now;
-            if (now - _switchingSince > ForgottenMs)
-            {
-                Logger.Info("FormulaBar: Alt or Win down for 10 s: the keyboard is the user's again");
-                GiveUpLocked();
-                return;
-            }
+        if (_messageHook == IntPtr.Zero || FormulaBarNative.GetCurrentThreadId() != _excelThread)
+            return new IntPtr(1);
+        _emptyNext = true;
+        return IntPtr.Zero;
+    }
 
-            // Look again once it's up, and see then who is in front.
-            _releaseAsked = true;
-            _mode = Mode.Holding;
-            Again.Change(SwitchLookMs, Timeout.Infinite);
-            return;
+    /// <summary>Called as Excel's thread is given a message, right after the keyboard hooks if it is a key.</summary>
+    private static IntPtr OnMessage(int code, IntPtr wParam, IntPtr lParam)
+    {
+        const int removed = 1; // PM_REMOVE
+        if (code == 0 && _emptyNext && (wParam.ToInt64() & removed) != 0
+            && Marshal.ReadInt32(lParam, IntPtr.Size) is 0x100 or 0x101 or 0x104 or 0x105)
+        {
+            _emptyNext = false;
+            Marshal.WriteInt32(lParam, IntPtr.Size, 0); // WM_NULL
+            Marshal.WriteIntPtr(lParam, 2 * IntPtr.Size, IntPtr.Zero);
+            Marshal.WriteIntPtr(lParam, 3 * IntPtr.Size, IntPtr.Zero);
         }
 
-        _switchingSince = null;
-        Released.Clear();
-        HeldAgain.Clear();
-        Held.Clear();
-        _releaseAsked = false;
-        _playBackLeft = 0;
-        if (keys.Count == 0)
-        {
-            _mode = Mode.Open;
-            return;
-        }
-
-        var front = FormulaBarNative.GetForegroundWindow();
-        for (var i = 0; i < 10 && front == IntPtr.Zero; i++)
-        {
-            Thread.Sleep(5); // between two windows there is none for a moment
-            front = FormulaBarNative.GetForegroundWindow();
-        }
-
-        if (!IsOurs(front))
-        {
-            Logger.Info($"FormulaBar: another program is in front: {keys.Count(k => !k.Up)} key(s) typed meanwhile dropped");
-            GiveUpLocked();
-            return;
-        }
-
-        _mode = Mode.PlayingBack;
-        _playedAt = Environment.TickCount;
-        _playBackLeft = keys.Count;
-        if (Send(keys, PlayBackScan) != keys.Count)
-        {
-            _mode = Mode.Open; // Windows refused (a locked desktop): don't wait for them
-            _playBackLeft = 0;
-        }
-        else if (keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk)))
-            Logger.Info($"FormulaBar: {keys.Count(k => !k.Up)} key(s) typed meanwhile played back");
+        return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
+        using var quiet = QuietWaits.Begin();
         try
         {
-            var scan = ScanOf(lParam);
-            if (code == 0 && _mode == Mode.Open && PressedByUs.Count > 0 && (lParam.ToInt64() & 0x80000000L) != 0)
-                lock (Gate)
-                    PressedByUs.Remove(SideOf((ushort)wParam.ToInt64(), lParam));
-            if (code == 0 && (_mode != Mode.Open || scan == BatchScan))
+            if (code == 0)
             {
+                if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
+                    _emptyNext = false;
+                var scan = ScanOf(lParam);
+                var withAlt = (lParam.ToInt64() & 0x20000000L) != 0;
                 if (scan == BatchScan)
                 {
-                    Interlocked.Decrement(ref _batchLeft);
+                    var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
+                    var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
+                    using (Gate.Enter())
+                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused))
+                            return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
 
-                lock (Gate)
+                if (!Keeper.IgnoresKeys)
                 {
-                    if (_mode == Mode.Holding && Environment.TickCount - _since > ForgottenMs)
-                    {
-                        Logger.Info("FormulaBar: keys held for 10 s: letting them go");
-                        if (IsSwitching)
-                            GiveUpLocked();
-                        else
-                            PlayBackLocked();
-                    }
-
-                    var ours = scan == PlayBackScan;
-                    if (!ours && PlayBackLost() && (_mode == Mode.PlayingBack || _releaseAsked))
-                    {
-                        Logger.Info($"FormulaBar: {_playBackLeft} key(s) played back never came: the keyboard is the user's again");
-                        GiveUpLocked();
-                    }
-
-                    if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
-                    {
-                        var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
-                        (ours ? HeldAgain : Held).Add(key);
-                        if (ours && --_playBackLeft <= 0 && _releaseAsked)
-                            PlayBackLocked();
-                        return new IntPtr(1);
-                    }
-
-                    if (_mode == Mode.PlayingBack && --_playBackLeft <= 0)
-                        PlayBackLocked(); // what was typed during the play-back; none: the gate opens
+                    if (CommitKeys.IsLock((ushort)wParam.ToInt64()) && (lParam.ToInt64() & 0xC0000000L) == 0x40000000L && !IsPlayBackScan(scan))
+                        return Swallow(); // held down it repeats, and turns nothing over
+                    var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
+                    using (Gate.Enter())
+                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt))
+                            return Swallow();
                 }
             }
         }
         catch (Exception ex)
         {
-            _mode = Mode.Open;
+            using (Gate.Enter())
+                Keeper.Fail();
             Logger.Error("FormulaBar/key gate", ex);
         }
 
         return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
+
+    /// <summary>Not from the hook itself: the log is a file with a lock of its own.</summary>
+    public static void Log(string message) => ThreadPool.QueueUserWorkItem(_ => Logger.Info(message));
+
+    /// <summary>The hook is told of a key that was played back.</summary>
+    public static bool IsPlayedBack(IntPtr lParam) => IsPlayBackScan(ScanOf(lParam));
+
+    private static bool IsPlayBackScan(ushort scan) => scan is PlayBackScan or PlayBackRightShiftScan;
 
     private static ushort ScanOf(IntPtr lParam) => (ushort)((lParam.ToInt64() >> 16) & 0xFF);
 
@@ -341,7 +343,7 @@ internal static class KeyGate
         var extended = (lParam.ToInt64() & 0x01000000L) != 0;
         return vk switch
         {
-            CommitKeys.VkShift => ScanOf(lParam) == 0x36 ? CommitKeys.VkRShift : CommitKeys.VkLShift,
+            CommitKeys.VkShift => ScanOf(lParam) is 0x36 or PlayBackRightShiftScan ? CommitKeys.VkRShift : CommitKeys.VkLShift,
             CommitKeys.VkControl => extended ? CommitKeys.VkRControl : CommitKeys.VkLControl,
             CommitKeys.VkMenu => extended ? CommitKeys.VkRMenu : CommitKeys.VkLMenu,
             _ => vk
@@ -360,19 +362,14 @@ internal static class KeyGate
                     Ki = new KeyboardInput
                     {
                         Vk = keys[i].Vk,
-                        Scan = scan,
+                        Scan = scan == PlayBackScan && keys[i].Vk == CommitKeys.VkRShift ? PlayBackRightShiftScan : scan,
                         Flags = (keys[i].Up ? 2u : 0u) | (IsExtended(keys[i].Vk) ? 1u : 0u)
                     }
                 }
             };
-        foreach (var k in keys.Where(k => Array.IndexOf(CommitKeys.Modifiers, k.Vk) >= 0))
-            if (k.Up)
-                PressedByUs.Remove(k.Vk);
-            else
-                PressedByUs.Add(k.Vk);
         var sent = (int)SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
         if (sent != inputs.Length)
-            Logger.Info($"FormulaBar: SendInput sent {sent} of {inputs.Length} keys (error {Marshal.GetLastWin32Error()})");
+            Log($"FormulaBar: SendInput sent {sent} of {inputs.Length} keys (error {Marshal.GetLastWin32Error()})");
         return sent;
     }
 
@@ -416,12 +413,152 @@ internal static class KeyGate
         public InputUnion U;
     }
 
+    /// <summary>Windows, as the gate sees it. Under the gate's lock.</summary>
+    private sealed class Windows : IKeyWorld
+    {
+        public int Now => Environment.TickCount;
+
+        public bool OnExcelThread => FormulaBarNative.GetCurrentThreadId() == _excelThread;
+
+        public FrontWindow Front =>
+            FormulaBarNative.GetForegroundWindow() is var front && front == IntPtr.Zero ? FrontWindow.None
+            : IsOurs(front) ? FrontWindow.Ours : FrontWindow.Other;
+
+        public int ExcelRunsSince => Environment.TickCount - _excelRan > ExcelGapMs ? Environment.TickCount : _excelBack;
+
+        public bool IsKeyWaiting => KeyGate.IsKeyWaiting;
+
+        public bool IsDown(ushort vk) => KeyGate.IsDown(vk);
+
+        public bool WasDown(ushort vk) => FormulaBarNative.GetKeyState(vk) < 0;
+
+        public int Send(IReadOnlyList<KeyStroke> keys, bool playBack) => KeyGate.Send(keys, playBack ? PlayBackScan : BatchScan);
+
+        // A timer of this thread: the one that gets the keys is to send them.
+        public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
+
+        public void Dropped(IReadOnlyList<KeyStroke> keys, string why)
+        {
+            KeyGate.Log($"FormulaBar: {keys.Count} key(s) typed meanwhile dropped ({why})");
+        }
+
+        public void Lost(int keys, bool afterEnter)
+        {
+            if (!_beeped)
+                MessageBeep(0xFFFFFFFF);
+            _beeped = true;
+            var what = keys == 1 ? "1 key" : $"{keys} keys";
+            Tell?.Invoke(afterEnter
+                ? $"{what} typed after Enter {(keys == 1 ? "was" : "were")} dropped."
+                : $"{what} you typed {(keys == 1 ? "was" : "were")} lost. Check the formula before you press Enter.");
+        }
+
+        public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
+
+        public bool IsSettled => !FormulaBarOverlay.OpeningAnyThread && !ExcelEditCommit.IsRunning;
+
+        // Excel's own mode only on its thread, and only what may be asked at any time.
+        public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
+
+        public int ExcelFreeAt => _excelFree;
+
+        public int OverlayFreeAt => _overlayFree;
+
+        public void Kept(int missing)
+        {
+            MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key was" : $"{missing} keys were")} lost here. Check it, then press Enter again.");
+        }
+
+        public void Log(string message) => KeyGate.Log(message);
+    }
+
+    /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
+    public static Action<string>? Tell { get; set; }
+
+    /// <summary>The mouse was pressed in a window of ours: see <see cref="GateKeeper.NoteClick" />. Any thread.</summary>
+    public static void NoteClick()
+    {
+        if (Keeper.IgnoresKeys)
+            return;
+        using (Gate.Enter())
+            Keeper.NoteClick();
+    }
+
+    private const int FreeMs = 100;
+    private static TimerProc? _freeProc; // kept alive while a timer runs
+    private static volatile int _excelFree;
+    private static volatile int _overlayFree;
+    private static volatile bool _beeped;
+
+    /// <summary>On each of the two threads: it has come round, with no key and no click waiting.</summary>
+    private static void OnFreeTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        var onExcel = FormulaBarNative.GetCurrentThreadId() == _excelThread;
+        if ((onExcel ? _excelHook : _overlayHook) == IntPtr.Zero)
+        {
+            KillTimer(IntPtr.Zero, id);
+            return;
+        }
+
+        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+            return;
+        if (onExcel)
+            _excelFree = Environment.TickCount;
+        else
+            _overlayFree = Environment.TickCount;
+        if (!Keeper.IsDropping)
+            _beeped = false;
+        if (!Keeper.IsLosing)
+            return;
+
+        using (Gate.Enter())
+            Keeper.LookForPause();
+    }
+
+    private const int ExcelGapMs = 1000;
+    private static volatile int _excelRan;
+    private static volatile int _excelBack;
+
+    /// <summary>Excel's thread comes round: called from its timers, every 150 ms or so.</summary>
+    public static void NoteExcelRuns()
+    {
+        var now = Environment.TickCount;
+        if (now - _excelRan > ExcelGapMs)
+            _excelBack = now;
+        _excelRan = now;
+    }
+
+    private static readonly TimerProc LookProc = (_, _, id, _) =>
+    {
+        KillTimer(IntPtr.Zero, id);
+        LookAgain();
+    };
+
+    private static void LookAgain()
+    {
+        using (Gate.Enter())
+            Keeper.LookAgain();
+    }
+
     private const uint QsKey = 0x0001;
+    private const uint QsMouseButton = 0x0004;
 
     private static readonly uint OwnProcess = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
+    private delegate void TimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint elapse, TimerProc proc);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
+
     [DllImport("user32.dll")]
     private static extern uint GetQueueStatus(uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool MessageBeep(uint type);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);
