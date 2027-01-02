@@ -16,15 +16,13 @@ namespace LambdaBoss.Tests;
 public class KeyGateRandomTests
 {
     [Fact]
-    public void EveryKeyArrivesOnceInOrder_AndNoModifierStaysDown() => AllRight(pressesPass: false);
+    public void EveryKeyArrivesOnceInOrder_AndNoModifierStaysDown()
+    {
+        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed).Run())).Where(r => r.fault is not null).ToList();
 
-    /// <summary>
-    ///     A known fault, seen in Excel at 5 to 12 ms a key. Excel takes all waiting presses before the
-    ///     releases between them, and a letter typed after Shift came up gets Shift. About one typing in
-    ///     six goes wrong here.
-    /// </summary>
-    [Fact(Skip = "Known fault: needs the order the keys were typed in (the next pull request on #543)")]
-    public void EveryKeyArrivesInOrder_WhenPressesPassReleases() => AllRight(pressesPass: true);
+        Assert.True(faults.Count == 0, $"{faults.Count} of 6000 typings went wrong, first:\n"
+                                       + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
+    }
 
     [Fact]
     public void AClickAfterALostPlayBack_StillGetsItsTurn()
@@ -57,13 +55,10 @@ public class KeyGateRandomTests
         public void Log(string message) { }
     }
 
-    private static void AllRight(bool pressesPass)
-    {
-        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, pressesPass).Run())).Where(r => r.fault is not null).ToList();
-
-        Assert.True(faults.Count == 0, $"{faults.Count} of 6000 typings went wrong, first:\n"
-                                       + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
-    }
+    /// <summary>Why kept keys are emptied: swallowed, Excel's call goes on past keys of the other kind.</summary>
+    [Fact]
+    public void Swallowed_KeysWouldPassEachOther() =>
+        Assert.True(Enumerable.Range(1, 300).Any(seed => new Typing(seed, swallows: true).Run() is not null), "the model doesn't show it");
 
     /// <summary>One typing. The user's keys go to the window in front; two threads take them, in turns.</summary>
     internal sealed class Typing : IKeyWorld
@@ -119,8 +114,10 @@ public class KeyGateRandomTests
         private bool _capsNow; // by every event so far
         private bool _capsTaken; // by the newest event taken
         private int _events;
-        private readonly bool _pressesPass;
-        private bool _pressesOnly;
+        private readonly bool _swallows;
+
+        /// <summary>Excel's call goes on: for releases, or for presses.</summary>
+        private bool? _kind;
         private int _newest;
         private Who _running = Who.Excel;
         private int _lookAt = -1;
@@ -187,10 +184,10 @@ public class KeyGateRandomTests
         private (Func<bool> Ready, Action<Action> OnReceiver, int Hold, string? DropWhy)? _release;
         private int _looks;
 
-        /// <param name="pressesPass">Excel now and then takes all waiting presses before the releases between them.</param>
-        public Typing(int seed, bool pressesPass = false)
+        /// <param name="swallows">Kept keys are swallowed, not emptied (<see cref="KeyGate.Swallow" />): goes wrong.</param>
+        public Typing(int seed, bool swallows = false)
         {
-            _pressesPass = pressesPass;
+            _swallows = swallows;
             _random = new Random(seed);
             _usesAltGr = _random.Next(3) == 0;
             _gate = new GateKeeper(this);
@@ -527,20 +524,18 @@ public class KeyGateRandomTests
         private void Take()
         {
             var queue = _queues[_running];
-            if (queue.Peek().IsClick)
+            if (_kind is null && queue.Peek().IsClick)
             {
                 TakeClick(queue.Dequeue());
                 return;
             }
 
-            // Excel now and then asks for presses only. Each one the gate keeps is none for Excel, so the
-            // same call goes on to the next, past the releases in between.
-            if (_pressesPass && _running == Who.Excel && !_pressesOnly && _random.Next(12) == 0 && queue.All(x => x.From != From.Batch))
-                _pressesOnly = !queue.Peek().Up;
-            var e = _running == Who.Excel && _pressesOnly ? queue.First(x => !x.Up) : queue.Peek();
+            // Excel asks for a message of the kind it saw first, press or release. If the gate swallows that
+            // one, the same call goes on to the next of its kind.
+            var e = _running == Who.Excel && _kind is { } up ? queue.First(x => !x.IsClick && x.Up == up) : queue.Peek();
             _queues[_running] = new Queue<Event>(queue.Where(x => x.Number != e.Number));
             if (_running == Who.Excel)
-                _pressesOnly &= _queues[_running].Any(x => !x.Up);
+                _kind = null;
             // The two threads share one key state: an older event can't turn the lock back.
             if (e.Number > _newest)
                 (_newest, _capsTaken) = (e.Number, e.Caps);
@@ -564,11 +559,11 @@ public class KeyGateRandomTests
             else if (!_gate.IgnoresKeys && _gate.Takes(key, e.From == From.PlayBack))
             {
                 Note($"  {_running} kept {Show(key)}");
+                if (_swallows && _running == Who.Excel && _queues[Who.Excel].Any(x => !x.IsClick && x.Up == e.Up))
+                    _kind = e.Up;
                 return;
             }
 
-            if (_running == Who.Excel)
-                _pressesOnly = false;
             if (e.Up)
                 _seen.Remove(e.Vk);
             else
