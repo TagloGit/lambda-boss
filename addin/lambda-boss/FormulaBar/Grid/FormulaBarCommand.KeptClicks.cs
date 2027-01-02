@@ -213,8 +213,6 @@ internal static partial class FormulaBarCommand
     /// <summary>Excel's thread: the double click being made again.</summary>
     private static PlayedDoubleClick? _played;
 
-    private const int PlayedLostMs = 1000;
-
     /// <summary>
     ///     The second press of a double click: on the fill handle, as the selection is by now, the whole double
     ///     click is made again. Anything else (an edit in the cell, the border's jump to the end) is lost.
@@ -231,6 +229,8 @@ internal static partial class FormulaBarCommand
             return false;
         }
 
+        if (ActiveSource() is not { } cell)
+            return false;
         ExcelEditCommit.FocusGrid(FormulaBarNative.TopLevelOf(click.Grid));
         var why = PlayedDoubleClick.Pointer != at ? "the mouse moved" : PlayedDoubleClick.WhyNot(click.Grid, at.X, at.Y);
         if (why is not null)
@@ -239,7 +239,7 @@ internal static partial class FormulaBarCommand
             return false;
         }
 
-        var played = new PlayedDoubleClick(click.Grid, at.X, at.Y);
+        var played = new PlayedDoubleClick(click.Grid, at.X, at.Y, cell);
         _played = played;
         FormulaBarMouseHook.Played = (message, window, x, y) =>
         {
@@ -260,7 +260,7 @@ internal static partial class FormulaBarCommand
             return false;
         }
 
-        WatchPlayed(played, number);
+        WatchPlayed(played, number, FormulaBarNative.TopLevelOf(click.Grid));
         return null;
     }
 
@@ -268,31 +268,35 @@ internal static partial class FormulaBarCommand
     {
         if (!played.End())
             return;
-        Logger.Info($"FormulaBar/mouse: a double click kept on the fill handle: {(played.IsDone ? "made again" : "not done, the mouse moved")}");
+        var isDone = false;
         try
         {
+            isDone = played.IsDoneWith(ActiveSource());
+            Logger.Info("FormulaBar/mouse: a double click kept on the fill handle: "
+                        + (isDone ? "made again" : played.IsDone ? "not done, another cell is active now" : "not done, the mouse moved"));
             ReadActiveCell();
         }
         finally
         {
-            OnceEditorHasItsKeys(() => KeyGate.EndTurn(number, played.IsDone));
+            OnceEditorHasItsKeys(() => KeyGate.EndTurn(number, isDone));
         }
     }
 
-    /// <summary>Gives it up when Excel doesn't get it, or opened an edit in a cell with it: what was typed isn't for that.</summary>
-    private static void WatchPlayed(PlayedDoubleClick played, int number) =>
+    /// <summary>Gives it up when Excel doesn't get it, or answers with a dialog or an edit in a cell: what was typed isn't for that.</summary>
+    private static void WatchPlayed(PlayedDoubleClick played, int number, IntPtr excelWindow) =>
         _dispatcher?.BeginInvoke(new Action(() =>
         {
             var began = Environment.TickCount;
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ClickLookMs) };
             timer.Tick += (_, _) =>
             {
-                if (!played.IsEnded && (Environment.TickCount - began < PlayedLostMs || (played.HasBegun && !FormulaBarKeyHook.ExcelEditingAnyThread)))
+                var why = played.WhyGiveUp(Environment.TickCount - began, FormulaBarKeyHook.ExcelEditingAnyThread, ExcelEditCommit.HasDialog(excelWindow));
+                if (!played.IsEnded && why is null)
                     return;
                 timer.Stop();
                 if (!played.End())
                     return;
-                Logger.Info($"FormulaBar/mouse: a double click made again on the fill handle: {(played.HasBegun ? "Excel opened an edit" : "Excel didn't get it")}");
+                Logger.Info($"FormulaBar/mouse: a double click made again on the fill handle: {why}");
                 KeyGate.EndTurn(number, done: false);
             };
             timer.Start();

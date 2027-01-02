@@ -212,10 +212,11 @@ public class PlayedDoubleClickTests
 {
     private const int Down = PlayedDoubleClick.WmLButtonDown, Up = PlayedDoubleClick.WmLButtonUp, Second = PlayedDoubleClick.WmLButtonDblClk;
     private static readonly IntPtr Grid = new(7);
+    private static readonly SourceCell Cell = new("Book1", "Sheet1", "B1");
 
     private static (PlayedDoubleClick Played, string ToExcel) Play(params (int Message, int X)[] came)
     {
-        var played = new PlayedDoubleClick(Grid, 100, 50);
+        var played = new PlayedDoubleClick(Grid, 100, 50, Cell);
         return (played, string.Concat(came.Select(c => played.Passes(c.Message, Grid, c.X, 50) ? c.Message == Up ? 'u' : 'd' : '-')));
     }
 
@@ -249,12 +250,37 @@ public class PlayedDoubleClickTests
     }
 
     [Fact]
-    public void Another_window_gets_nothing() => Assert.False(new PlayedDoubleClick(Grid, 100, 50).Passes(Down, new IntPtr(8), 100, 50));
+    public void Another_window_gets_nothing() => Assert.False(new PlayedDoubleClick(Grid, 100, 50, Cell).Passes(Down, new IntPtr(8), 100, 50));
+
+    [Fact]
+    public void Another_active_cell_or_sheet_after_it_isnt_done()
+    {
+        var (played, _) = Play((Down, 100), (Up, 100), (Second, 100), (Up, 100));
+        Assert.True(played.IsDoneWith(Cell with { }));
+        Assert.False(played.IsDoneWith(Cell with { Address = "B3" }));
+        Assert.False(played.IsDoneWith(Cell with { Sheet = "Sheet2" }));
+        Assert.False(played.IsDoneWith(null));
+        Assert.False(Play((Down, 100), (Up, 103), (Second, 103), (Up, 103)).Played.IsDoneWith(Cell));
+    }
+
+    [Theory]
+    [InlineData(true, 30, false, true, "Excel shows a dialog")] // at once, whether or not Excel has edit mode on in it
+    [InlineData(true, 5000, true, true, "Excel shows a dialog")]
+    [InlineData(true, 900, true, false, null)]
+    [InlineData(true, 1000, true, false, "Excel opened an edit")]
+    [InlineData(true, 60000, false, false, null)] // a long fill
+    [InlineData(false, 900, false, false, null)]
+    [InlineData(false, 1000, false, false, "Excel didn't get it")]
+    public void Waits_for_the_fill_but_not_through_a_dialog_or_an_edit(bool began, int age, bool editing, bool dialog, string? why)
+    {
+        var played = began ? Play((Down, 100), (Up, 100), (Second, 100), (Up, 100)).Played : Play().Played;
+        Assert.Equal(why, played.WhyGiveUp(age, editing, dialog));
+    }
 
     [Fact]
     public void Given_up_halfway_Excel_still_gets_the_release_and_the_turn_ends_once()
     {
-        var played = new PlayedDoubleClick(Grid, 100, 50);
+        var played = new PlayedDoubleClick(Grid, 100, 50, Cell);
         Assert.True(played.Passes(Down, Grid, 100, 50));
         Assert.True(played.End());
         Assert.False(played.End());

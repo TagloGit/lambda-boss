@@ -25,13 +25,15 @@ internal sealed class PlayedDoubleClick
     private readonly IntPtr _grid;
     private readonly int _x;
     private readonly int _y;
+    private readonly SourceCell _cell;
     private int _next;
     private bool _isDownInExcel;
     private volatile bool _hasBegun;
     private volatile bool _isWrong;
     private int _ended;
 
-    public PlayedDoubleClick(IntPtr grid, int x, int y) => (_grid, _x, _y) = (grid, x, y);
+    /// <param name="cell">The active cell before it: a fill leaves it as it is.</param>
+    public PlayedDoubleClick(IntPtr grid, int x, int y, SourceCell cell) => (_grid, _x, _y, _cell) = (grid, x, y, cell);
 
     /// <summary>Excel has got the first press. Any thread.</summary>
     public bool HasBegun => _hasBegun;
@@ -41,6 +43,25 @@ internal sealed class PlayedDoubleClick
 
     /// <summary>Excel got the whole double click.</summary>
     public bool IsDone => IsThrough && !_isWrong;
+
+    /// <summary>
+    ///     Done, and the keys after it still go where they were meant to. With another cell active now it
+    ///     missed the handle (the sheet had scrolled, say) and selected that one.
+    /// </summary>
+    public bool IsDoneWith(SourceCell? active) => IsDone && active == _cell;
+
+    private const int LostMs = 1000;
+
+    /// <summary>
+    ///     Why to wait for its end no longer; null: wait. A long fill has no limit. A dialog has to have the
+    ///     keyboard, and what was typed before it came isn't for it, nor for the sheet after it. Any thread.
+    /// </summary>
+    public string? WhyGiveUp(int ageMs, bool isExcelEditing, bool hasDialog) =>
+        hasDialog ? "Excel shows a dialog"
+        : ageMs < LostMs ? null
+        : !_hasBegun ? "Excel didn't get it"
+        : isExcelEditing ? "Excel opened an edit"
+        : null;
 
     /// <summary>Any thread.</summary>
     public bool IsEnded => Volatile.Read(ref _ended) != 0;
