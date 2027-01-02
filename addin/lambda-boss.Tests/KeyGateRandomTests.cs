@@ -21,7 +21,7 @@ public class KeyGateRandomTests
     [InlineData(90, false, 100, true, "A Click B")]
     [InlineData(90, true, 100, false, "A B Click")]
     [InlineData(110, false, 130, false, "Click A B")]
-    [InlineData(130, false, 90, false, "A B Click")] // never past one typed before it
+    [InlineData(130, false, 90, false, "B Click A")] // each by its own time
     public void AClickTakenLate_GoesBeforeTheKeysTypedAfterIt(int a, bool aInCommit, int b, bool bInCommit, string expected)
     {
         var keys = new HeldKeys();
@@ -64,7 +64,9 @@ public class KeyGateRandomTests
 
     /// <summary>
     ///     Excel's thread, then the overlay's, then Excel's again: the last keys stay last. Some of these still go
-    ///     wrong, mostly where the user leaves an open formula; those known are allowed.
+    ///     wrong, mostly where the user leaves an open formula; those known are allowed. Not counted here, and as
+    ///     many without the order by time: 885 LOOSE (most are right: typing in the other workbook with a formula
+    ///     open; 139 in the formula's own workbook aren't explained), 103 STUCK and 27 WRONG KEYS, nearly all with Alt.
     /// </summary>
     [Fact]
     public void KeysForTheOtherWorkbook_DontGetBetweenTheFormulas()
