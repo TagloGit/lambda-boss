@@ -14,6 +14,13 @@ namespace LambdaBoss.Commands;
 ///     Command handler for showing the Lambda popup and settings window.
 ///     Triggered by keyboard shortcut or ribbon buttons.
 /// </summary>
+internal static class T534 // TEMPORARY test switches for #534
+{
+    internal static readonly string Arms = Environment.GetEnvironmentVariable("LB534") ?? "";
+    internal static bool Closing;
+    internal static bool On(string arm) => Arms.Split(',').Contains(arm);
+}
+
 public static class ShowLambdaPopupCommand
 {
     private static LambdaPopup? _window;
@@ -32,12 +39,20 @@ public static class ShowLambdaPopupCommand
 
     public static void Cleanup()
     {
+        if (_windowThread != null)
+            Logger.Info($"T534 [{T534.Arms}] cleanup, window thread alive {_windowThread.IsAlive}");
+        if (T534.On("nocleanup")) return;
+        if (T534.On("close"))
+            _windowDispatcher?.Invoke(() => { T534.Closing = true; _window?.Close(); _settingsWindow?.Close(); });
         _windowDispatcher?.InvokeShutdown();
 
         if (_windowThread is { IsAlive: true })
         {
-            _windowThread.Join(TimeSpan.FromSeconds(2));
+            _windowThread.Join(TimeSpan.FromSeconds(T534.On("longjoin") ? 15 : 2));
+            Logger.Info($"T534 after join alive {_windowThread.IsAlive}");
         }
+        if (T534.On("gc")) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+        if (T534.On("wait") && _windowThread != null) Thread.Sleep(4000);
 
         _windowDispatcher = null;
         _windowThread = null;
@@ -221,6 +236,8 @@ public static class ShowLambdaPopupCommand
             NativeMethods.SetThreadDpiAwarenessContext(
                 NativeMethods.DpiAwarenessContextPerMonitorAwareV2);
 
+            if (T534.On("nostylus")) AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport", true);
+            if (T534.On("soft")) System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             _window = new LambdaPopup();
             _window.LibraryLoadRequested += OnLibraryLoadRequested;
 
@@ -238,6 +255,7 @@ public static class ShowLambdaPopupCommand
             readyEvent.Set();
 
             Dispatcher.Run();
+            Logger.Info("T534 window thread's dispatcher ended");
         });
 
         _windowThread.SetApartmentState(ApartmentState.STA);
