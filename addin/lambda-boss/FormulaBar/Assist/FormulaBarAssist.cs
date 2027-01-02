@@ -107,16 +107,28 @@ internal sealed class FormulaBarAssist
 
         CreatePanels();
         overlay.SourceInitialized += (_, _) => CreatePanels();
-        // Another display scaling while Excel is open: a panel waiting off the screen keeps the old one
-        // until it's first shown, and the keys typed at that moment were lost. So make them again now.
-        overlay.DpiChanged += (_, _) => _dispatcher.BeginInvoke(new Action(() =>
+        // Another display scaling (changed in Windows, or the overlay is on another screen now): a panel
+        // waiting off the screen keeps the old one until it's first shown, and the keys typed at that
+        // moment were lost. So make them again now.
+        var remaking = false;
+        void RemakePanels()
         {
-            HidePopups();
-            _list.Panel.Destroy();
-            _tip.Panel.Destroy();
-            CreatePanels();
-            SchedulePass();
-        }));
+            if (remaking)
+                return;
+            remaking = true;
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                remaking = false;
+                HidePopups();
+                _list.Panel.Destroy();
+                _tip.Panel.Destroy();
+                CreatePanels();
+                SchedulePass();
+            }));
+        }
+
+        overlay.DpiChanged += (_, _) => RemakePanels();
+        _list.Panel.ScreensChanged += RemakePanels;
 
         _openTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = OpenDelay };
         _openTimer.Tick += (_, _) =>
