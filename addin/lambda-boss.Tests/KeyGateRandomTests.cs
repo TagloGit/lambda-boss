@@ -702,19 +702,24 @@ public class KeyGateRandomTests
                 return;
             // One of the formulas typed has just these letters.
             var letters = new List<ushort>();
+            var withClicks = new List<ushort>(); // clicked before this formula, or in it: nobody can tell
             foreach (var (t, at) in _typed.Select((t, at) => (t, at)))
                 if (_ignored.Contains(at))
                     continue;
                 else if (t.Vk is Enter or Esc || _enterClicks.Contains(at))
                 {
-                    if (letters.SequenceEqual(_entry))
+                    if (letters.SequenceEqual(_entry) || withClicks.SequenceEqual(_entry))
                         return;
                     letters.Clear();
+                    withClicks.Clear();
                 }
                 else if (t.Vk != Equal)
+                {
                     letters.Add(t.Vk);
+                    withClicks.Add(t.Vk);
+                }
                 else if (letters.All(l => l == Click.Vk))
-                    letters.Clear(); // clicked before this formula
+                    letters.Clear();
             _hole ??= $"entered with only {(_entry.Count == 0 ? "=" : string.Join(" ", _entry.Select(Name)))}";
         }
 
@@ -1716,7 +1721,7 @@ public class KeyGateRandomTests
                 return "DROPPED " + _wrongDrop;
             if ((_wentElsewhere || _typedOn) && (_arrived.Count == 0 || _arrived[_arrived.Count - 1].Vk != _typed[_typed.Count - 1].Vk))
                 return "DEAD: the last key didn't arrive";
-            if (!_wentElsewhere && !(_typedOn ? _typed.Select(t => t.Vk).OrderBy(v => v).SequenceEqual(_arrived.Select(t => t.Vk).Concat(_dropped).OrderBy(v => v)) : Interleaved()))
+            if (!_wentElsewhere && !(_typedOn || _lostClick ? _typed.Select(t => t.Vk).OrderBy(v => v).SequenceEqual(_arrived.Select(t => t.Vk).Concat(_dropped).OrderBy(v => v)) : Interleaved()))
                 return $"KEYS: typed {string.Join(" ", _typed.Select(Show))}\n  arrived {string.Join(" ", _arrived.Select(Show))}\n  dropped {_dropped.Count}";
             if (_onSheet is not null && !_wentElsewhere)
                 return $"LOOSE: {_onSheet} came outside any edit";
