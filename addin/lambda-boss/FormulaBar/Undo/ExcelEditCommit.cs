@@ -46,6 +46,7 @@ internal static class ExcelEditCommit
     private static EditCommit? _job;
     private static ClipboardKeeper? _clipboard;
     private static Stopwatch _clock = new();
+    private static readonly CommitWaits Waits = new(); // for the log only
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static UIntPtr _timer;
     private static int _ticks;
@@ -172,6 +173,7 @@ internal static class ExcelEditCommit
         if (_job is not null)
             return false;
         _clock = Stopwatch.StartNew();
+        Waits.Start(Environment.TickCount);
         ClipboardKeeper? clipboard = null;
         var content = job.Unchanged ? CommitKeys.Content.Unchanged
             : job.Text.Length == 0 ? CommitKeys.Content.Empty
@@ -181,6 +183,7 @@ internal static class ExcelEditCommit
             clipboard = new ClipboardKeeper();
             clipboard.Borrow(job.Text); // busy: there is time until Excel's edit is open
             StepTimes.Commit.Step("clipboard");
+            Waits.Did("the clipboard, before F2", Environment.TickCount);
         }
 
         // Gone there since the caller looked: taking the keyboard would pull the user back.
@@ -200,6 +203,8 @@ internal static class ExcelEditCommit
         }
 
         StepTimes.Commit.Step("F2 sent");
+        Waits.Did("the keyboard back to the sheet", Environment.TickCount);
+        Waits.Because("F2");
         _job = job;
         _clipboard = clipboard;
         _content = content;
@@ -279,15 +284,21 @@ internal static class ExcelEditCommit
     /// </summary>
     private static void Watch(EditCommit job)
     {
+        Waits.Look(Environment.TickCount);
         if (_isLeft)
         {
+            Waits.Because("a dialog of the user's");
             AfterTheirDialog(job);
             return;
         }
 
         var front = FormulaBarNative.GetForegroundWindow();
         if (front == IntPtr.Zero)
+        {
+            Waits.Because("no window in front");
             return; // between two windows
+        }
+
         var ours = KeyGate.IsOurs(front);
         if (!ours)
         {
@@ -316,6 +327,7 @@ internal static class ExcelEditCommit
             _switchingSince ??= now;
             if (ours && now - _switchingSince > KeyGate.ForgottenMs)
                 GiveUp(job);
+            Waits.Because("Alt or Win down");
             return;
         }
 
@@ -332,10 +344,14 @@ internal static class ExcelEditCommit
 
         // A tick comes when Excel has no more keys waiting: keys not seen after many went elsewhere.
         if (!KeyGate.BatchDelivered && _notDelivered++ < 50)
+        {
+            Waits.Because($"our keys to reach Excel ({(_opening ? "F2" : _filling ? "paste" : "finishing key")})");
             return;
+        }
 
         if (!IsWindowEnabled(job.ExcelWindow))
         {
+            Waits.Because("Excel's dialog");
             WatchDialog(job, front);
             return;
         }
@@ -349,6 +365,7 @@ internal static class ExcelEditCommit
                 _job = null;
                 _clipboard?.Restore();
                 _clipboard = null;
+                LogWaits();
                 job.OtherCell();
                 return;
             }
@@ -358,6 +375,7 @@ internal static class ExcelEditCommit
                 _notDelivered = _quietTicks = 0;
                 KeyGate.HoldOn();
                 var modifiers = KeyGate.HeldModifiers();
+                Waits.Because("keys sent again");
                 // Not sent: the next tick tries again.
                 KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(rest).ToList(), modifiers, job.ExcelWindow);
                 return;
@@ -397,6 +415,7 @@ internal static class ExcelEditCommit
                 return;
             }
 
+            Waits.Because("the edit to open");
             if (_quietTicks++ < 3)
                 return;
             if (!_f2Again)
@@ -411,6 +430,7 @@ internal static class ExcelEditCommit
             _job = null;
             _clipboard?.Restore();
             _clipboard = null;
+            LogWaits();
             job.NoEdit();
             return;
         }
@@ -426,6 +446,7 @@ internal static class ExcelEditCommit
 
         if (editing)
         {
+            Waits.Because("Excel still in its edit");
             if (!KeyGate.IsOurs(front))
                 return; // Esc would go to the other program: once the user is back
             // Still in the edit. Once can be a moment in between; twice isn't.
@@ -555,7 +576,10 @@ internal static class ExcelEditCommit
             return;
         }
 
+        var waited = _fillWaits;
         _fillWaits = _content == CommitKeys.Content.Paste && !_clipboard!.Ready(job.Text);
+        if (_fillWaits && !waited)
+            Waits.Because($"the clipboard, open in {ClipboardKeeper.OpenedBy()}");
         if (!_fillWaits)
             Send(job, down => CommitKeys.Fill(down, _content), entering: false);
     }
@@ -596,6 +620,7 @@ internal static class ExcelEditCommit
         {
             _filling = !entering;
             StepTimes.Commit.Step(!entering ? "paste sent" : _opening ? "F2 sent again" : "finishing key sent");
+            Waits.Because(!entering ? "the paste" : _opening ? "F2" : "the finishing key");
             return;
         }
 
@@ -633,10 +658,17 @@ internal static class ExcelEditCommit
         && KeyGate.HeldModifiers() is var modifiers
         && KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }).ToList(), modifiers, front);
 
+    private static void LogWaits()
+    {
+        if (Waits.End(Environment.TickCount) is { } line)
+            Logger.Info($"FormulaBar: {line}");
+    }
+
     private static void End(bool written)
     {
         StopTimer();
         StepTimes.Commit.Step("outcome seen");
+        Waits.Did("a look at the cell", Environment.TickCount);
         var job = _job;
         _job = null;
         _clipboard?.Restore();
@@ -644,6 +676,8 @@ internal static class ExcelEditCommit
         if (job is null)
             return;
         StepTimes.Commit.Step("clipboard given back");
+        Waits.Did("the clipboard given back", Environment.TickCount);
+        LogWaits();
         if (_backTo != IntPtr.Zero && FormulaBarNative.GetForegroundWindow() == job.ExcelWindow)
             FormulaBarNative.SetForegroundWindow(_backTo);
         Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : _away && !_isAnswered ? "interrupted" : "refused")} in {_clock.ElapsedMilliseconds} ms "

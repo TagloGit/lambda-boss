@@ -412,14 +412,21 @@ internal static partial class FormulaBarCommand
                     kept.To = (x, y);
                     return true;
                 case PointerPhase.Up:
+                    var up = Environment.TickCount;
                     if (_dragging && !FollowDrag(x, y))
                     {
                         FinishDragLater(x, y);
                         return true;
                     }
 
+                    var followed = Environment.TickCount;
                     EndDrag();
-                    Post(o => o.FinishPointing());
+                    Post(o =>
+                    {
+                        var turn = Environment.TickCount;
+                        o.FinishPointing();
+                        LogSlowDragEnd(up, followed, turn, "last cells read");
+                    });
                     return true;
                 case PointerPhase.Move:
                     FollowDrag(x, y);
@@ -727,6 +734,7 @@ internal static partial class FormulaBarCommand
     private static void FinishDragLater(int x, int y)
     {
         _dragEnding = true;
+        var up = Environment.TickCount;
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             if (!_dragEnding)
@@ -742,10 +750,24 @@ internal static partial class FormulaBarCommand
             }
             finally
             {
+                var followed = Environment.TickCount;
                 EndDrag();
-                Post(o => o.FinishPointing());
+                Post(o =>
+                {
+                    var turn = Environment.TickCount;
+                    o.FinishPointing();
+                    LogSlowDragEnd(up, followed, turn, "Excel was at work, then last cells read");
+                });
             }
         });
+    }
+
+    /// <summary>From the button coming up until the overlay can take a key again. Times from Environment.TickCount.</summary>
+    private static void LogSlowDragEnd(int up, int followed, int turn, string first)
+    {
+        var now = Environment.TickCount;
+        if (unchecked(now - up) >= 150)
+            KeyGate.Log($"FormulaBar: slow end of a drag, {unchecked(now - up)} ms: {first} {unchecked(followed - up)} ms, editor's turn {unchecked(turn - followed)} ms, keyboard back {unchecked(now - turn)} ms");
     }
 
     private static void DragTo(int x, int y, bool scroll = false)
