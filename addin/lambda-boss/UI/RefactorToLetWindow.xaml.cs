@@ -434,6 +434,9 @@ public partial class RefactorToLetWindow
             _result = newResult;
             PreviewText.Text = newResult.SynthesisedLet;
             UpdateCalcBindings(newResult.CalcBindings);
+            foreach (var vm in _rows)
+                if (newResult.Kept.ContainsKey(vm.Key))
+                    vm.Include = true;
         }
         finally
         {
@@ -449,7 +452,7 @@ public partial class RefactorToLetWindow
         // Refresh the summary now that _result + _promotables reflect the
         // engine's latest output (the earlier validation pass ran against
         // the stale counts).
-        RefreshStatusText();
+        UpdateSaveButtonEnabled(RevalidateNames());
     }
 
     /// <summary>
@@ -480,14 +483,15 @@ public partial class RefactorToLetWindow
             {
                 var shapeOk = ExcelNameValidator.Validate(vm.Name).IsValid;
                 var collidesWithCalc = calcNameSet.Contains(vm.Name);
-                valid = shapeOk && !dupes.Contains(vm) && !collidesWithCalc;
+                valid = shapeOk && !dupes.Contains(vm) && !collidesWithCalc
+                    && !_result.NameClashes.ContainsKey(vm.Key);
                 if (!valid) allValid = false;
             }
 
             vm.IsNameValid = valid;
         }
 
-        return allValid;
+        return allValid && _result.NameClashes.Count == 0;
     }
 
     private void UpdateSaveButtonEnabled(bool allValid)
@@ -513,7 +517,13 @@ public partial class RefactorToLetWindow
     {
         if (!_namesValid)
         {
-            StatusText.Text = InvalidNameStatusText;
+            StatusText.Text = _result.NameClashes.Values.FirstOrDefault() ?? InvalidNameStatusText;
+            return;
+        }
+
+        if (_result.Kept.Count > 0)
+        {
+            StatusText.Text = NameMarks.KeptSummary(_result.Kept);
             return;
         }
 

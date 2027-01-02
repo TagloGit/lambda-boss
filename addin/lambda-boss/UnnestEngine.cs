@@ -107,11 +107,44 @@ public static class UnnestEngine
         IReadOnlyList<UnnestRowState>? rowStates,
         IReadOnlyCollection<string>? definedNames)
     {
+        var kept = new Dictionary<string, string>(StringComparer.Ordinal);
+        var clashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var result = DecomposeOnce(formula, rowStates, definedNames, out var taken);
+            if (taken == null) return result with { Kept = kept, NameClashes = clashes };
+
+            // A step whose text can't go where its name is stays a step; a new name that is
+            // taken gives way to the old one. Then it's all read again (#621).
+            var step = result.Steps.FirstOrDefault(s => taken.PutBackBy != null
+                ? s.Key == taken.PutBackBy
+                : s.Include && FormulaScopes.NameEquals(s.Name, taken.Name));
+            if (step == null || (taken.PutBackBy != null ? kept : clashes).ContainsKey(step.Key))
+            {
+                clashes[step?.Key ?? ""] = NameMarks.ClashReason(taken.Name);
+                return result with { SynthesisedLet = formula, Body = null, Kept = kept, NameClashes = clashes };
+            }
+
+            if (taken.PutBackBy != null) kept[step.Key] = NameMarks.KeptReason(step.Name, taken);
+            else clashes[step.Key] = NameMarks.ClashReason(step.Name);
+            rowStates = result.Steps
+                .Select(s => s.Key != step.Key ? new UnnestRowState(s.Key, s.Name, s.Include)
+                    : new UnnestRowState(s.Key, taken.PutBackBy != null ? s.Name : "", true))
+                .ToList();
+        }
+    }
+
+    private static UnnestResult DecomposeOnce(
+        string formula,
+        IReadOnlyList<UnnestRowState>? rowStates,
+        IReadOnlyCollection<string>? definedNames,
+        out TakenName? taken)
+    {
         // An existing =LET(...) is exploded binding-by-binding (issue #273);
         // everything else is a single nested expression.
         return LetParser.IsLetFormula(formula)
-            ? DecomposeExistingLet(formula, rowStates, definedNames)
-            : DecomposeNonLet(formula, rowStates, definedNames);
+            ? DecomposeExistingLet(formula, rowStates, definedNames, out taken)
+            : DecomposeNonLet(formula, rowStates, definedNames, out taken);
     }
 
     // ---------------- non-LET path ----------------
@@ -119,8 +152,10 @@ public static class UnnestEngine
     private static UnnestResult DecomposeNonLet(
         string formula,
         IReadOnlyList<UnnestRowState>? rowStates,
-        IReadOnlyCollection<string>? definedNames)
+        IReadOnlyCollection<string>? definedNames,
+        out TakenName? taken)
     {
+        taken = null;
         FormulaAst ast;
         try
         {
@@ -143,15 +178,20 @@ public static class UnnestEngine
 
         var used = new HashSet<string>(
             definedNames ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        var (nameOf, included, rows) = AssignAndRender(candidates, rowStates, used);
+        used.UnionWith(NameMarks.Words(formula));
+        var names = new LetNames(formula);
+        names.Read(formula, ast.Root, Array.Empty<string>());
+        var (nameOf, included, rows) = AssignAndRender(candidates, rowStates, used, names);
 
         var includedRows = rows.Where(r => r.Include).ToList();
-        var body = Render(ast.Root, nameOf, included, isRoot: true);
-        var synthesised = includedRows.Count == 0
-            ? formula // No steps (or all inlined): a no-op rewrite.
-            : BuildLet(includedRows, body);
+        var body = Render(ast.Root, nameOf, included, isRoot: true, names);
+        var synthesised = BuildLet(includedRows, body);
+        rows = rows.Select(r => r with { Rhs = names.Marks.Clean(r.Rhs) }).ToList();
+        if (includedRows.Count == 0) // No steps (or all inlined): a no-op rewrite.
+            return new UnnestResult(formula, rows, formula, Body: formula.TrimStart().TrimStart('='));
 
-        return new UnnestResult(formula, rows, synthesised, Body: includedRows.Count == 0 ? formula.TrimStart().TrimStart('=') : body);
+        taken = names.Marks.FirstTaken(synthesised);
+        return new UnnestResult(formula, rows, names.Marks.Clean(synthesised), Body: names.Marks.Clean(body));
     }
 
     // ---------------- existing-LET path (issue #273) ----------------
@@ -183,8 +223,10 @@ public static class UnnestEngine
     private static UnnestResult DecomposeExistingLet(
         string formula,
         IReadOnlyList<UnnestRowState>? rowStates,
-        IReadOnlyCollection<string>? definedNames)
+        IReadOnlyCollection<string>? definedNames,
+        out TakenName? taken)
     {
+        taken = null;
         ParsedLet parsed;
         try
         {
@@ -213,10 +255,14 @@ public static class UnnestEngine
         var rootByIndex = new Dictionary<int, FormulaNode>();
         var subsByIndex = new Dictionary<int, List<FormulaNode>>();
         var descs = new List<StepDesc>();
+        var names = new LetNames(formula);
+        var before = new List<string>(); // the LET's names a value can read
 
         for (var i = 0; i < bindings.Count; i++)
         {
             var root = TryParseScope(bindings[i].RhsText);
+            if (root is not null) names.Read(bindings[i].RhsText, root, before);
+            before.Add(bindings[i].Name);
             if (root is null) continue; // Unparseable RHS — kept verbatim, no step.
 
             var subs = new List<FormulaNode>();
@@ -231,16 +277,19 @@ public static class UnnestEngine
         var bodyRoot = TryParseScope(parsed.Body);
         var bodySubs = new List<FormulaNode>();
         if (bodyRoot is not null)
+        {
+            names.Read(parsed.Body, bodyRoot, before);
             CollectSteps(bodyRoot, isRoot: true, bodySubs);
+        }
+
         foreach (var s in bodySubs) descs.Add(new StepDesc(s, -1));
 
-        // Reserve defined names, every existing binding name, and any explicit
+        // Reserve defined names, every name in the formula, and any explicit
         // user rename so an auto-named sub-step never shadows one.
         var stateByKey = BuildStateLookup(rowStates);
         var used = new HashSet<string>(
             definedNames ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-        foreach (var b in bindings)
-            used.Add(b.Name);
+        used.UnionWith(NameMarks.Words(formula));
         for (var i = 0; i < descs.Count; i++)
             if (stateByKey.TryGetValue(KeyOf(i), out var st) && !string.IsNullOrWhiteSpace(st.Name))
                 used.Add(st.Name);
@@ -249,7 +298,6 @@ public static class UnnestEngine
         // identity and binding-steps by their existing name for the renderer.
         var subNameOf = new Dictionary<FormulaNode, string>();
         var subIncluded = new HashSet<FormulaNode>();
-        var bindingByName = new Dictionary<string, BindingStep>(StringComparer.OrdinalIgnoreCase);
         var rows = new List<UnnestStepRow>(descs.Count);
 
         for (var i = 0; i < descs.Count; i++)
@@ -268,7 +316,7 @@ public static class UnnestEngine
                 // Preserve the existing binding name (the author's choice) unless
                 // the dialog explicitly renamed it.
                 name = renamed ?? bindings[d.BindingIndex].Name;
-                bindingByName[bindings[d.BindingIndex].Name] = new BindingStep(name, include, d.Node);
+                names.Steps[bindings[d.BindingIndex].Name] = new BindingStep(key, name, include, d.Node);
 
                 // A value binding is an input — badge it as such rather than by
                 // its leaf node's (function/operator) shape.
@@ -299,8 +347,10 @@ public static class UnnestEngine
         for (var i = 0; i < descs.Count; i++)
             rows[i] = rows[i] with
             {
-                Rhs = Render(descs[i].Node, subNameOf, subIncluded, isRoot: true, bindingByName)
+                Rhs = Render(descs[i].Node, subNameOf, subIncluded, isRoot: true, names)
             };
+
+        rows = rows.Select(r => r with { Rhs = names.Marks.Clean(r.Rhs) }).ToList();
 
         // No structural change — return the LET verbatim (preserve the no-op
         // contract). A change is any exploded sub-step, any un-included binding,
@@ -335,19 +385,19 @@ public static class UnnestEngine
 
             foreach (var sub in subsByIndex[i])
                 if (subIncluded.Contains(sub))
-                    letBindings.Add((subNameOf[sub], Render(sub, subNameOf, subIncluded, isRoot: true, bindingByName)));
+                    letBindings.Add((subNameOf[sub], Render(sub, subNameOf, subIncluded, isRoot: true, names)));
 
-            var bs = bindingByName[b.Name];
+            var bs = names.Steps[b.Name];
             if (bs.Include)
-                letBindings.Add((bs.Name, Render(root, subNameOf, subIncluded, isRoot: true, bindingByName)));
+                letBindings.Add((bs.Name, Render(root, subNameOf, subIncluded, isRoot: true, names)));
         }
 
         foreach (var sub in bodySubs)
             if (subIncluded.Contains(sub))
-                letBindings.Add((subNameOf[sub], Render(sub, subNameOf, subIncluded, isRoot: true, bindingByName)));
+                letBindings.Add((subNameOf[sub], Render(sub, subNameOf, subIncluded, isRoot: true, names)));
 
         var bodyText = bodyRoot is not null
-            ? Render(bodyRoot, subNameOf, subIncluded, isRoot: true, bindingByName)
+            ? Render(bodyRoot, subNameOf, subIncluded, isRoot: true, names)
             : parsed.Body;
 
         // Every binding (calc and value) inlined → a bare nested formula
@@ -358,7 +408,11 @@ public static class UnnestEngine
             ? BuildLetFromBindings(letBindings, bodyText) + after
             : after.Length == 0 ? "=" + bodyText : "=(" + bodyText + ")" + after;
 
-        return new UnnestResult(formula, rows, synthesised, Body: allRowed ? bodyText : null);
+        taken = names.Called is { } called
+            ? new TakenName(called.Name, called.Key, Called: true)
+            : names.Marks.FirstTaken(synthesised);
+        return new UnnestResult(
+            formula, rows, names.Marks.Clean(synthesised), Body: allRowed ? names.Marks.Clean(bodyText) : null);
     }
 
     /// <summary>
@@ -394,7 +448,8 @@ public static class UnnestEngine
         List<UnnestStepRow> Rows) AssignAndRender(
             IReadOnlyList<FormulaNode> candidates,
             IReadOnlyList<UnnestRowState>? rowStates,
-            HashSet<string> used)
+            HashSet<string> used,
+            LetNames names)
     {
         var stateByKey = BuildStateLookup(rowStates);
 
@@ -428,7 +483,7 @@ public static class UnnestEngine
         }
 
         for (var i = 0; i < candidates.Count; i++)
-            rows[i] = rows[i] with { Rhs = Render(candidates[i], nameOf, included, isRoot: true) };
+            rows[i] = rows[i] with { Rhs = Render(candidates[i], nameOf, included, isRoot: true, names) };
 
         return (nameOf, included, rows);
     }
@@ -519,14 +574,13 @@ public static class UnnestEngine
     ///     structure (re-parenting its children one level up).
     ///
     ///     <para>
-    ///     On the existing-LET path <paramref name="bindings" /> maps an existing
-    ///     binding's name to its <see cref="BindingStep" />, so a <em>reference</em>
-    ///     to that binding (a leaf whose text is the binding name) resolves
+    ///     On the existing-LET path <paramref name="names" /> tells which existing
+    ///     binding a name reads, so a <em>reference</em> to that binding resolves
     ///     <em>across scopes</em>: it renders to the binding's current name when
     ///     the binding-step is included, or inlines (renders through) the
     ///     binding's RHS when it isn't — the cross-scope analogue of the
-    ///     node-identity inlining above. The map is null on the non-LET path,
-    ///     where every leaf renders verbatim.
+    ///     node-identity inlining above. A parameter of the same name isn't a
+    ///     reference to it. Every name is marked for <see cref="NameMarks" />.
     ///     </para>
     /// </summary>
     private static string Render(
@@ -534,26 +588,26 @@ public static class UnnestEngine
         IReadOnlyDictionary<FormulaNode, string> nameOf,
         ISet<FormulaNode> included,
         bool isRoot,
-        IReadOnlyDictionary<string, BindingStep>? bindings = null)
+        LetNames names)
     {
         if (!isRoot && included.Contains(node))
-            return nameOf[node];
+            return names.Write(nameOf[node], isRow: true);
 
         switch (node)
         {
             case LeafNode leaf:
                 // A reference to an existing LET binding: keep its name when the
                 // binding-step is included, else inline its RHS (cross-scope).
-                if (bindings is not null && bindings.TryGetValue(leaf.Text, out var bs))
-                {
-                    if (bs.Include)
-                        return bs.Name;
-                    return bs.Root is not null
-                        ? Render(bs.Root, nameOf, included, isRoot: true, bindings)
-                        : bs.RawText ?? leaf.Text;
-                }
+                if (names.StepOf(leaf) is not { } step)
+                    return names.Write(leaf, leaf.Text);
+                if (step.Include)
+                    return names.Write(step.Name, isRow: true);
 
-                return leaf.Text;
+                var outer = names.PuttingBack;
+                names.PuttingBack = step.Key;
+                var putBack = Render(step.Root, nameOf, included, isRoot: true, names);
+                names.PuttingBack = outer;
+                return putBack;
 
             case EmptyArgNode:
                 return "";
@@ -561,11 +615,13 @@ public static class UnnestEngine
             case FunctionCallNode fc:
             {
                 var sb = new StringBuilder();
-                sb.Append(fc.Name).Append('(');
+                var called = names.StepOf(fc);
+                if (called is { Include: false }) names.Called ??= called;
+                sb.Append(called != null ? names.Write(called.Name, isRow: true) : names.Write(fc, fc.Name)).Append('(');
                 for (var i = 0; i < fc.Arguments.Count; i++)
                 {
                     if (i > 0) sb.Append(", ");
-                    sb.Append(Render(fc.Arguments[i], nameOf, included, isRoot: false, bindings));
+                    sb.Append(Render(fc.Arguments[i], nameOf, included, isRoot: false, names));
                 }
 
                 sb.Append(')');
@@ -596,7 +652,7 @@ public static class UnnestEngine
                 for (var i = 0; i < pn.Items.Count; i++)
                 {
                     if (i > 0) sb.Append(", ");
-                    sb.Append(Render(pn.Items[i], nameOf, included, isRoot: false, bindings));
+                    sb.Append(Render(pn.Items[i], nameOf, included, isRoot: false, names));
                 }
 
                 sb.Append(')');
@@ -612,8 +668,8 @@ public static class UnnestEngine
         // gets brackets where the operator around it would split it (#610).
         string Operand(FormulaNode operand, Func<int, bool> splits)
         {
-            var text = Render(operand, nameOf, included, isRoot: false, bindings);
-            return PutBack(operand, bindings) is { } root && splits(Strength(root, bindings))
+            var text = Render(operand, nameOf, included, isRoot: false, names);
+            return PutBack(operand, names) is { } root && splits(Strength(root, names))
                 ? "(" + text + ")"
                 : text;
         }
@@ -644,18 +700,16 @@ public static class UnnestEngine
     private static int RightNeeds(string op) => op == "&" ? Concat : StrengthOf(op) + 1;
 
     /// <summary>The expression that takes the place of <paramref name="node" />, when it's the name of an un-included binding.</summary>
-    private static FormulaNode? PutBack(FormulaNode node, IReadOnlyDictionary<string, BindingStep>? bindings) =>
-        node is LeafNode leaf && bindings is not null && bindings.TryGetValue(leaf.Text, out var bs) && !bs.Include
-            ? bs.Root
-            : null;
+    private static FormulaNode? PutBack(FormulaNode node, LetNames names) =>
+        node is LeafNode && names.StepOf(node) is { Include: false } step ? step.Root : null;
 
     /// <summary>The strength of <paramref name="node" /> as it will be rendered: a name or a call is <see cref="Atom" />.</summary>
-    private static int Strength(FormulaNode node, IReadOnlyDictionary<string, BindingStep>? bindings)
+    private static int Strength(FormulaNode node, LetNames names)
     {
         switch (node)
         {
             case LeafNode:
-                return PutBack(node, bindings) is { } root ? Strength(root, bindings) : Atom;
+                return PutBack(node, names) is { } root ? Strength(root, names) : Atom;
             case BinaryNode b:
                 return StrengthOf(b.Operator);
             case PostfixNode p:
@@ -812,25 +866,75 @@ public static class UnnestEngine
 
     /// <summary>
     ///     A promoted existing-LET binding for the renderer's cross-scope lookup:
-    ///     its current (possibly renamed) <see cref="Name" />, whether it is
-    ///     <see cref="Include" />d (kept as a binding) or inlined at use sites,
-    ///     and its RHS as a parsed <see cref="Root" /> (rendered when inlining).
-    ///     Value bindings folded in for a full collapse may carry only
-    ///     <see cref="RawText" /> when their RHS doesn't parse — inlined verbatim.
+    ///     its row's <see cref="Key" />, its current (possibly renamed)
+    ///     <see cref="Name" />, whether it is <see cref="Include" />d (kept as a
+    ///     binding) or inlined at use sites, and its RHS as a parsed
+    ///     <see cref="Root" /> (rendered when inlining).
     /// </summary>
-    private sealed class BindingStep
+    private sealed record BindingStep(string Key, string Name, bool Include, FormulaNode Root);
+
+    /// <summary>What the names in a formula read, and the marks they get when they're written again.</summary>
+    private sealed class LetNames
     {
-        public BindingStep(string name, bool include, FormulaNode? root, string? rawText = null)
+        // By the node that holds the name. A name bound inside the text (a LAMBDA's parameter) is in neither.
+        private readonly Dictionary<FormulaNode, string> _own = new();
+        private readonly HashSet<FormulaNode> _outside = new();
+
+        public LetNames(string formula)
         {
-            Name = name;
-            Include = include;
-            Root = root;
-            RawText = rawText;
+            Marks = new NameMarks(formula);
         }
 
-        public string Name { get; }
-        public bool Include { get; }
-        public FormulaNode? Root { get; }
-        public string? RawText { get; }
+        public NameMarks Marks { get; }
+
+        /// <summary>The LET's steps by their name in the source.</summary>
+        public Dictionary<string, BindingStep> Steps { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The row whose text is being written in place of its name.</summary>
+        public string? PuttingBack { get; set; }
+
+        /// <summary>An un-included step that is called by name.</summary>
+        public BindingStep? Called { get; set; }
+
+        /// <summary>Notes what each name in <paramref name="text" /> reads, with <paramref name="before" /> in scope.</summary>
+        public void Read(string text, FormulaNode root, IReadOnlyCollection<string> before)
+        {
+            var head = before.Count == 0 ? "" : "LET(" + string.Concat(before.Select(n => n + ",0,"));
+            var scopes = FormulaScopes.TryAnalyze(head + text + (head.Length == 0 ? "" : ")"));
+            if (scopes == null) return;
+
+            var uses = scopes.Uses.ToDictionary(u => u.Token.Start - head.Length);
+            var written = new HashSet<int>(scopes.Bindings.Select(b => b.NameStart - head.Length));
+            Visit(root);
+
+            void Visit(FormulaNode node)
+            {
+                var name = node switch
+                {
+                    LeafNode { TokenType: FormulaTokenType.Name } leaf => leaf.Token,
+                    FunctionCallNode call when FormulaScopes.Keyword(call.Name) == null => call.NameToken,
+                    _ => null
+                };
+                if (name != null && !written.Contains(name.Start) && FormulaScopes.IsPlainName(name.Text))
+                {
+                    uses.TryGetValue(name.Start, out var use);
+                    if (use?.Binding == null) _outside.Add(node);
+                    else if (use.Binding.NameStart < head.Length) _own[node] = use.Binding.Name;
+                }
+
+                foreach (var child in Children(node)) Visit(child);
+            }
+        }
+
+        public BindingStep? StepOf(FormulaNode node) =>
+            _own.TryGetValue(node, out var name) && Steps.TryGetValue(name, out var step) ? step : null;
+
+        public string Write(string name, bool isRow) => Marks.Add(name, isRow, PuttingBack);
+
+        /// <summary>A name as it stands in the source.</summary>
+        public string Write(FormulaNode node, string text) =>
+            _outside.Contains(node) ? Write(text, isRow: false)
+            : _own.ContainsKey(node) ? Write(text, isRow: true)
+            : text;
     }
 }

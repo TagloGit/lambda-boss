@@ -70,7 +70,14 @@ public sealed record UnnestResult(
     IReadOnlyList<UnnestStepRow> Steps,
     string SynthesisedLet,
     UnnestDiagnostic? Diagnostic = null,
-    string? Body = null);
+    string? Body = null)
+{
+    /// <summary>Steps that were turned off but stay, by row key, with the reason (#621).</summary>
+    public IReadOnlyDictionary<string, string> Kept { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>New names that can't be used, by row key, with the reason. The formula keeps the old name.</summary>
+    public IReadOnlyDictionary<string, string> NameClashes { get; init; } = new Dictionary<string, string>();
+}
 
 /// <summary>A refusal reason — the slash command surfaces the message instead of opening the dialog.</summary>
 public sealed record UnnestDiagnostic(
