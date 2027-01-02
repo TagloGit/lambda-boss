@@ -29,6 +29,21 @@ internal static class FormulaBarTheme
     public static readonly Brush BracketLone = Frozen(0xF8, 0xC4, 0xC4);
     public static readonly Brush ButtonForeground = Frozen(0x80, 0x80, 0x80);
 
+    /// <summary>The quiet Enter, Edit or Point at the right of the text.</summary>
+    public static readonly Brush ModeForeground = Frozen(0x9A, 0x9A, 0x9A);
+
+    public const double ModeFontSize = 10;
+
+    /// <summary>Excel's own colours for the ranges a formula uses, in its order (read off the screen).</summary>
+    public static readonly Brush[] Ranges =
+    {
+        Frozen(0x32, 0x6A, 0xC7), Frozen(0xC0, 0x35, 0x3E), Frozen(0x81, 0x57, 0xB7), Frozen(0x00, 0x7C, 0x20),
+        Frozen(0xB0, 0x3E, 0x84), Frozen(0xB6, 0x49, 0x00), Frozen(0x26, 0x73, 0x92)
+    };
+
+    /// <summary>How strongly a range is tinted inside its outline.</summary>
+    public const double RangeTint = 0.1;
+
     // Results and the debugger
     public const double SmallFontSize = 11;
     public const double CardRowHeight = 17;

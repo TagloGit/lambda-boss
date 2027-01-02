@@ -349,7 +349,8 @@ internal sealed class FormulaBarTextCommands
                     }
 
                     _overlay.SetStatus(decision.Message);
-                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
+                    // The formula is whole; what was typed after its Enter goes. Said behind that message.
+                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop(LambdaBoss.FormulaBar.Undo.GateKeeper.Refused);
                     return null;
                 case ChainCommitKind.Transpiled:
                     Logger.Info("FormulaBar: chained text transpiled on Enter");

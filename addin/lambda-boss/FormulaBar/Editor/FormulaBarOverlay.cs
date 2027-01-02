@@ -22,7 +22,11 @@ internal sealed record SourceCell(string Workbook, string Sheet, string Address)
 }
 
 /// <summary>An edit to write: the text, its cell, the key that ended it, and whether the text is still the cell's own.</summary>
-internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey Finish, bool Unchanged);
+internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey Finish, bool Unchanged)
+{
+    /// <summary>The cells Ctrl+Enter fills (an Excel Range), noted as the commit begins: another workbook can come in front.</summary>
+    public object? Fill { get; init; }
+}
 
 /// <summary>
 ///     The formula bar POC's editor surface (spec 0023, #543; features #1, #11, #19, #22): an
@@ -93,6 +97,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _openingFlag;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
+    private static volatile bool _committingFlag;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -429,8 +434,8 @@ internal sealed class FormulaBarOverlay : Window
     public static bool EditingAnyThread => _openingFlag || (_editingFlag && _lastOpening?.IsGivenUp != true);
 
     /// <summary>
-    ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. Keys typed
-    ///     until it has run are the overlay's already; else a fast typist's second key starts Excel's own edit.
+    ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. A click on
+    ///     the sheet until then is the editor's, not Excel's (<see cref="KeyGate.KeepClick" />).
     /// </summary>
     public static void Opening(Opening? opening = null)
     {
@@ -463,6 +468,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: the overlay's window handle, or zero (for detaching it at shutdown).</summary>
     public static IntPtr HandleAnyThread => new(Interlocked.Read(ref _handleFlag));
+
+    /// <summary>Any thread: the formula is on its way into the cell; Excel may be in its own edit.</summary>
+    public static bool CommittingAnyThread => _committingFlag;
 
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
@@ -569,6 +577,7 @@ internal sealed class FormulaBarOverlay : Window
             Editor.Document.UndoStack.ClearAll();
         }
 
+        Editor.TextArea.ClearSelection();
         Editor.CaretOffset = 0;
         Editor.ScrollToHome();
         // At once: waiting for the next look at the bar would show the last cell's formula on this one.
@@ -614,6 +623,10 @@ internal sealed class FormulaBarOverlay : Window
         {
             Editor.Document.Text = initialText;
             Editor.Document.UndoStack.ClearAll(); // Ctrl+Z mustn't bring the old formula back
+            // A selection left from before shrinks to nothing but still counts as one, and the next
+            // character typed would go in behind the caret.
+            Editor.TextArea.ClearSelection();
+            Pointing?.BeginTyped();
         }
 
         Assist.KeyTrace.Step("text set");
@@ -693,6 +706,7 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitFailed(string message)
     {
         _committing = false;
+        UpdateFlags();
         SetStatus(message);
         Activate();
         Keyboard.Focus(Editor.TextArea);
@@ -719,6 +733,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!IsEditing || _committing)
             return;
+        Pointing?.Settle(); // a key pressed before this click comes first
         if (PointingOverride?.Invoke(reference) == true)
         {
             _refocusWhenMouseUp = true;
@@ -726,19 +741,103 @@ internal sealed class FormulaBarOverlay : Window
             return;
         }
 
-        var result = PointingText.Insert(Editor.Text, Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength,
-            _pointed, reference);
-        Editor.Document.Text = result.Text;
+        // An edit of the reference only, so undo, folds and the scroll position survive. Moving on
+        // from a pointed reference is one undo step with it.
+        var text = Editor.Text;
+        var result = PointingText.Insert(text, Editor.CaretOffset, Editor.SelectionStart, Editor.SelectionLength, _pointed, reference);
+        var replaced = text.Length + reference.Length - result.Text.Length;
+        var undo = Editor.Document.UndoStack;
+        var again = PointedIsLive;
+        if (again)
+            undo.StartContinuedUndoGroup();
+        else
+            undo.StartUndoGroup();
+        try
+        {
+            Editor.Document.Replace(result.Inserted.Start, replaced, reference);
+        }
+        finally
+        {
+            undo.EndUndoGroup();
+        }
+
+        _pointed = result.Inserted;
         Editor.Select(result.Caret, 0);
         Editor.CaretOffset = result.Caret;
-        _pointed = result.Inserted;
+        Editor.TextArea.Caret.BringCaretToView();
+        Pointing?.OnPointed();
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
+    }
+
+    /// <summary>Arrow keys, F2 and F4 (<see cref="OnSheet.GridPointing" />).</summary>
+    internal OnSheet.GridPointing? Pointing { get; set; }
+
+    /// <summary>The caret is right after the reference last pointed at: the next one replaces it.</summary>
+    internal bool PointedIsLive =>
+        _pointed is { } p && Editor.SelectionLength == 0 && Editor.CaretOffset == p.End && p.End <= Editor.Document.TextLength
+        && Editor.Document.GetText(p.Start, p.Text.Length) == p.Text;
+
+    /// <summary>Where the reference being pointed at starts, or -1.</summary>
+    internal int PointedStart => PointedIsLive ? _pointed!.Start : -1;
+
+    internal string? PointedText => _pointed?.Text;
+
+    /// <summary>
+    ///     A reference that took its time goes where it belongs, before what was typed since. The next
+    ///     arrow or F4 still finds the one last pointed at: this one, or one clicked meanwhile.
+    /// </summary>
+    internal void InsertLateReference(int start, int length, string reference)
+    {
+        var later = _pointed is { } p && p.Start >= start + length ? p : null;
+        Editor.Document.Replace(start, length, reference);
+        _pointed = later is null ? new PointedReference(start, reference) : later with { Start = later.Start + reference.Length - length };
+    }
+
+    /// <summary>The reference last pointed at is text like any other from now on.</summary>
+    internal void ForgetPointed() => _pointed = null;
+
+    /// <summary>
+    ///     A colon was typed right after a pointed cell: the next pointing makes a range from that cell,
+    ///     replacing both. False when that isn't so.
+    /// </summary>
+    internal bool TakeColon()
+    {
+        if (_pointed is not { } p || Editor.SelectionLength > 0 || Editor.CaretOffset != p.End + 1
+            || Editor.Document.GetText(p.Start, p.Text.Length + 1) != p.Text + ":"
+            || p.Text.IndexOfAny(new[] { ':', ',', '#', '[' }) >= 0)
+            return false;
+        _pointed = p with { Text = p.Text + ":" };
+        return true;
+    }
+
+    /// <summary>Enters the formula, then makes the move that asked for it.</summary>
+    internal void CommitThenMove()
+    {
+        if (!KeyGate.KeepsMove())
+            Commit(FinishKey.Pointed);
+    }
+
+    /// <summary>
+    ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut
+    ///     acts on the formula and never on the cells.
+    /// </summary>
+    public void ForwardPress(int virtualKey)
+    {
+        if (!IsEditing)
+            return;
+        Activate();
+        Keyboard.Focus(Editor.TextArea);
+        if (PresentationSource.FromVisual(Editor.TextArea) is { } source)
+            InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount,
+                KeyInterop.KeyFromVirtualKey(virtualKey)) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
     }
 
     /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>
     public void FinishPointing()
     {
+        if (_committing)
+            return;
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
@@ -753,6 +852,7 @@ internal sealed class FormulaBarOverlay : Window
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+        Pointing?.Settle();
         switch (key)
         {
             case ForwardedKey.Text when !string.IsNullOrEmpty(text):
@@ -791,7 +891,7 @@ internal sealed class FormulaBarOverlay : Window
 
     private void Commit(FinishKey finish)
     {
-        if (_committing || Source is null)
+        if (_committing || Source is null || Pointing?.KeepsWaiting(finish) == true)
             return;
         _finish = finish;
         CommitStarting?.Invoke(this, EventArgs.Empty);
@@ -804,6 +904,8 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         _committing = true;
+        _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
+        UpdateFlags();
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
         KeyGate.Hold();
@@ -811,6 +913,9 @@ internal sealed class FormulaBarOverlay : Window
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
     }
+
+    /// <summary>The reference an Enter waited for is in: commit now.</summary>
+    internal void FinishWaitingCommit(FinishKey finish) => Commit(finish);
 
     private void Cancel()
     {
@@ -1138,6 +1243,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
+        _committingFlag = IsEditing && _committing;
         // Hidden for a cell that is Excel's, or for Excel's own edit, it can still open: the key hook sees for
         // itself that the edit is over.
         _canTakeKeysFlag = !IsEditing && Source is not null && _barThere;
