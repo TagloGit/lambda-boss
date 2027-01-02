@@ -130,6 +130,7 @@ public static class NamesCommand
     [ExcelCommand]
     public static void NameTheSelection()
     {
+        var turn = 0;
         try
         {
             if (!Enabled)
@@ -140,6 +141,7 @@ public static class NamesCommand
             }
 
             var app = (Excel.Application)ExcelDnaUtil.Application;
+            turn = ShowLambdaPopupCommand.HoldKeys(new IntPtr(app.Hwnd));
             object selected = app.Selection;
             if (selected is not Excel.Range range)
             {
@@ -167,6 +169,10 @@ public static class NamesCommand
         catch (Exception ex)
         {
             Logger.Error("Names.NameTheSelection", ex);
+        }
+        finally
+        {
+            ShowLambdaPopupCommand.KeysOver(turn);
         }
     }
 

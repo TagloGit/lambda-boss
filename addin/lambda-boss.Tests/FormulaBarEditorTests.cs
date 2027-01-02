@@ -53,6 +53,7 @@ public class FormulaBarColoringTests
     [Fact]
     public void Whole_columns_and_structured_references_are_references()
     {
+        Assert.Equal(FormulaSpanKind.Reference, KindOf("=SUM(A:.C)", "C"));
         const string f = "=SUM(A:C)+SUM(Table1[Amount])";
         Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "A"));
         Assert.Equal(FormulaSpanKind.Reference, KindOf(f, "C"));

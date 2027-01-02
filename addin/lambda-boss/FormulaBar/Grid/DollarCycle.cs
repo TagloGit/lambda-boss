@@ -62,15 +62,15 @@ internal static class DollarCycle
                 continue;
             }
 
-            var colon = r.Address.IndexOf(':');
-            if (colon < 0)
+            var end = r.Address.IndexOfAny(new[] { '.', ':' });
+            if (end < 0)
             {
                 yield return new Atom(r.AddressStart, r.End, r.Kind); // with its #
                 continue;
             }
 
-            yield return new Atom(r.AddressStart, r.AddressStart + colon, r.Kind);
-            yield return new Atom(r.AddressStart + colon + 1, r.End, r.Kind);
+            yield return new Atom(r.AddressStart, r.AddressStart + end, r.Kind);
+            yield return new Atom(r.AddressStart + end + ReferenceScan.RangeAt(r.Address, end), r.End, r.Kind);
         }
     }
 
@@ -94,7 +94,11 @@ internal static class DollarCycle
         if (kind != SheetRefKind.Cells)
         {
             var fix = kind == SheetRefKind.Columns ? column : row;
-            return fix ? "$" + plain.Replace(":", ":$") : plain;
+            if (!fix)
+                return plain;
+            var second = plain.IndexOfAny(new[] { '.', ':' });
+            second += ReferenceScan.RangeAt(plain, second);
+            return "$" + plain.Substring(0, second) + "$" + plain.Substring(second);
         }
 
         var digits = plain.IndexOfAny("0123456789".ToCharArray());

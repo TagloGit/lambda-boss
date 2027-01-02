@@ -4,7 +4,11 @@ namespace LambdaBoss;
 
 public record LetBinding(string Name, string RhsText, bool IsCalculation);
 
-public record ParsedLet(IReadOnlyList<LetBinding> Bindings, string Body);
+public record ParsedLet(IReadOnlyList<LetBinding> Bindings, string Body)
+{
+    /// <summary>What follows the LET's closing bracket, as in <c>=LET(…)+1</c>. It is in neither the bindings nor the body.</summary>
+    public string Trailing { get; init; } = "";
+}
 
 /// <summary>
 ///     Parses an Excel <c>=LET(name1, expr1, ..., body)</c> formula into its
@@ -68,7 +72,7 @@ public static class LetParser
         }
 
         var body = args[^1].Trim();
-        return new ParsedLet(bindings, body);
+        return new ParsedLet(bindings, body) { Trailing = formula[(closeParen + 1)..].Trim() };
     }
 
     /// <summary>
@@ -250,5 +254,17 @@ public static class LetParser
 
         parts.Add(text[start..]);
         return parts;
+    }
+
+    /// <summary>
+    ///     <see cref="ParsedLet.Trailing" /> exactly as written, for putting back after a rebuilt LET.
+    ///     The space in front counts: <c>LET(…) B:B</c> is an intersection, and <c>LET(…)(5)</c> is a call.
+    /// </summary>
+    internal static string TextAfterLet(string formula)
+    {
+        var match = LetPrefix.Match(formula);
+        if (!match.Success) return "";
+        var close = FindMatchingClose(formula, match.Index + match.Length - 1);
+        return close < 0 ? "" : formula[(close + 1)..].TrimEnd();
     }
 }

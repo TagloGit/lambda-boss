@@ -47,9 +47,19 @@ internal static class ConvertLetToLambdaCommand
                 return;
             }
 
+            if (LetToLambdaBuilder.Refusal(parsed) is { } refusal)
+            {
+                ShowError(refusal);
+                return;
+            }
+
             var existingNames = GetExistingNames(workbook);
             var excelHwnd = new IntPtr(app.Hwnd);
             var stateStep = Labs.IsOn(Labs.State) ? StateStepParser.TryParse(parsed) : null;
+            Func<string, string?> refersToOf = name => existingNames.TryGetValue(name, out string? refersTo) ? refersTo : null;
+            var edited = UI.Theming.Theme.Options.On && stateStep == null
+                ? LambdaEdits.For((string)activeCell!.Address[External: true], parsed, refersToOf)
+                : null;
             dynamic? sheet = stateStep == null ? null : activeCell!.Worksheet;
 
             ShowLambdaPopupCommand.InvokeOnWindowThread(dispatcher =>
@@ -61,8 +71,9 @@ internal static class ConvertLetToLambdaCommand
                 {
                     var window = new LetToLambdaWindow(
                         parsed,
-                        name => existingNames.TryGetValue(name, out string? refersTo) ? refersTo : null,
-                        stateStep);
+                        refersToOf,
+                        stateStep,
+                        edited);
 
                     var wpfHwnd = new WindowInteropHelper(window).EnsureHandle();
                     WindowPositioner.CenterOnExcel(excelHwnd, wpfHwnd);
@@ -150,6 +161,7 @@ internal static class ConvertLetToLambdaCommand
     {
         try
         {
+            ShowLambdaPopupCommand.KeysBeforeMessage();
             MessageBox.Show(message, "Lambda Boss", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch

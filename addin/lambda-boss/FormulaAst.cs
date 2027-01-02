@@ -65,6 +65,9 @@ internal sealed class FormulaToken
 
     public FormulaTokenType Type { get; }
 
+    /// <summary>The range operator: <c>:</c>, or a trimmed one (<c>:.</c>, <c>.:</c>, <c>.:.</c>).</summary>
+    public bool IsRange => Type == FormulaTokenType.Operator && Text is ":" or ":." or ".:" or ".:.";
+
     /// <summary>Whitespace immediately preceding <see cref="Text" /> in the source.</summary>
     public string Lead { get; }
 
@@ -205,7 +208,10 @@ internal sealed class BinaryNode : FormulaNode
 
     public FormulaNode Left { get; }
 
-    /// <summary>The operator symbol — e.g. <c>+</c>, <c>&lt;=</c>, <c>:</c>, or a single space for intersection.</summary>
+    /// <summary>
+    ///     The operator symbol — e.g. <c>+</c>, <c>&lt;=</c>, <c>:</c>, or a single space for intersection.
+    ///     A trimmed range (<c>A1:.B9</c>) is <c>:</c> too; its dots are in <see cref="OperatorToken" />.
+    /// </summary>
     public string Operator { get; }
 
     /// <summary>The operator's token, or <c>null</c> for the space-as-operator intersection.</summary>

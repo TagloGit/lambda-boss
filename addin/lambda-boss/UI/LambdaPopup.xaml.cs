@@ -31,6 +31,8 @@ public partial class LambdaPopup
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewTextInput += OnPreviewTextInput;
         foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
+            DoubleClick.Attach(list, RunRow);
+        foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
         {
             _classicRows[list] = list.ItemTemplate;
             list.SelectionChanged += (_, _) => ShowDetail();
@@ -252,7 +254,7 @@ public partial class LambdaPopup
 
     private static Size PopupSize(LookLayout layout) => layout switch
     {
-        LookLayout.Form or LookLayout.Script => new Size(680, 470),
+        LookLayout.Form or LookLayout.Script => new Size(680, 520),
         LookLayout.Panes => new Size(600, 600),
         LookLayout.Side => new Size(460, 700),
         _ => new Size(640, 480)
@@ -274,7 +276,7 @@ public partial class LambdaPopup
         foreach (var list in _classicRows.Keys)
             list.BorderThickness = new Thickness(layout is LookLayout.Minimal or LookLayout.Side ? 0 : 1);
         StatusText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
-        DetailText.Visibility = layout is LookLayout.Minimal or LookLayout.Side ? Visibility.Visible : Visibility.Collapsed;
+        DetailText.Visibility = layout is not (LookLayout.Classic or LookLayout.Panes) ? Visibility.Visible : Visibility.Collapsed;
         ShowDetail();
     }
 
@@ -319,6 +321,9 @@ public partial class LambdaPopup
             return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : -1;
+        // A command keeps its number when pins or the order move it. Classic shows no numbers, so there it is the row.
+        if (row >= 0 && !Theme.Options.Look.IsClassic && _mode == PopupMode.Commands)
+            row = ActiveList.Items.OfType<SlashCommand>().ToList().FindIndex(c => c.AltKey == Ui.AltKey(row));
         if (row < 0 || row >= ActiveList.Items.Count)
             return false;
         ActiveList.SelectedIndex = row;
@@ -411,6 +416,11 @@ public partial class LambdaPopup
                 e.Handled = true;
                 break;
 
+            // Held from the row before, it would run on through the prefix and the load.
+            case Key.Enter when Theme.Options.On && RowKeys.IsHeld():
+                e.Handled = true;
+                break;
+
             case Key.Enter:
                 if (_mode == PopupMode.Commands)
                     ExecuteSelectedCommand();
@@ -447,6 +457,10 @@ public partial class LambdaPopup
     {
         switch (e.Key)
         {
+            case Key.Enter when Theme.Options.On && RowKeys.IsHeld():
+                e.Handled = true;
+                break;
+
             case Key.Enter:
                 ConfirmLoad();
                 e.Handled = true;
@@ -520,6 +534,16 @@ public partial class LambdaPopup
         SearchBox.Focus();
     }
 
+    /// <summary>From the commands to the LAMBDAs with what was typed, which no command is called.</summary>
+    private void SearchFor(string words)
+    {
+        _nav.Set(PopupMode.Search);
+        SearchBox.Text = words;
+        SearchBox.CaretIndex = words.Length;
+        SwitchMode(PopupMode.Search);
+        SearchBox.Focus();
+    }
+
     /// <summary>The Library command: the library view, as the popup opened before spec 0017.</summary>
     private void ShowLibraries()
     {
@@ -577,6 +601,9 @@ public partial class LambdaPopup
                 found = rawQuery.TrimStart('/').Length > 0
                     ? CommandOrder.MarkPins(found, Settings.Current.PinnedCommands)
                     : CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, CommandUse.Read());
+            if (Theme.Options.On && rawQuery.TrimStart('/').Trim() is { Length: > 1 } words)
+                found = found.Append(new SlashCommand($"Search LAMBDAs for \u201c{words}\u201d",
+                    "Look for it in the libraries", () => SearchFor(words)) { IsSearch = true }).ToList();
             CommandsList.ItemsSource = found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
@@ -675,7 +702,7 @@ public partial class LambdaPopup
 
     private void BeginLoad(bool fromSearchBox)
     {
-        string? defaultPrefix = null;
+        string? defaultPrefix = null, loadedPrefix = null;
         _exactLibrary = null;
 
         // Typed a library's name or prefix and pressed Enter in the box: load that
@@ -684,30 +711,39 @@ public partial class LambdaPopup
             && ExactLibraryMatch.Find(_allLibraries, SearchBox.Text) is { } exact)
         {
             _exactLibrary = exact;
-            ShowPrefixPrompt(exact.DefaultPrefix);
+            ShowPrefixPrompt(exact.DefaultPrefix, exact.LoadedPrefix);
             return;
         }
 
         if (_mode == PopupMode.Library && LibraryList.SelectedItem is LibraryDisplayItem libItem)
         {
             defaultPrefix = libItem.DefaultPrefix;
+            loadedPrefix = libItem.LoadedPrefix;
         }
         else if (_mode == PopupMode.Search && LambdaList.SelectedItem is LambdaDisplayItem lambdaItem)
         {
             defaultPrefix = lambdaItem.LibraryInfo.DefaultPrefix;
+            var from = lambdaItem.LibraryInfo;
+            loadedPrefix = _allLibraries.FirstOrDefault(l => l.FolderName == from.FolderName && l.IsLocal == from.IsLocal
+                && (l.IsLocal ? l.LocalSourceConfig?.Path == from.LocalSourceConfig?.Path : l.RepoConfig?.Url == from.RepoConfig?.Url))?.LoadedPrefix;
         }
 
         if (defaultPrefix == null)
             return;
 
-        ShowPrefixPrompt(defaultPrefix);
+        ShowPrefixPrompt(defaultPrefix, loadedPrefix);
     }
 
-    private void ShowPrefixPrompt(string defaultPrefix)
+    private void ShowPrefixPrompt(string defaultPrefix, string? loadedPrefix)
     {
         _prefixPromptActive = true;
         PrefixPanel.Visibility = Visibility.Visible;
-        PrefixBox.Text = defaultPrefix;
+        // The workbook's own copy is brought up to date, rather than a second one put beside it.
+        PrefixBox.Text = Theme.Options.On && loadedPrefix != null ? loadedPrefix
+            : Theme.Options.On && (Settings.Current.LoadPrefix == "none"
+                                              || (Settings.Current.LoadPrefix == "last" && Settings.Current.LastLoadBare))
+            ? ""
+            : defaultPrefix;
         PrefixBox.Focus();
         PrefixBox.SelectAll();
         StatusText.Text = "Enter to confirm · Escape to cancel";
@@ -744,14 +780,30 @@ public partial class LambdaPopup
             request = info.IsLocal
                 ? new LibraryLoadRequest(info.LocalSourceConfig!, info.FolderName, prefix, info.DisplayName)
                 : new LibraryLoadRequest(info.RepoConfig, info.FolderName, prefix, info.DisplayName);
+            request.Lambda = lambdaItem.Name;
         }
 
         if (request == null)
             return;
 
+        if (Theme.Options.On && Settings.Current.LastLoadBare != (prefix.Length == 0))
+        {
+            Settings.Current.LastLoadBare = prefix.Length == 0;
+            Settings.Current.Save();
+        }
+
         HidePrefixPrompt();
         LibraryLoadRequested?.Invoke(this, request);
         Hide();
+    }
+
+    /// <summary>What Enter does on the chosen row.</summary>
+    private void RunRow()
+    {
+        if (_mode == PopupMode.Commands)
+            ExecuteSelectedCommand();
+        else
+            BeginLoad(fromSearchBox: false);
     }
 
     private void ExecuteSelectedCommand()
@@ -759,7 +811,7 @@ public partial class LambdaPopup
         if (CommandsList.SelectedItem is not SlashCommand cmd)
             return;
         // Next look is pressed over and over to try them, which says nothing about what is used.
-        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
+        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook && !cmd.IsSearch)
             CommandUse.Add(cmd.Name);
 
         cmd.Invoke();
@@ -769,7 +821,7 @@ public partial class LambdaPopup
     private bool TogglePin(KeyEventArgs e)
     {
         if (!Theme.Options.On || e.Key != Key.P || Keyboard.Modifiers != ModifierKeys.Control
-            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand chosen)
+            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand { IsSearch: false } chosen)
             return false;
         Settings.Current.PinnedCommands = CommandOrder.TogglePin(Settings.Current.PinnedCommands, chosen.Name);
         Settings.Current.Save();
@@ -794,11 +846,7 @@ public partial class LambdaPopup
         new SlashCommand(
             "LET to LAMBDA",
             "Convert the active =LET(...) cell into a named LAMBDA",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => ConvertLetToLambdaCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, ConvertLetToLambdaCommand.Run)),
         new SlashCommand(
             "Edit Lambda",
             "Expand the active LAMBDA call back to =LET(...)",
@@ -821,35 +869,19 @@ public partial class LambdaPopup
         new SlashCommand(
             "Gather",
             "Roll up the active cell's precedents into a single =LET(...)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => GatherCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, GatherCommand.Run)),
         new SlashCommand(
             "Refactor",
             "Rewrite the active cell's formula as a tidy =LET(...) with one binding per ref",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RefactorCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RefactorCommand.Run)),
         new SlashCommand(
             "Unnest",
             "Explode the active cell's nested formula into a =LET(...) with one named step per call",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => UnnestCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, UnnestCommand.Run)),
         new SlashCommand(
             "State",
             "State engine on the active cell: add, rename or remove a variable; fold or unfold; inline or named. An empty cell gets a new one",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => StateStepCommand.Run());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, StateStepCommand.Run),
             () => Labs.IsOn(Labs.State)),
         new SlashCommand(
             PopupCommands.Debug,
@@ -872,29 +904,17 @@ public partial class LambdaPopup
         new SlashCommand(
             PopupCommands.Name,
             "Name the selection: a spill as =A1#, a Table column as =Table[Column] (Ctrl+Shift+N)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => NamesCommand.NameTheSelection());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, NamesCommand.NameTheSelection),
             () => Labs.IsOn(Labs.Names), "Ctrl+Shift+N"),
         new SlashCommand(
             PopupCommands.Rename,
             "Rename the name at hand: a name covering the cell, its LET names, the names it reads (Ctrl+Shift+R)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.RenameAtHand());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RenameCommand.RenameAtHand),
             () => Labs.IsOn(Labs.Names), "Ctrl+Shift+R"),
         new SlashCommand(
             PopupCommands.Names,
             "Every name in a list: type to filter, Enter renames, Alt+N opens Excel's Name Manager (Ctrl+F3)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.ShowNames());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RenameCommand.ShowNames),
             () => Labs.IsOn(Labs.Names), "Ctrl+F3"),
         new SlashCommand(
             PopupCommands.NamesUndo,
@@ -954,6 +974,9 @@ public sealed class LibraryLoadRequest
     public string LibraryName { get; }
     public string Prefix { get; }
     public string DisplayName { get; }
+
+    /// <summary>The LAMBDA that was picked, when it wasn't the library.</summary>
+    public string? Lambda { get; set; }
 
     /// <summary>
     ///     Whether this request is for a local directory source.

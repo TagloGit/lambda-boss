@@ -24,6 +24,15 @@ public class CommandOrderTests
         Assert.Equal(expected, Order(order, pinned, use));
 
     [Fact]
+    public void ACommandKeepsItsNumberWhereverItIsPut()
+    {
+        static string Keys(string order, string pinned) => string.Join(" ", CommandOrder.Arrange(Commands, order, pinned, "Name=4")
+            .OrderBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name + c.AltKey));
+        Assert.Equal("GatherAlt+3 ImportAlt+1 NameAlt+4 StateAlt+2", Keys("listed", ""));
+        Assert.Equal(Keys("listed", ""), Keys("used", "State"));
+    }
+
+    [Fact]
     public void CountsEachRunAndPutsItFirst() =>
         Assert.Equal("Gather=2;State=1", CommandOrder.Used(CommandOrder.Used(CommandOrder.Used("", "Gather"), "State"), "Gather"));
 
