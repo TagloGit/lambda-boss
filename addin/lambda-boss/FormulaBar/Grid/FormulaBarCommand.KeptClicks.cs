@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 
 using ExcelDna.Integration;
@@ -121,7 +120,7 @@ internal static partial class FormulaBarCommand
     {
         if (click.Over)
             return;
-        if (!click.Released && !FormulaBarMouseHook.PrimaryButtonDown() && IsMouseWaiting)
+        if (!click.Released && !FormulaBarMouseHook.PrimaryButtonDown() && FormulaBarMouseHook.IsMouseWaiting)
         {
             click.Asked = false; // the end of a quick drag is still behind this macro: look again after it
             return;
@@ -158,14 +157,6 @@ internal static partial class FormulaBarCommand
             KeyGate.Release();
     }
 
-    /// <summary>A move or the button coming up is still to be read: the pointer's last place isn't known yet.</summary>
-    private static bool IsMouseWaiting => (GetQueueStatus(QsMouse) >> 16 & QsMouse) != 0;
-
-    private const uint QsMouse = 0x0006; // moves and buttons
-
-    [DllImport("user32.dll")]
-    private static extern uint GetQueueStatus(uint flags);
-
     private static bool PointWith(KeptClick click)
     {
         if (click.Kind == PointerPhase.RightDown)
@@ -174,7 +165,7 @@ internal static partial class FormulaBarCommand
             return false;
         if (_dragging && click.To != (click.X, click.Y))
             DragTo(click.To.X, click.To.Y);
-        if (click.Released || (!FormulaBarMouseHook.PrimaryButtonDown() && !IsMouseWaiting))
+        if (click.Released || (!FormulaBarMouseHook.PrimaryButtonDown() && !FormulaBarMouseHook.IsMouseWaiting))
         {
             EndDrag();
             Post(o => o.FinishPointing());

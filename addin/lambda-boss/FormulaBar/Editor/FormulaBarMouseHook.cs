@@ -116,7 +116,7 @@ internal static class FormulaBarMouseHook
                             break;
                         }
                         case WmMouseMove when _dragging:
-                            if (!PrimaryButtonDown())
+                            if (!PrimaryButtonDown() && !IsMouseWaiting)
                             {
                                 // The button came up somewhere we didn't see (over another window).
                                 _dragging = false;
@@ -150,6 +150,17 @@ internal static class FormulaBarMouseHook
 
         return FormulaBarNative.CallNextHookEx(_hook, code, wParam, lParam);
     }
+
+    /// <summary>
+    ///     A move or a button message waits for this thread. When Excel is slow the button can be up
+    ///     already while the end of the drag is still in the queue: it ends there, not here.
+    /// </summary>
+    internal static bool IsMouseWaiting => (GetQueueStatus(QsMouse) >> 16 & QsMouse) != 0;
+
+    private const uint QsMouse = 0x0006; // moves and buttons
+
+    [DllImport("user32.dll")]
+    private static extern uint GetQueueStatus(uint flags);
 
     internal static bool PrimaryButtonDown()
     {

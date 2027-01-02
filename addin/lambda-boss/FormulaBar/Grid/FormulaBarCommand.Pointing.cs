@@ -584,7 +584,7 @@ internal static partial class FormulaBarCommand
             }
             else if (!FormulaBarMouseHook.PrimaryButtonDown())
             {
-                if (IsMouseWaiting)
+                if (FormulaBarMouseHook.IsMouseWaiting)
                     return; // the hook is about to hear where
                 EndDrag(); // it came up where no one told us
                 Post(o => o.FinishPointing());
