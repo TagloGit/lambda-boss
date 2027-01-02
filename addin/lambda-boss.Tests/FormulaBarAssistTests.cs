@@ -175,6 +175,12 @@ public class FormulaBarAssistTests
     }
 
     [Fact]
+    public void Ghosts_AfterATrimmedRangesDot_IsNotAChain()
+    {
+        Assert.Equal(Ghosted("=A1:INDEX(").Replace(":", ":."), Ghosted("=A1:.INDEX("));
+    }
+
+    [Fact]
     public void Ghosts_DottedNativeName_IsNotAChain()
     {
         // Its own arguments, not a piped MATH's.

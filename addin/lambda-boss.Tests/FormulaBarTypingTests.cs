@@ -58,6 +58,7 @@ public class FormulaBarTypingTests
     [InlineData("=Sales[@|")]
     [InlineData("='My|")]
     [InlineData("=LET(a, 1, FIL|")]
+    [InlineData("=SUM(A1:.IND|")]
     public void List_Opens(string marked) => Assert.True(Opens(marked));
 
     [Theory]
@@ -72,6 +73,10 @@ public class FormulaBarTypingTests
     [InlineData("=REDUCE(0, A1:A3, LAMBDA(a, su|")]
     [InlineData("=Sheet1!A|")]
     [InlineData("=A:A|")]
+    [InlineData("=SUM(A.:C|")]
+    [InlineData("=SUM(A:.C|")]
+    [InlineData("=SUM(A.:.C|")]
+    [InlineData("=SUM(A1:.B|")]
     [InlineData("=SUM(A1:B|")]
     [InlineData("=#N|")]
     [InlineData("=SU|M(1)")]               // inside a word

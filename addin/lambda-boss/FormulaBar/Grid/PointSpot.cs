@@ -42,6 +42,8 @@ internal static class PointSpots
         if (offset == 0)
             return PointSpot.Inside; // before the =
         var previous = text[offset - 1];
+        if (offset > 1 && previous == '.' && text[offset - 2] == ':')
+            return PointSpot.Open; // A1:.
         return char.IsWhiteSpace(previous) || Before.IndexOf(previous) >= 0 ? PointSpot.Open : PointSpot.Finished;
     }
 
@@ -52,7 +54,7 @@ internal static class PointSpots
     public static bool NameIsOpen(string text, int caret)
     {
         var start = caret;
-        while (start > 0 && ReferenceScan.IsNameChar(text[start - 1]))
+        while (start > 0 && ReferenceScan.IsNameChar(text[start - 1]) && !ReferenceScan.IsTrimDot(text, start - 1))
             start--;
         return start < caret && (char.IsLetter(text[start]) || text[start] == '_')
                              && !(ReferenceScan.CellAt(text, start) is { } length && start + length == caret);
