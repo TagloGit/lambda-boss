@@ -735,21 +735,6 @@ public class OpeningTests
     }
 
     [Fact]
-    public void TellsHowLongTheOverlayTook()
-    {
-        var clock = 1000.0;
-        var opening = new Opening(() => 0, () => clock);
-        Assert.Equal("its turn never, goes for the keyboard never, has it never", opening.Times);
-        clock += 2.5;
-        opening.Start();
-        clock += 30;
-        opening.TakeKeyboard();
-        clock += 10;
-        opening.Opened();
-        Assert.Equal("its turn after 2.5 ms, goes for the keyboard after 32.5 ms, has it after 42.5 ms", opening.Times);
-    }
-
-    [Fact]
     public void ExcelBusy_DoesntCount()
     {
         var now = 0;

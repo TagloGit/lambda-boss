@@ -671,8 +671,6 @@ internal static partial class FormulaBarCommand
 
     // ------------------------------------------------------------ keys and mouse (main thread, inside the hooks)
 
-    private static int _openings;
-
     private static bool OnOverlayKey(OverlayKey key)
     {
         if (key == OverlayKey.Options)
@@ -686,10 +684,7 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
-        var awakeAgo = FormulaBarOverlay.AwakeAgoAnyThread;
-        var reading = System.Diagnostics.Stopwatch.StartNew();
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
-        reading.Stop();
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
         if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
@@ -730,9 +725,6 @@ internal static partial class FormulaBarCommand
         KeyGate.ReleaseOnce(() => opening.IsSettled, release =>
         {
             FormulaBarOverlay.Opened();
-            // The figures for when to leave an edit to Excel.
-            KeyGate.Log(FormattableString.Invariant(
-                $"FormulaBar: opening {++_openings} ({key}, {(opening.IsOpen ? "open" : "given up")}): editor's thread last ran {awakeAgo} ms before, cell read in {reading.Elapsed.TotalMilliseconds:0.0} ms, {opening.Times}"));
             if (opening.IsOpen)
             {
                 Post(_ => release());
@@ -772,7 +764,7 @@ internal static partial class FormulaBarCommand
         if (key == ForwardedKey.Press)
             o.ForwardPress(vk);
         else
-            o.ForwardKey(key, text);
+            o.ForwardKey(key, text, vk);
     });
 
     /// <summary>
@@ -967,9 +959,6 @@ internal static partial class FormulaBarCommand
     private static IntPtr? OtherWorkbookInFront(dynamic cell)
     {
         var front = FormulaBarNative.GetForegroundWindow();
-        // The overlay goes along to another workbook, to point there. Gone there after Enter, the user stays.
-        if (front == FormulaBarOverlay.HandleAnyThread && KeyGate.HasLeftSinceEnter)
-            front = FormulaBarNative.RootOwnerOf(front);
         if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
             return null;
         List<IntPtr> own = WindowsOf(cell);
@@ -1045,8 +1034,6 @@ internal static partial class FormulaBarCommand
         var front = FormulaBarNative.GetForegroundWindow();
         if (!KeyGate.IsOurs(front) || FormulaBarNative.RootOwnerOf(front) == window)
             ExcelEditCommit.FocusGrid(window);
-        else if (front == FormulaBarOverlay.HandleAnyThread)
-            ExcelEditCommit.FocusGrid(FormulaBarNative.RootOwnerOf(front)); // where the user went: on a formula there, the overlay would keep the keyboard
         return new CommitEnd.Written(window, stays ? request with { Finish = FinishKey.None } : request, () =>
         {
             if (tell && writes)
@@ -1065,7 +1052,7 @@ internal static partial class FormulaBarCommand
     private static void AfterCommit(IntPtr window, CommitRequest request)
     {
         Post(o => o.CommitSucceeded());
-        KeyGate.LeadOn(window);
+        KeyGate.LeadTo(window);
         void Arrive()
         {
             if (request.Finish == FinishKey.Pointed)
@@ -1222,13 +1209,10 @@ internal static partial class FormulaBarCommand
             {
                 if (_wrongCell != source && ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
                 {
+                    SelectIfMoved(cell, source);
                     if (OtherWorkbookInFront(cell) is null) // else the user has gone there, and stays
-                    {
-                        SelectIfMoved(cell, source);
                         ExcelEditCommit.FocusGrid(OwnWindow(cell, out bool _));
-                    }
-
-                    KeyGate.LeadOn(_editWindow);
+                    KeyGate.LeadTo(_editWindow);
                 }
 
                 ReadActiveCell();
@@ -1430,7 +1414,7 @@ internal static partial class FormulaBarCommand
             CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
-                if (ActiveSource(source) is var active && active != source)
+                if (ActiveSource() is var active && active != source)
                 {
                     Logger.Info($"FormulaBar: the edit opened on {source}, but the active cell is {active}: left");
                     _wrongCell = source;
@@ -1524,16 +1508,13 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The active cell; null when there is none.</summary>
-    /// <param name="of">With another workbook in front by now, the active cell in this one's.</param>
-    private static SourceCell? ActiveSource(SourceCell? of = null)
+    private static SourceCell? ActiveSource()
     {
-        object? cell = null, sheet = null, book = null, window = null;
+        object? cell = null, sheet = null, book = null;
         try
         {
             dynamic app = _app!;
-            if (of is not null && (string?)app.ActiveWorkbook?.Name != of.Workbook)
-                window = (object)app.Workbooks[of.Workbook].Windows[1];
-            cell = window is null ? (object?)app.ActiveCell : (object?)((dynamic)window).ActiveCell;
+            cell = (object?)app.ActiveCell;
             if (cell is null)
                 return null;
             sheet = (object)((dynamic)cell).Worksheet;
@@ -1542,7 +1523,6 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
-            HiddenSheetEvaluator.Release(window);
             HiddenSheetEvaluator.Release(book);
             HiddenSheetEvaluator.Release(sheet);
             HiddenSheetEvaluator.Release(cell);

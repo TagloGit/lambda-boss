@@ -175,11 +175,9 @@ internal static class ExcelEditCommit
             clipboard.Borrow(job.Text); // busy: there is time until Excel's edit is open
         }
 
-        // Gone there since the caller looked: taking the keyboard would pull the user back.
-        var left = IsOtherWorkbook(FormulaBarNative.GetForegroundWindow(), job);
-        if (left || !FocusGrid(job.ExcelWindow))
+        if (!FocusGrid(job.ExcelWindow))
         {
-            Logger.Info(left ? "FormulaBar: another workbook came in front before the commit: writing directly" : "FormulaBar: Excel's sheet didn't take the keyboard: writing directly");
+            Logger.Info("FormulaBar: Excel's sheet didn't take the keyboard: writing directly");
             clipboard?.Restore();
             return false;
         }
