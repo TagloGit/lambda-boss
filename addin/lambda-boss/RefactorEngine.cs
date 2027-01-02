@@ -33,6 +33,9 @@ namespace LambdaBoss;
 /// </summary>
 public static class RefactorEngine
 {
+    // What CellRefExtractor takes for a cell when it stands alone.
+    private static readonly Regex CellSpelling = new("^[A-Za-z]{1,3}[0-9]+$", RegexOptions.CultureInvariant);
+
     // Identifier rewriter: substitutes whole-token identifiers from
     // <paramref name="subs" /> while leaving strings, sheet/workbook
     // qualifiers, and cell-shaped tokens alone. Cell refs in qualified
@@ -175,7 +178,8 @@ public static class RefactorEngine
         var scopes = FormulaScopes.TryAnalyze(formula);
         if (scopes == null) return (formula, names);
 
-        var bound = scopes.Bindings.Where(b => LetToLambdaBuilder.IsGridCell(b.Name)).ToList();
+        // Past the grid too: s0 is only ever a name, but the code that finds cells takes it for one.
+        var bound = scopes.Bindings.Where(b => CellSpelling.IsMatch(b.Name)).ToList();
         if (bound.Count == 0) return (formula, names);
 
         var places = new HashSet<int>(bound.Select(b => b.NameStart));

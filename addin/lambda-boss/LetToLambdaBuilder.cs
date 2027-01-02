@@ -253,6 +253,8 @@ public static class LetToLambdaBuilder
                     }
 
                     bool IsNew(string other) => FormulaScopes.NameEquals(other, choice.ParamName);
+                    // A parameter named sum would win over the SUM in BYROW(r, SUM).
+                    if (scopes.BareFunctions.Any(IsNew)) return choice.ParamName;
                     if (scopes.Uses.Any(u => u.Binding == null
                             ? u.Qualifier == null && IsNew(u.Name)
                             : !own && u.Binding.NameStart < head.Length
