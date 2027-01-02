@@ -752,11 +752,13 @@ internal sealed class FormulaBarOverlay : Window
         Assist.KeyTrace.Step("text set");
         if (opening?.TakeKeyboard() == false)
             return false;
+        FollowFront();
         if (!IsVisible)
         {
             _lastRect = null;
             Poll(); // in its place first
             ShowOverlay();
+            FollowFront(); // the first showing takes a while
         }
 
         Activate();
@@ -1413,11 +1415,21 @@ internal sealed class FormulaBarOverlay : Window
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         if (_refocusFromCellsOnly && !KeyGate.IsInCells)
             return; // looked at again with the next poll
-        if (_refocusFromCellsOnly && FormulaBarNative.GetForegroundWindow() is var front && KeyGate.IsOurs(front) && FormulaBarNative.ClassOf(front) == FormulaBarNative.ExcelMainClass)
-            SetExcelWindow(front); // another workbook's since: in front of that one, not of ours with ours
+        if (_refocusFromCellsOnly)
+            FollowFront();
         _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+    }
+
+    /// <summary>The user can have gone to another workbook: the overlay comes in front of that one, not of ours with ours.</summary>
+    private void FollowFront()
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front == _xlMain || !KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
+            return;
+        Logger.Info("FormulaBar: another workbook is in front: the editor opens there");
+        SetExcelWindow(front);
     }
 
     private static bool IsMouseDown() =>
