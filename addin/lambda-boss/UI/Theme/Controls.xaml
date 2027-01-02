@@ -377,7 +377,8 @@
                         </ToggleButton>
                         <ContentPresenter Margin="{TemplateBinding Padding}" IsHitTestVisible="False" VerticalAlignment="Center"
                                           Content="{TemplateBinding SelectionBoxItem}"
-                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" />
                         <Border x:Name="Focus" BorderBrush="{DynamicResource Lb.FocusBorder}" BorderThickness="{DynamicResource Lb.FocusLine}"
                                 CornerRadius="{DynamicResource Lb.Radius}" IsHitTestVisible="False" Visibility="Collapsed" />
                         <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
