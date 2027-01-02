@@ -277,6 +277,16 @@ internal static class KeyGate
     /// <inheritdoc cref="GateKeeper.IsBatchElsewhere" />
     public static bool IsBatchElsewhere => Keeper.IsBatchElsewhere;
 
+    private static IntPtr _batchFor; // the window in front as the last batch was sent
+
+    /// <summary>The user's own keys go to a dialog of theirs after a pause of this long.</summary>
+    private const int DialogPauseMs = 300;
+
+    private static int _dialogPress;
+
+    /// <summary>A dialog came up during a commit, and the user is to answer it. Excel's thread.</summary>
+    public static void NoteTheirDialog() => _dialogPress = Environment.TickCount;
+
     /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
     public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
 
@@ -291,6 +301,7 @@ internal static class KeyGate
         {
             if (front == IntPtr.Zero || IsSwitching || FormulaBarNative.GetForegroundWindow() != front)
                 return false;
+            _batchFor = front;
             return Keeper.SendBatch(keys, released);
         }
     }
@@ -361,11 +372,28 @@ internal static class KeyGate
                 {
                     var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
                     var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
-                    var elsewhere = ofBatch.Vk != CommitKeys.VkEscape && !ExcelEditCommit.HasKeyboard();
+                    // An Esc is for the window it was sent to, which can be a dialog: another can have come up since.
+                    var elsewhere = ofBatch.Vk == CommitKeys.VkEscape
+                        ? FormulaBarNative.GetForegroundWindow() is var now && now != IntPtr.Zero && now != _batchFor
+                        : !ExcelEditCommit.HasKeyboard();
                     using (Gate.Enter())
                         if (Keeper.TakesBatchKey(ofBatch, withAlt, refused, elsewhere))
                             return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
+                }
+
+                if (!IsPlayBackScan(scan) && FormulaBarNative.GetCurrentThreadId() == _excelThread && ExcelEditCommit.IsTheirDialogUp)
+                {
+                    var vk = (ushort)wParam.ToInt64();
+                    // Typed before the user can have seen it, or right on from there: not an answer to it.
+                    if ((lParam.ToInt64() & 0x80000000L) == 0 && CommitKeys.KindOf(vk) == 0 && !CommitKeys.IsLock(vk) && _excelFree - _dialogPress < DialogPauseMs)
+                    {
+                        _dialogPress = Environment.TickCount;
+                        Log("FormulaBar: a key typed as a dialog came up: dropped");
+                        return Swallow();
+                    }
+
+                    return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
                 }
 
                 if (!Keeper.IgnoresKeys)
