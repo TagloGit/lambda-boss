@@ -105,6 +105,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _openingFlag;
     private static volatile int _ownerless;
     private static int _timesLetGo;
+    private static long _followedFlag;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
     private static volatile bool _committingFlag;
@@ -534,6 +535,7 @@ internal sealed class FormulaBarOverlay : Window
         if (xlMain == IntPtr.Zero || xlMain == _xlMain)
             return;
         _xlMain = xlMain;
+        Interlocked.Exchange(ref _followedFlag, xlMain.ToInt64());
         _lastRect = null;
         if (_ownerless != 0)
             return;
@@ -564,6 +566,9 @@ internal sealed class FormulaBarOverlay : Window
         FormulaBarNative.SetOwner(window, IntPtr.Zero);
     }
 
+    /// <summary>Any thread: the Excel window it follows, or zero.</summary>
+    public static IntPtr FollowedAnyThread => new(Interlocked.Read(ref _followedFlag));
+
     /// <summary>Any thread: the number of the time it was let go; 0: it has an owner.</summary>
     public static int Ownerless => _ownerless;
 
@@ -573,7 +578,8 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (Interlocked.CompareExchange(ref _ownerless, 0, ownerless) != ownerless)
             return;
-        var window = _xlMain != IntPtr.Zero && FormulaBarNative.IsWindow(_xlMain) ? _xlMain : other;
+        // Hidden counts as gone: Excel may destroy it later.
+        var window = FormulaBarNative.IsWindowVisible(_xlMain) ? _xlMain : other;
         Logger.Info($"FormulaBar: the overlay has an owner again ({(window == _xlMain ? "the same window" : "another window")})");
         _xlMain = IntPtr.Zero; // the same one counts too
         SetExcelWindow(window);
@@ -1358,6 +1364,7 @@ internal sealed class FormulaBarOverlay : Window
             if (_xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain))
             {
                 _xlMain = IntPtr.Zero;
+                Interlocked.Exchange(ref _followedFlag, 0);
                 HideByPoll();
                 return;
             }
