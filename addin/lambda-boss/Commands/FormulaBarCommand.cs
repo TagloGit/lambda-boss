@@ -403,9 +403,17 @@ internal static partial class FormulaBarCommand
     ///     removed before a save and at close, keeping a saved workbook saved. The next evaluation
     ///     adds it again.
     /// </summary>
-    private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel) => RemoveHiddenSheet(wb);
+    private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel)
+    {
+        ExcelEditCommit.NoteClosingOrSaving();
+        RemoveHiddenSheet(wb);
+    }
 
-    private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel) => RemoveHiddenSheet(wb);
+    private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
+    {
+        ExcelEditCommit.NoteClosingOrSaving();
+        RemoveHiddenSheet(wb);
+    }
 
     private static void RemoveHiddenSheet(Excel.Workbook wb)
     {
