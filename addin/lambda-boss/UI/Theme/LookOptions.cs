@@ -60,7 +60,8 @@ internal sealed record LookOptions(
     bool PreviewBelow = false,
     Palette? Colouring = null,
     string Preview = "own",
-    bool ShowValues = true)
+    bool ShowValues = true,
+    bool SideFits = false)
 {
     /// <summary>A dialog that can, shows the formula itself with its names as boxes, and no separate preview.</summary>
     public bool InFormula => On && !Look.IsClassic
@@ -89,7 +90,7 @@ internal sealed record LookOptions(
     public static readonly IReadOnlyList<(string Id, string Label)> Places = new[]
     {
         ("own", "The look's own place"), ("centre", "Centre of Excel"), ("cell", "Beside the active cell"),
-        ("side", "The side away from the active cell"),
+        ("side", "The side away from the active cell"), ("side-fit", "That side, only as tall as it needs"),
         ("right", "Right-hand side of the sheet"), ("left", "Where I last left it")
     };
 
@@ -123,7 +124,7 @@ internal sealed record LookOptions(
         {
             "centre" => LookPlace.Centre,
             "cell" => LookPlace.Cell,
-            "side" => LookPlace.Side,
+            "side" or "side-fit" => LookPlace.Side,
             "right" => LookPlace.Right,
             "left" => LookPlace.Left,
             _ => null
@@ -132,7 +133,7 @@ internal sealed record LookOptions(
             ScaleOf(TextSizes, settings.TextSize), ScaleOf(Densities, settings.Density),
             string.IsNullOrWhiteSpace(settings.CodeFont) ? DefaultCodeFont : settings.CodeFont.Trim(), place, true,
             settings.FormulaPreview == "below", extra, settings.FormulaPreview,
-            settings.InputRows != "reference");
+            settings.InputRows != "reference", settings.WindowPlace == "side-fit");
     }
 
     private static double ScaleOf(IReadOnlyList<(string Id, string Label, double Scale)> options, string? id)

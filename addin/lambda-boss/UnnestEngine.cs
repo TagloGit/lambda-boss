@@ -146,11 +146,12 @@ public static class UnnestEngine
         var (nameOf, included, rows) = AssignAndRender(candidates, rowStates, used);
 
         var includedRows = rows.Where(r => r.Include).ToList();
+        var body = Render(ast.Root, nameOf, included, isRoot: true);
         var synthesised = includedRows.Count == 0
             ? formula // No steps (or all inlined): a no-op rewrite.
-            : BuildLet(includedRows, Render(ast.Root, nameOf, included, isRoot: true));
+            : BuildLet(includedRows, body);
 
-        return new UnnestResult(formula, rows, synthesised);
+        return new UnnestResult(formula, rows, synthesised, Body: includedRows.Count == 0 ? formula.TrimStart().TrimStart('=') : body);
     }
 
     // ---------------- existing-LET path (issue #273) ----------------
@@ -309,8 +310,11 @@ public static class UnnestEngine
             if (descs[i].IsBinding && rows[i].Name != bindings[descs[i].BindingIndex].Name)
                 changed = true;
 
+        // A binding that can't be parsed has no row, and nor has anything after the LET: then the rows
+        // and the body aren't the whole formula.
+        var allRowed = rootByIndex.Count == bindings.Count && parsed.Trailing.Length == 0;
         if (!changed)
-            return new UnnestResult(formula, rows, formula);
+            return new UnnestResult(formula, rows, formula, Body: allRowed ? parsed.Body.Trim() : null);
 
         // Emit each binding's included sub-steps then the binding itself (skipped
         // when inlined — including value bindings, so an inlined input folds its
@@ -354,7 +358,7 @@ public static class UnnestEngine
             ? BuildLetFromBindings(letBindings, bodyText) + after
             : after.Length == 0 ? "=" + bodyText : "=(" + bodyText + ")" + after;
 
-        return new UnnestResult(formula, rows, synthesised);
+        return new UnnestResult(formula, rows, synthesised, Body: allRowed ? bodyText : null);
     }
 
     /// <summary>

@@ -41,6 +41,9 @@ internal sealed class DialogParts
     /// <summary>The list can show the formula itself, which leaves nothing for the result or the original to add.</summary>
     public bool CanShowFormula { get; init; }
 
+    /// <summary>The heading over the list holds something to use, so it stays when the list is the formula.</summary>
+    public bool KeepEditLabel { get; init; }
+
     public bool InFormula => CanShowFormula && Theme.Options.InFormula;
 
     public FrameworkElement Footer { get; init; } = null!;
@@ -222,7 +225,8 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto, 3);
         foreach (var (label, value, keep) in _parts.Context)
         {
-            if ((minimal || _parts.InFormula) && !keep)
+            // Excel's own formula bar shows the original; a narrow panel needs the room for the result.
+            if ((minimal || _layout == LookLayout.Side || _parts.InFormula) && !keep)
                 continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
@@ -235,7 +239,7 @@ internal sealed class DialogLayout
             root.Children.Add(value);
         }
 
-        if (!_parts.InFormula)
+        if (!_parts.InFormula || _parts.KeepEditLabel)
             Add(root, _parts.EditLabel, GridLength.Auto, 3);
         Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)

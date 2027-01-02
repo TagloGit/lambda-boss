@@ -68,6 +68,8 @@ internal sealed class LookFrame
         window.MouseLeftButtonDown += frame.Drag;
         if (!Theme.Options.On)
             return;
+        // Tab goes round the controls only, without a stop at the window itself.
+        window.IsTabStop = false;
         try
         {
             frame.Apply();
@@ -438,7 +440,7 @@ internal sealed class LookFrame
             _window.MaxHeight = work.Height / scale * 0.92;
             if (_window.Width > work.Width / scale)
                 _window.Width = work.Width / scale;
-            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null)
+            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null && !Options.SideFits)
             {
                 // As tall as the sheet, and taller where a small screen or big text leaves that too little.
                 _window.SizeToContent = SizeToContent.Manual;
