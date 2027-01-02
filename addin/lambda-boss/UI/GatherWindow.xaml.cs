@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 using LambdaBoss.UI.Theming;
 
@@ -960,7 +961,42 @@ public partial class GatherWindow
 
         _result = newResult;
         RefreshPreview();
+        var place = Theme.Options.On ? FocusedRow() : null;
         BuildRowsFromBindings(newResult.Bindings);
+        if (place is { } at)
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => FocusRow(at.Source, at.Row, at.Control)));
+    }
+
+    // The rows are built afresh, and the keyboard was in one of them: with look and feel on it goes
+    // back to the same place, where it would take a Tab for every control above to return (#584).
+    private (FormulaRef Source, int Row, Type Control)? FocusedRow() =>
+        Keyboard.FocusedElement is Control { DataContext: GatherRowVm vm } control && _rows.IndexOf(vm) is >= 0 and var row
+            ? (vm.Source, row, control.GetType())
+            : null;
+
+    private void FocusRow(FormulaRef source, int row, Type control)
+    {
+        if (_rows.Count == 0 || Keyboard.FocusedElement is TextBox)
+            return;
+        var vm = _rows.FirstOrDefault(r => r.Source.Equals(source)) ?? _rows[Math.Min(row, _rows.Count - 1)];
+        BindingsList.UpdateLayout();
+        var item = BindingsList.ItemContainerGenerator.ContainerFromItem(vm);
+        if (item != null && Find(item) is { } found)
+            found.Focus();
+
+        Control? Find(DependencyObject at)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++)
+            {
+                var child = VisualTreeHelper.GetChild(at, i);
+                if (child is Control { IsVisible: true } c && c.GetType() == control)
+                    return c;
+                if (Find(child) is { } deeper)
+                    return deeper;
+            }
+
+            return null;
+        }
     }
 
     /// <summary>
