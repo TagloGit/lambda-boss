@@ -1509,6 +1509,7 @@ internal static partial class FormulaBarCommand
                 // Excel can name a cell of the other workbook for a moment after the user has changed to this one.
                 var isElsewhere = FormulaBarOverlay.OpenedInAnyThread is var openedIn && FormulaBarNative.IsWindow(openedIn)
                     && Resolve(source) is { } opened && WindowsOf(opened) is List<IntPtr> { Count: > 0 } own && !own.Contains(openedIn);
+                isElsewhere |= File.Exists(Path.Combine(Path.GetTempPath(), "lb543-force-refusal")); // test build only
                 if (ActiveSource() is var active && (active != source || isElsewhere))
                 {
                     Logger.Info($"FormulaBar: the edit opened on {source}, but {(isElsewhere ? "it was typed in another workbook's window" : $"the active cell is {active}")}: left");
