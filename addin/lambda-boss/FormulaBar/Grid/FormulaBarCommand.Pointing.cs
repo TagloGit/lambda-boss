@@ -410,6 +410,8 @@ internal static partial class FormulaBarCommand
             PointBlock? block = null;
             if (view.CellAt(x, y) is { } cell)
                 block = PointBlock.At(cell.Row, cell.Column);
+            else if (OnOutline(view, x, y, grid))
+                return true; // as Excel: group buttons do nothing mid-edit
             else if (HeaderAt(view, x, y) is { } header)
                 block = header;
             if (block is null)
@@ -459,6 +461,19 @@ internal static partial class FormulaBarCommand
             HiddenSheetEvaluator.Release(sheet);
             HiddenSheetEvaluator.Release(window);
         }
+    }
+
+    /// <summary>A click on the strip with the buttons of grouped rows or columns.</summary>
+    private static bool OnOutline(SheetView view, int x, int y, IntPtr grid)
+    {
+        if (FormulaBarNative.RectOf(grid) is not { } window)
+            return false;
+        var pane = view.Pane(1);
+        var v = view.Visible(pane);
+        var corner = view.ScreenRect(pane, new CellBox(v.Top, v.Left, v.Top, v.Left));
+        var unit = view.PixelsPerPoint(pane) * 0.75;
+        return (x < corner.Left && HeaderStrip.IsOutline(corner.Left - window.Left, x - window.Left, v.Bottom, unit))
+               || (y < corner.Top && HeaderStrip.IsOutline(corner.Top - window.Top, y - window.Top, 0, unit));
     }
 
     /// <summary>A click on the column letters, the row numbers or the corner between them.</summary>

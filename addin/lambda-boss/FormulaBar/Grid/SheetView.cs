@@ -137,6 +137,10 @@ internal sealed class SheetView : ISheetView, IDisposable
         return new PixelRect(x, y, x2 - x, y2 - y);
     }
 
+    /// <summary>The zoom and the display together.</summary>
+    public double PixelsPerPoint(object pane) =>
+        ((int)((dynamic)pane).PointsToScreenPixelsX(300) - (int)((dynamic)pane).PointsToScreenPixelsX(0)) / 300.0;
+
     /// <summary>Scrolls as little as brings the cell fully into view; frozen cells never scroll.</summary>
     public void Reveal(int row, int column, bool rows = true, bool columns = true)
     {

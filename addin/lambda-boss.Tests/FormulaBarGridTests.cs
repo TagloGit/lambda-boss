@@ -143,6 +143,22 @@ public class RangeColoursTests
             .Select(c => $"{c.Reference.Address} {c.Colour}")));
 }
 
+public class HeaderStripTests
+{
+    // Measured: the first cell at 41 px without groups and 84 with rows grouped; 35 and 78 down.
+    [Theory]
+    [InlineData(41, 5, 39, 1, false)]
+    [InlineData(84, 12, 39, 1, true)]
+    [InlineData(84, 46, 39, 1, false)]
+    [InlineData(34, 3, 50, 0.75, false)]
+    [InlineData(62, 3, 27, 1.5, false)]
+    [InlineData(35, 3, 0, 1, false)]
+    [InlineData(78, 30, 0, 1, true)]
+    [InlineData(78, 60, 0, 1, false)]
+    public void Tells_the_group_buttons_from_the_headers(int before, int from, int lastRow, double unit, bool outline) =>
+        Assert.Equal(outline, HeaderStrip.IsOutline(before, from, lastRow, unit));
+}
+
 public class TableReferenceTests
 {
     // Tbl is G2:I8: Item, Qty, Unit Price.
@@ -260,7 +276,14 @@ public class PointMovesTests
 
     [Fact]
     public void Going_into_merged_cells_gives_their_first_cell() =>
-        Assert.Equal(PointBlock.At(8, 11), PointMoves.Apply(PointBlock.At(9, 10), PointKey.Right, false, false, new Sheet()));
+        Assert.Equal(new CellBox(8, 11, 8, 11), PointMoves.Apply(PointBlock.At(9, 10), PointKey.Right, false, false, new Sheet()).Box);
+
+    [Fact]
+    public void Going_through_merged_cells_keeps_the_row()
+    {
+        var into = PointMoves.Apply(PointBlock.At(9, 10), PointKey.Right, false, false, new Sheet());
+        Assert.Equal(PointBlock.At(9, 13), PointMoves.Apply(into, PointKey.Right, false, false, new Sheet()));
+    }
 
     [Fact]
     public void A_block_without_merged_cells_is_asked_about_once()

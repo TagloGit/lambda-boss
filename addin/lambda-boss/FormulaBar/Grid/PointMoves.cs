@@ -61,6 +61,9 @@ internal sealed record PointBlock(int AnchorRow, int AnchorColumn, int CursorRow
 {
     public static PointBlock At(int row, int column) => new(row, column, row, column);
 
+    /// <summary>In merged cells, the row and column they were gone into by: the next arrow carries on along it.</summary>
+    public (int Row, int Column)? CameBy { get; init; }
+
     public CellBox Box => Kind switch
     {
         SheetRefKind.Columns => new CellBox(1, Math.Min(AnchorColumn, CursorColumn), EnterSteps.SheetRows, Math.Max(AnchorColumn, CursorColumn)),
@@ -84,8 +87,8 @@ internal static class PointMoves
         }
 
         // Plain moves start from the anchor, Shift moves the other corner.
-        var row = extend ? at.CursorRow : at.AnchorRow;
-        var column = extend ? at.CursorColumn : at.AnchorColumn;
+        var row = extend ? at.CursorRow : at.CameBy?.Row ?? at.AnchorRow;
+        var column = extend ? at.CursorColumn : at.CameBy?.Column ?? at.AnchorColumn;
         var (r, c) = key switch
         {
             PointKey.Left => Arrow(at, row, column, 0, -1, ctrl, extend, sheet),
@@ -101,10 +104,10 @@ internal static class PointMoves
             _ => (row, column)
         };
         if (extend)
-            return at with { CursorRow = r, CursorColumn = c };
+            return at with { CursorRow = r, CursorColumn = c, CameBy = null };
         // Merged cells are their first cell: the others are empty.
         var into = sheet.MergeOf(r, c);
-        return PointBlock.At(into.Top, into.Left);
+        return PointBlock.At(into.Top, into.Left) with { CameBy = (into.Top, into.Left) == (r, c) ? null : (r, c) };
     }
 
     private static (int Row, int Column) Arrow(PointBlock at, int row, int column, int dr, int dc, bool ctrl, bool extend, ISheetView sheet)
