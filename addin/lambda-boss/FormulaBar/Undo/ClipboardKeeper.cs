@@ -227,6 +227,24 @@ internal sealed class ClipboardKeeper
         _window = IntPtr.Zero;
     }
 
+    /// <summary>The program that has the clipboard open now, for the log.</summary>
+    public static string OpenedBy()
+    {
+        try
+        {
+            var window = GetOpenClipboardWindow();
+            if (window == IntPtr.Zero)
+                return "a program it doesn't name"; // opened without a window, or closed again
+            GetWindowThreadProcessId(window, out var process);
+            using var program = System.Diagnostics.Process.GetProcessById((int)process);
+            return program.ProcessName;
+        }
+        catch (Exception) // only for the log: never in the way of the commit
+        {
+            return "a program that can't be looked up";
+        }
+    }
+
     private static bool Open(int tries = 8)
     {
         for (var i = 0; i < tries; i++)
@@ -350,6 +368,9 @@ internal sealed class ClipboardKeeper
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetClipboardOwner();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetOpenClipboardWindow();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterClipboardFormat(string name);
