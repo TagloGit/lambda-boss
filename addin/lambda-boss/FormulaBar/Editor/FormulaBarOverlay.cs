@@ -242,6 +242,11 @@ internal sealed class FormulaBarOverlay : Window
             .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.StatusForeground))
             .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
 
+        // After the layout, so that what is placed by the message finds it where it is now.
+        void Moved() => Dispatcher.BeginInvoke(new Action(() => MessageMoved?.Invoke()), DispatcherPriority.Loaded);
+        _status.IsVisibleChanged += (_, _) => Moved();
+        _status.SizeChanged += (_, _) => Moved();
+
         ExtrasPanel = new StackPanel();
         SidePanel = new DockPanel { LastChildFill = false };
 
@@ -422,14 +427,33 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The message in the strip under the editor, or empty.</summary>
     public string Status { get; private set; } = "";
 
+    /// <summary>The message came, went or changed its size.</summary>
+    public event Action? MessageMoved;
+
+    /// <summary>Where the message is, in screen pixels; null when there is none.</summary>
+    public PixelRect? MessageRect
+    {
+        get
+        {
+            if (!_status.IsVisible || _status.ActualHeight <= 0)
+                return null;
+            var from = _status.PointToScreen(new Point(0, 0));
+            var to = _status.PointToScreen(new Point(_status.ActualWidth, _status.ActualHeight));
+            return new PixelRect((int)from.X, (int)from.Y, (int)Math.Ceiling(to.X - from.X), (int)Math.Ceiling(to.Y - from.Y));
+        }
+    }
+
+    /// <summary>A save waits for this formula, and nothing is on its way: said behind every message, whatever keeps it.</summary>
+    private bool _isNotSaved;
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
         _statusPasses = false;
         _noticeAt = null;
         Status = message ?? "";
-        _status.Text = Status;
-        _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _status.Text = _isNotSaved && IsEditing ? $"{Status} {SaveHold.NotSaved}".TrimStart() : Status;
+        _status.Visibility = _status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RequestLayout();
     }
 
@@ -492,6 +516,16 @@ internal sealed class FormulaBarOverlay : Window
             Logger.Error("FormulaBar/notice", ex);
         }
     }
+
+    /// <summary>A save goes through without the formula. Said before it is made: the user can still cancel a Save As.</summary>
+    public void TellSavedWithout()
+    {
+        _isNotSaved = false;
+        Tell("This save leaves the formula in the bar out: it isn't in its cell yet.");
+    }
+
+    /// <summary>What the strip shows: <see cref="Status" />, and that the workbook isn't saved.</summary>
+    internal string ShownStatus => _status.Text;
 
     /// <summary>The edit goes on, with this message: the keyboard comes back to it.</summary>
     public void GoOnEditing(string message)
@@ -867,11 +901,13 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
-    public void CommitFailed(string message)
+    /// <param name="isNotSaved">A save waited for it.</param>
+    public void CommitFailed(string message, bool isNotSaved = false)
     {
         _committing = false;
         var keys = _keysLater;
         _keysLater = null;
+        _isNotSaved = isNotSaved;
         UpdateFlags();
         SetStatus(message);
         if (keys is not null)
@@ -1017,6 +1053,39 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>
+    ///     A save in Excel was called off for the edit that began then: enters it. False: that edit has ended.
+    /// </summary>
+    internal bool CommitForSave(int began)
+    {
+        if (!IsEditing || _beganAt != began)
+            return false;
+        CommitAndStay(FinishKey.Stay);
+        if (!_committing && IsEditing)
+        {
+            Activate(); // the save took the keyboard to Excel
+            Keyboard.Focus(Editor.TextArea);
+        }
+
+        return true;
+    }
+
+    internal void CommitAndStay(FinishKey finish)
+    {
+        if (_committing)
+            return;
+        _isNotSaved = true; // until the formula is on its way
+        if (KeyGate.KeepsMove())
+        {
+            SetStatus(null);
+            return;
+        }
+
+        Commit(finish);
+        if (!_committing)
+            SetStatus(Status); // what keeps it is said already, or it waits for an answer of Excel's
+    }
+
+    /// <summary>
     ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut
     ///     acts on the formula and never on the cells.
     /// </summary>
@@ -1133,6 +1202,7 @@ internal sealed class FormulaBarOverlay : Window
         _enteredAt = Environment.TickCount;
         _isInFlag = false;
         _committing = true;
+        _isNotSaved = false;
         _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
         UpdateFlags();
         SetStatus(null);
@@ -1217,7 +1287,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!IsEditing)
             return;
-        IsEditing = false;
+        IsEditing = _isNotSaved = false;
         _keysLater = null;
         _settle.Stop();
         _committing = false;
@@ -1239,6 +1309,9 @@ internal sealed class FormulaBarOverlay : Window
         RequestLayout();
         EditEnded?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>Ctrl+W: close the window, as Excel does.</summary>
+    public event Action? CloseRequested;
 
     private void OnEditorKeyDown(object sender, KeyEventArgs e)
     {
@@ -1307,6 +1380,16 @@ internal sealed class FormulaBarOverlay : Window
             case Key.Tab when mods == ModifierKeys.Shift:
                 e.Handled = true;
                 Commit(FinishKey.ShiftTab);
+                break;
+            case Key.S when mods == ModifierKeys.Control:
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    CommitAndStay(FinishKey.Save);
+                break;
+            case Key.W when mods == ModifierKeys.Control:
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    CloseRequested?.Invoke();
                 break;
         }
     }

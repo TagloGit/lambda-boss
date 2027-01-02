@@ -136,6 +136,7 @@ internal static partial class FormulaBarCommand
                             return;
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
+                        overlay.CloseRequested += OnCloseRequested;
                         overlay.CancelRequested += OnCancelRequested;
                         overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
@@ -204,7 +205,11 @@ internal static partial class FormulaBarCommand
     ///     Stops everything <see cref="StartIfEnabled"/> started. Main thread. At Excel's shutdown the
     ///     add-in then calls <see cref="ReleaseExcelObjects"/>.
     /// </summary>
-    internal static void Stop()
+    /// <param name="unloading">
+    ///     The code goes next, with Excel still running: waits for the overlay's windows to close. The thread's
+    ///     shutdown drops what is still queued, and windows left behind, owned by Excel's, share its input.
+    /// </param>
+    internal static void Stop(bool unloading = false)
     {
         if (!_started)
             return;
@@ -215,6 +220,7 @@ internal static partial class FormulaBarCommand
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
         ExcelEditCommit.Abandon();
+        SaveHold.Forget();
         KeyGate.Uninstall();
         ClipboardKeeper.Shutdown();
         if (_app != null)
@@ -242,6 +248,7 @@ internal static partial class FormulaBarCommand
         {
             try
             {
+                GiveKeyboardBack(hwnd);
                 FormulaBarNative.ShowWindowAsync(hwnd, FormulaBarNative.SwHide);
                 FormulaBarNative.SetOwner(hwnd, IntPtr.Zero);
             }
@@ -251,8 +258,10 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        _dispatcher?.BeginInvoke(new Action(() =>
+        var closing = _dispatcher?.BeginInvoke(new Action(() =>
         {
+            if (unloading)
+                FormulaBarNative.DetachOwnWindows();
             // Timers first: a tick after the switch is off mustn't queue an evaluation.
             Debugger?.Shutdown();
             Results?.Shutdown();
@@ -262,8 +271,28 @@ internal static partial class FormulaBarCommand
             Debugger = null;
             TextCommands = null;
         }));
+        // The one time Excel's thread waits for the overlay's, so with a limit.
+        if (unloading && closing?.Wait(TimeSpan.FromMilliseconds(UnloadWaitMs)) is { } status and not DispatcherOperationStatus.Completed)
+            Logger.Info($"FormulaBar: its windows aren't closed after {UnloadWaitMs} ms ({status})");
 
         Logger.Info("FormulaBar: stopped");
+    }
+
+    private const int UnloadWaitMs = 2000;
+
+    /// <summary>
+    ///     The overlay has the keyboard: its Excel window gets it, before the overlay goes. Otherwise Windows
+    ///     picks a window, perhaps another program's. Not when Settings, a dialog or another program has it.
+    /// </summary>
+    private static void GiveKeyboardBack(IntPtr overlay)
+    {
+        if (FormulaBarNative.GetForegroundWindow() != overlay)
+            return;
+        var excel = FormulaBarNative.RootOwnerOf(overlay);
+        if (excel == overlay || !FormulaBarNative.IsWindowVisible(excel) || ExcelEditCommit.HasDialog(excel))
+            return;
+        if (!ExcelEditCommit.FocusGrid(excel))
+            Logger.Info("FormulaBar: stopping, the sheet didn't get the keyboard");
     }
 
     private static void Unsubscribe(Action remove)
@@ -441,6 +470,8 @@ internal static partial class FormulaBarCommand
             return;
         }
 
+        if (FormulaBarOverlay.EditSourceAnyThread?.Workbook is { } book && book == wb.Name)
+            SaveHold.NoteClosing(FormulaBarOverlay.TypedAtAnyThread);
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
     }
@@ -489,6 +520,12 @@ internal static partial class FormulaBarCommand
 
     private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
     {
+        if (!cancel && HoldsSave(wb))
+        {
+            cancel = true;
+            return;
+        }
+
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
     }
@@ -878,7 +915,12 @@ internal static partial class FormulaBarCommand
         ExcelAsyncUtil.QueueAsMacro(() => WriteCell(request, again));
 
     /// <summary>A commit, from the request on. Macro context.</summary>
-    internal static void WriteCell(CommitRequest request, bool again = false) => EndCommit(() => Commit(request, again));
+    internal static void WriteCell(CommitRequest request, bool again = false)
+    {
+        if (request.Finish == FinishKey.Save)
+            SaveHold.Ask(request.Source.Workbook);
+        EndCommit(() => Commit(request, again));
+    }
 
     /// <summary>
     ///     How a step of a commit came out. From the finishing key on the keyboard is held, and only
@@ -924,16 +966,22 @@ internal static partial class FormulaBarCommand
                     FormulaBarOverlay.NoteIsIn();
                     AfterCommit(written.Window, written.Request);
                     written.Last?.Invoke();
+                    var (toSave, wasHeld) = SaveHold.End(isIn: true);
                     if (CloseHold.End())
-                        Post(o => o.Tell("The formula is in. The workbook stayed open for it: close it again."));
+                        Post(o => o.Tell($"The formula is in. The workbook stayed open for it: {(wasHeld ? "save it and " : "")}close it again."));
+                    else if (wasHeld)
+                        TellToSave("The formula is in now.", written.Request.Source.Workbook);
+                    if (toSave is not null)
+                        ExcelAsyncUtil.QueueAsMacro(() => Save(toSave)); // after the move to the next cell, which can be queued too
                     how = "written, and the next cell shown,";
                     break;
                 case CommitEnd.Refused refused:
                     CloseHold.End();
-                    Refuse(refused.Message);
+                    Refuse(refused.Message, isNotSaved: SaveHold.End(isIn: false) is not (null, false));
                     how = "refused";
                     break;
                 case CommitEnd.ExcelCloses:
+                    SaveHold.Forget();
                     KeyGate.Drop("Excel is closing");
                     how = "given up";
                     break;
@@ -1203,6 +1251,8 @@ internal static partial class FormulaBarCommand
         {
             if (request.Finish == FinishKey.Pointed)
                 MoveAfterPointedCommit(request.Source);
+            else if (request.Finish is FinishKey.Stay or FinishKey.Save)
+                BackToWrittenCell(request.Source);
             ReadActiveCell(); // always, and last: the next key typed edits the cell this finds
         }
 
@@ -1224,7 +1274,7 @@ internal static partial class FormulaBarCommand
     ///     for the next cell: given up, but only once both threads have taken theirs, or a late key would
     ///     end in the refused formula. For <see cref="EndCommit" /> only.
     /// </summary>
-    private static void Refuse(string message)
+    private static void Refuse(string message, bool isNotSaved)
     {
         WhenOverlayHasTakenItsKeys(_ =>
         {
@@ -1235,7 +1285,7 @@ internal static partial class FormulaBarCommand
             {
                 try
                 {
-                    o.CommitFailed(message);
+                    o.CommitFailed(message, isNotSaved);
                 }
                 finally
                 {
@@ -1410,7 +1460,7 @@ internal static partial class FormulaBarCommand
     /// </summary>
     private static void MoveAfterEnter(dynamic cell, FinishKey finish)
     {
-        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter or FinishKey.Pointed)
+        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter or FinishKey.Pointed or FinishKey.Stay or FinishKey.Save)
             return;
         var fetched = new List<object?>(); // every COM object fetched here, released at the end
         T Keep<T>(T o)
@@ -1569,6 +1619,7 @@ internal static partial class FormulaBarCommand
             _editSelection = null;
             _wrongCell = null;
             CloseHold.NoteNewEdit();
+            SaveHold.NoteNewEdit(FormulaBarOverlay.BeganAtAnyThread);
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
                 // Excel can name a cell of the other workbook for a moment after the user has changed to this one.
