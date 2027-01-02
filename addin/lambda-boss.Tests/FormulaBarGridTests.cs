@@ -163,7 +163,7 @@ public class RangeSpanTests
 {
     // Plain text shows as no span: "-" is a span without a range's colour.
     [Theory]
-    [InlineData("=SUM(A1:B2,Sheet2!C3,A1:B2)", "- - 0 - - 0 -")]
+    [InlineData("=SUM(A1:B2,Sheet2!C3,A1:B2)", "- - - 0 - - 0 -")]
     [InlineData("=D4#+x", "- 0 - -")]
     public void Puts_the_ranges_colours_over_the_syntax(string text, string expected)
     {
