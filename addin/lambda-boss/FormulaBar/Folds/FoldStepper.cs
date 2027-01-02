@@ -347,12 +347,15 @@ internal sealed class FoldStepper
     ///     Where a watch is read: the fold's body, and through a LET body to its last expression, so
     ///     every LET name in the body is in scope.
     /// </summary>
-    public static TextSpan WatchScope(string formula, Fold fold)
+    public static TextSpan WatchScope(string formula, Fold fold) => WatchScope(formula, fold.Body);
+
+    /// <summary>The same for any part of the formula: for the whole, the outer LET's last expression.</summary>
+    public static TextSpan WatchScope(string formula, TextSpan part)
     {
         try
         {
             var ast = FormulaParser.Parse(formula);
-            var node = SubExpressionBuilder.Resolve(ast, formula, fold.Body.Start, fold.Body.End);
+            var node = SubExpressionBuilder.Resolve(ast, formula, part.Start, part.End);
             while (true)
             {
                 if (node is ParenNode { Items.Count: 1 } paren)
@@ -364,11 +367,11 @@ internal sealed class FoldStepper
                     break;
             }
 
-            return node is null || node is EmptyArgNode ? fold.Body : new TextSpan(node.Start, node.End);
+            return node is null || node is EmptyArgNode ? part : new TextSpan(node.Start, node.End);
         }
         catch (FormatException)
         {
-            return fold.Body;
+            return part;
         }
     }
 
@@ -421,10 +424,10 @@ internal sealed class FoldStepper
     ///         <item>
     ///             REDUCE/SCAN: one SCAN over the argument gives every step's result; the
     ///             accumulator column is the initial value then the results shifted down. SCAN can't
-    ///             carry an array (#CALC! under calc v2, a nested array under v3), so when the
-    ///             initial value is an array, or any SCAN element is an array or an error, each row
-    ///             replays the fold over its first k elements instead (n² work, but right; a genuine
-    ///             error shows at its own step).
+    ///             carry an array (#CALC! under calc v2; under v3 a nested array, for which Excel
+    ///             also puts a warning bar over the sheet), so a REDUCE first checks that every
+    ///             step's value is one cell and no error. Otherwise each row replays the fold over
+    ///             its first k elements (n² work, but right; a genuine error shows at its own step).
     ///         </item>
     ///         <item>
     ///             MAP, BYROW, BYCOL, MAKEARRAY: the LAMBDA is called on each step's parameter values,
@@ -447,12 +450,12 @@ internal sealed class FoldStepper
             sb.Append($"_fbArr,{fold.Arrays[0].Text},_fbC,COLUMNS(_fbArr),_fbN,MIN(ROWS(TOCOL(_fbArr)),{max}),")
                 .Append("_fbAt,LAMBDA(_fbI,INDEX(_fbArr,INT((_fbI-1)/_fbC)+1,MOD(_fbI-1,_fbC)+1)),")
                 .Append($"_fbRun,LAMBDA(_fbJ,REDUCE({init},SEQUENCE(_fbJ),LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,_fbAt(_fbI))))),")
-                .Append($"_fbScan,TAKE(TOCOL(SCAN({init},_fbArr,_fbFn)),_fbN),")
                 .Append($"_fbFirst,VSTACK({shown}),")
-                .Append("_fbOk,IFERROR(MAP(_fbScan,LAMBDA(_fbE,LET(_fbW,VSTACK(_fbE),")
-                .Append("AND(ROWS(_fbW)=1,COLUMNS(_fbW)=1,NOT(ISERROR(INDEX(_fbW,1,1))))))),FALSE),")
-                .Append("IF(AND(ROWS(_fbFirst)*COLUMNS(_fbFirst)=1,AND(_fbOk)),")
-                .Append($"HSTACK(TAKE(VSTACK({shown},_fbScan),_fbN),MAP(SEQUENCE(_fbN),LAMBDA(_fbK,_fbCell(_fbAt(_fbK)))),_fbScan),")
+                .Append("_fbOne,IF(ROWS(_fbFirst)*COLUMNS(_fbFirst)=1,")
+                .Append($"NOT(ISERROR(REDUCE({init},SEQUENCE(_fbN),LAMBDA(_fbAcc,_fbI,IF(ISERROR(_fbAcc),_fbAcc,")
+                .Append("LET(_fbW,VSTACK(_fbFn(_fbAcc,_fbAt(_fbI))),IF(ROWS(_fbW)*COLUMNS(_fbW)=1,INDEX(_fbW,1,1),NA()))))))),FALSE),")
+                .Append($"_fbScan,IF(_fbOne,TAKE(TOCOL(SCAN({init},_fbArr,_fbFn)),_fbN),0),")
+                .Append($"IF(_fbOne,HSTACK(TAKE(VSTACK({shown},_fbScan),_fbN),MAP(SEQUENCE(_fbN),LAMBDA(_fbK,_fbCell(_fbAt(_fbK)))),_fbScan),")
                 .Append("MAKEARRAY(_fbN,3,LAMBDA(_fbK,_fbCol,_fbCell(CHOOSE(_fbCol,")
                 .Append($"IF(_fbK=1,{shown},_fbRun(_fbK-1)),_fbAt(_fbK),_fbRun(_fbK)))))))");
             return sb.ToString();
@@ -540,7 +543,10 @@ internal sealed class FoldStepper
 
     /// <summary>The fold's step count at its outer folds' steps in <paramref name="ctx" />, or null when it can't be had.</summary>
     public async Task<int?> CountAsync(Fold fold, FoldContext ctx) =>
-        AsInt(await EvaluateAsync(BuildCount(fold, ctx), ctx).ConfigureAwait(false));
+        AsInt(await CountResultAsync(fold, ctx).ConfigureAwait(false));
+
+    /// <summary>The evaluation <see cref="CountAsync" /> reads the count from, for why there is none.</summary>
+    public Task<EvalResult> CountResultAsync(Fold fold, FoldContext ctx) => EvaluateAsync(BuildCount(fold, ctx), ctx);
 
     /// <summary>Evaluates any span of <paramref name="formula" /> (typically inside the innermost fold's body) at the steps in <paramref name="ctx" />.</summary>
     public Task<EvalResult> EvaluateAtStepAsync(string formula, int start, int end, FoldContext ctx)
@@ -571,7 +577,11 @@ internal sealed class FoldStepper
 
     /// <summary>The first step (1-based) where <paramref name="condition" /> holds, or null when none does or it can't be evaluated.</summary>
     public async Task<int?> FirstStepWhereAsync(Fold fold, StepCondition condition, FoldContext ctx) =>
-        AsInt(await EvaluateAsync(BuildFirstStepWhere(fold, condition, ctx), ctx).ConfigureAwait(false));
+        AsInt(await FirstStepResultAsync(fold, condition, ctx).ConfigureAwait(false));
+
+    /// <summary>The evaluation <see cref="FirstStepWhereAsync" /> reads the step from: #N/A when no step matches.</summary>
+    public Task<EvalResult> FirstStepResultAsync(Fold fold, StepCondition condition, FoldContext ctx) =>
+        EvaluateAsync(BuildFirstStepWhere(fold, condition, ctx), ctx);
 
     /// <summary>Evaluates each watch expression (#16) at the steps in <paramref name="ctx" />; see <see cref="BuildWatch" />.</summary>
     public async Task<IReadOnlyList<EvalResult>> WatchAsync(IReadOnlyList<string> expressions, FoldContext ctx,
@@ -595,7 +605,8 @@ internal sealed class FoldStepper
             (await task.ConfigureAwait(false)) with { NodeStart = sub.NodeStart, NodeEnd = sub.NodeEnd };
     }
 
-    private static int? AsInt(EvalResult result) =>
+    /// <summary>A count or step number, or null when the result isn't one.</summary>
+    internal static int? AsInt(EvalResult result) =>
         !result.IsRefused && result.Rows >= 1 && result.Cols >= 1 && result.Values.Length > 0
         && result.Values[0, 0] is double d && d >= 0 && d <= int.MaxValue
             ? (int)d

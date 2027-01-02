@@ -68,6 +68,8 @@ internal sealed class FormulaBarOverlay : Window
     private bool _committing;
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
+    private bool _returnAfterClick;
+    private bool _clickedBox;
 
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
@@ -208,6 +210,14 @@ internal sealed class FormulaBarOverlay : Window
             }
         };
         Deactivated += (_, _) => _keySheet.Close();
+        Activated += (_, _) =>
+        {
+            if (IsMouseDown())
+                NoteClick(null);
+        };
+        PreviewMouseDown += (_, e) => NoteClick(e.OriginalSource as DependencyObject);
+        AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
 
@@ -288,11 +298,23 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
 
+    /// <summary>The message in the strip under the editor, or empty.</summary>
+    public string Status { get; private set; } = "";
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
-        _status.Text = message ?? "";
+        Status = message ?? "";
+        _status.Text = Status;
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        RequestLayout();
+    }
+
+    /// <summary>A message with a link after it.</summary>
+    public void SetStatus(string message, System.Windows.Documents.Inline link)
+    {
+        SetStatus(message);
+        _status.Inlines.Add(link);
         RequestLayout();
     }
 
@@ -696,11 +718,36 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!_refocusWhenMouseUp || !IsEditing)
             return;
-        if ((GetAsyncKeyState(VkLButton) & 0x8000) != 0 || (GetAsyncKeyState(VkRButton) & 0x8000) != 0)
+        if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         _refocusWhenMouseUp = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+    }
+
+    private static bool IsMouseDown() =>
+        (GetAsyncKeyState(VkLButton) & 0x8000) != 0 || (GetAsyncKeyState(VkRButton) & 0x8000) != 0;
+
+    private void NoteClick(DependencyObject? on)
+    {
+        _returnAfterClick = !IsEditing;
+        _clickedBox = false;
+        for (; on is not null && !_clickedBox; on = on is Visual ? VisualTreeHelper.GetParent(on) : LogicalTreeHelper.GetParent(on))
+            _clickedBox = on is TextBox;
+    }
+
+    /// <summary>
+    ///     A click outside an edit never keeps the keyboard: keys belong to the sheet. Except one in
+    ///     a box to type in (the debugger's), which gives it back itself. What has the focus doesn't
+    ///     tell: coming back to the window, that is the box used last, wherever the click was.
+    /// </summary>
+    private void ReturnKeyboardAfterClick()
+    {
+        if (!_returnAfterClick || IsMouseDown())
+            return;
+        _returnAfterClick = false;
+        if (!IsEditing && IsActive && !_clickedBox)
+            FocusExcel();
     }
 
     private void UpdateBrackets()
@@ -723,6 +770,7 @@ internal sealed class FormulaBarOverlay : Window
         try
         {
             RefocusIfMouseUp();
+            ReturnKeyboardAfterClick(); // the button came up outside the window, or moved it
 
             // The workbook window in front is the one to follow (Ctrl+N books have their own XLMAIN).
             var front = FormulaBarNative.ForegroundExcelMain();

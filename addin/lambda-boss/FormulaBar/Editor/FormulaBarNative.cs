@@ -36,6 +36,15 @@ internal static class FormulaBarNative
         return NativeMethods.GetMonitorInfo(monitor, ref info) ? info.rcWork.Bottom : int.MaxValue;
     }
 
+    /// <summary>The work area of the monitor the window is on, in physical pixels.</summary>
+    public static PixelRect WorkArea(IntPtr hwnd)
+    {
+        var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest);
+        var info = NativeMethods.Monitorinfo.Create();
+        NativeMethods.GetMonitorInfo(monitor, ref info);
+        return new PixelRect(info.rcWork.Left, info.rcWork.Top, info.rcWork.Width, info.rcWork.Height);
+    }
+
     public static string ClassOf(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero)

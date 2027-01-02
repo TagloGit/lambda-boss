@@ -41,10 +41,12 @@ internal static class FormulaBarKeys
         new KeyEntry("Completion list", "Click", "Insert the item"),
         new KeyEntry("Completion list", "Esc", "Close the list"),
 
-        new KeyEntry("Results", "F9", "Evaluate the selection, else the call around the caret (a chain link first)"),
-        new KeyEntry("Results", "Ctrl+Click", "Evaluate the call or name clicked (also read-only)"),
-        new KeyEntry("Results", "Typing )", "Evaluate the call it closes (option auto-results)"),
-        new KeyEntry("Results", "Pin on a card", "Keep the card; it re-evaluates after edits"),
+        new KeyEntry("Results", "F9", "Show the value of the selection, else the call at the caret, else the formula; again: the call around it (option: put the value in the text)"),
+        new KeyEntry("Results", "Shift+F9", "Back to the smaller part"),
+        new KeyEntry("Results", "Alt+F9", "The other one: put the value in the text, or show it"),
+        new KeyEntry("Results", "Ctrl+Click", "Show the value of the call or name clicked (also read-only)"),
+        new KeyEntry("Results", "Click a value", "Copy it"),
+        new KeyEntry("Results", "Pin on a card", "Keep the card; it is read again after edits"),
         new KeyEntry("Results", "Ctrl+Shift+E", "Find where the formula's error starts"),
 
         new KeyEntry("Text", "Ctrl+Shift+F", "Format: one LET binding per line"),
@@ -55,7 +57,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain"),
         new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls"),
 
-        new KeyEntry("Steppers, debugger", "Alt+Left, Alt+Right", "Previous, next step of the fold at the caret"),
+        new KeyEntry("Steppers, debugger", "Alt+Left, Alt+Right", "Previous, next step of the REDUCE, SCAN, MAP… at the caret, and its value"),
         new KeyEntry("Steppers, debugger", "Alt+Home, Alt+End", "First, last step"),
         new KeyEntry("Steppers, debugger", "Click < >", "Step"),
         new KeyEntry("Steppers, debugger", "Ctrl+Shift+G", "Debugger panel (docked, it closes with the edit and comes back with the next)"),

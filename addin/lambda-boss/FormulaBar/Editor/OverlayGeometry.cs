@@ -49,4 +49,17 @@ internal static class OverlayGeometry
 
         return new PixelRect(bar.Left, bar.Top, bar.Width, height);
     }
+
+    /// <summary>
+    ///     Where a box of this size goes by <paramref name="line" />: under it, or above it when there
+    ///     is no room below and more above; moved left to stay inside <paramref name="area" />.
+    /// </summary>
+    public static PixelRect Near(PixelRect line, int width, int height, PixelRect area, int gap)
+    {
+        var left = Math.Max(area.Left, Math.Min(line.Left, area.Right - width));
+        var below = line.Bottom + gap;
+        var above = line.Top - gap - height;
+        var top = below + height <= area.Bottom || line.Top - area.Top < area.Bottom - line.Bottom ? below : Math.Max(area.Top, above);
+        return new PixelRect(left, top, width, height);
+    }
 }
