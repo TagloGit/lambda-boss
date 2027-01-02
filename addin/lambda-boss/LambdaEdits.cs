@@ -1,11 +1,18 @@
+using LambdaBoss.Commands;
+
 namespace LambdaBoss;
 
 /// <summary>A LAMBDA's input as Edit Lambda found it.</summary>
 /// <param name="Default">What an optional input falls back to; null when callers must give it.</param>
-internal sealed record EditedInput(string Name, string? Default);
+/// <param name="Omitted">The edited cell left it out, so the value in the LET is the default itself.</param>
+internal sealed record EditedInput(string Name, string? Default, bool Omitted = false);
 
 /// <summary>The LAMBDA a cell's LET came from: what LET to LAMBDA offers when it is saved back.</summary>
-internal sealed record EditedLambda(string Name, IReadOnlyList<EditedInput> Inputs);
+/// <param name="Steps">The LET's other names, as Edit Lambda wrote it.</param>
+internal sealed record EditedLambda(string Name, IReadOnlyList<EditedInput> Inputs, IReadOnlyList<string> Steps, string Body);
+
+/// <summary>An input as the dialog has it: the LET name it comes from, its name in the LAMBDA, and whether calls may leave it out.</summary>
+internal sealed record NewInput(string LetName, string Name, bool Optional);
 
 /// <summary>
 ///     Edit Lambda writes a LAMBDA out as a LET, and the LET doesn't show which values were inputs.
@@ -19,20 +26,71 @@ internal static class LambdaEdits
     public static void Remember(string cell, EditedLambda edited) => ByCell[cell] = edited;
 
     /// <summary>
-    ///     What was edited in that cell, while the name still is a LAMBDA and the LET still has one of
-    ///     its inputs; null for a LET that has nothing to do with it.
+    ///     What was edited in that cell, while the name still is a LAMBDA and the LET still looks like
+    ///     it; null for another LET typed there since, which may well share a name such as <c>x</c>.
     /// </summary>
-    public static EditedLambda? For(string cell, ParsedLet let, Func<string, string?> refersTo) =>
-        ByCell.TryGetValue(cell, out var edited)
-        && LambdaSignatureParser.IsLambdaFormula(refersTo(edited.Name))
-        && edited.Inputs.Any(i => let.Bindings.Any(b => FormulaScopes.NameEquals(b.Name, i.Name)))
+    public static EditedLambda? For(string cell, ParsedLet let, Func<string, string?> refersTo)
+    {
+        bool Has(string name) => let.Bindings.Any(b => FormulaScopes.NameEquals(b.Name, name));
+        if (!ByCell.TryGetValue(cell, out var edited) || edited.Inputs.Count == 0
+            || !LambdaSignatureParser.IsLambdaFormula(refersTo(edited.Name)) || !edited.Inputs.All(i => Has(i.Name)))
+            return null;
+        var kept = edited.Steps.Count(Has);
+        return Squash(let.Body) == Squash(edited.Body)
+               || (kept == edited.Steps.Count && let.Bindings.Count == edited.Inputs.Count + kept)
+               || (kept > 0 && kept * 2 >= edited.Steps.Count)
             ? edited
             : null;
+    }
 
-    public static EditedLambda Of(string name, LambdaSignature signature) => new(name, signature.Parameters
-        .Select(p => new EditedInput(p, signature.Optional.Contains(p, StringComparer.OrdinalIgnoreCase)
-            ? Commands.EditLambdaCommand.ExtractIsOmittedDefault(new[] { signature.Body }, p) ?? ""
-            : null)).ToList());
+    /// <param name="given">How many arguments the edited cell gave.</param>
+    /// <param name="let">The LET written in its place.</param>
+    public static EditedLambda Of(string name, LambdaSignature signature, int given, string let)
+    {
+        var inputs = signature.Parameters
+            .Select((p, i) => new EditedInput(p,
+                signature.Optional.Contains(p, StringComparer.OrdinalIgnoreCase) ? DefaultOf(signature, p) : null, i >= given))
+            .ToList();
+        var parsed = LetParser.IsLetFormula(let) ? LetParser.Parse(let) : null;
+        return new EditedLambda(name, inputs,
+            parsed?.Bindings.Select(b => b.Name).Where(n => !inputs.Any(i => FormulaScopes.NameEquals(i.Name, n))).ToList() ?? new List<string>(),
+            parsed?.Body ?? "");
+    }
+
+    /// <summary>
+    ///     An optional input's default, when LET to LAMBDA would write the input back just as it is:
+    ///     <c>p, IF(ISOMITTED(p), default, p)</c>, nothing else asking whether it was left out, and no
+    ///     step in the default, as it is worked out before the steps. Null otherwise: it can't be kept
+    ///     optional, and the dialog then says that calls may break.
+    /// </summary>
+    private static string? DefaultOf(LambdaSignature signature, string input)
+    {
+        var body = signature.Body.Trim();
+        if (!LetParser.IsLetFormula("=" + body))
+            return null;
+        ParsedLet let;
+        try
+        {
+            let = LetParser.Parse("=" + body);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        if (let.Trailing.Length > 0
+            || let.Bindings.FirstOrDefault(b => FormulaScopes.NameEquals(b.Name, input)) is not { } own
+            || !EditLambdaCommand.IsIsOmittedWrapperFor(own.RhsText, input)
+            || EditLambdaCommand.ExtractIsOmittedDefault(new[] { own.RhsText }, input) is not { } value)
+            return null;
+        var asks = NameMarks.Words(body).Count(w => FormulaScopes.NameEquals(w, "ISOMITTED"));
+        var wrappers = let.Bindings.Count(b => signature.Optional.Any(p =>
+            FormulaScopes.NameEquals(p, b.Name) && EditLambdaCommand.IsIsOmittedWrapperFor(b.RhsText, p)));
+        var words = NameMarks.Words(value).ToList();
+        var namesAStep = let.Bindings.Any(b => !signature.Parameters.Any(p => FormulaScopes.NameEquals(p, b.Name))
+                                               && words.Any(w => FormulaScopes.NameEquals(w, b.Name)));
+        return asks == wrappers && !namesAStep ? value : null;
+    }
 
     /// <summary>
     ///     The LET with every input of the LAMBDA as one again: a cell may have given it as a
@@ -45,21 +103,30 @@ internal static class LambdaEdits
     };
 
     /// <summary>
-    ///     What saving over a LAMBDA does to the cells that call it, or null if they all still work:
-    ///     a call gives its inputs by place, so their number and order count, not their names.
+    ///     What saving over a LAMBDA does to the cells that call it, or null if each call still gives
+    ///     every input what it gave before. A call gives its inputs by place.
     /// </summary>
-    public static string? BreaksCalls(LambdaSignature old, IReadOnlyList<(string Name, bool Optional)> now)
+    public static string? BreaksCalls(LambdaSignature old, IReadOnlyList<NewInput> now)
     {
         int oldLeast = old.Parameters.Count - old.Optional.Count, oldMost = old.Parameters.Count;
         int least = now.Count(n => !n.Optional), most = now.Count;
         if (least > oldLeast || most < oldMost)
             return $"It takes {Range(oldLeast, oldMost)} now and would take {Range(least, most)}, so cells that call it may stop working.";
-        var names = now.Select(n => n.Name).Take(oldMost).ToList();
-        return !names.SequenceEqual(old.Parameters, StringComparer.OrdinalIgnoreCase)
-               && old.Parameters.All(p => now.Any(n => FormulaScopes.NameEquals(n.Name, p)))
-            ? "Its inputs would be in another order, so cells that call it would mix them up."
+        for (var i = 0; i < oldMost; i++)
+        {
+            var was = old.Parameters[i];
+            if (!FormulaScopes.NameEquals(now[i].LetName, was) && !FormulaScopes.NameEquals(now[i].Name, was))
+                return $"Its input {i + 1} is {was} now and would be {now[i].Name}, so cells that call it may go wrong.";
+            if (!now[i].Optional && old.Optional.Contains(was, StringComparer.OrdinalIgnoreCase))
+                return $"{was} can be left out now and couldn't be, so cells that leave it out would stop working.";
+        }
+
+        return now.Skip(oldMost).Any(n => !n.Optional)
+            ? "It would need an input that the cells that call it don't give."
             : null;
     }
+
+    private static string Squash(string text) => string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
 
     private static string Range(int least, int most) =>
         (least == most ? $"{most}" : $"{least} to {most}") + (most == 1 ? " input" : " inputs");

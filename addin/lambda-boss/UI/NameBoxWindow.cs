@@ -95,31 +95,19 @@ internal sealed class NameBoxWindow : Window
             Focusable = false
         };
         _list.ItemContainerStyle = DimStyle();
-        // With look and feel on, a click chooses and a double-click picks: picking on the first click
-        // put the next window under the second, or the sheet.
-        var twice = false;
-        _list.PreviewMouseLeftButtonDown += (_, e) => twice = e.ClickCount == 2 && Theme.Options.On
-            && e.OriginalSource is DependencyObject at && ItemsControl.ContainerFromElement(_list, at) is ListBoxItem;
+        // A click picks the row, as Enter does. With look and feel on it only chooses it, and a
+        // double-click picks: the first click put the next window under the second, or the sheet.
         _list.PreviewMouseLeftButtonUp += (_, _) =>
         {
-            if (Theme.Options.On && !twice)
-            {
-                if (_list.SelectedIndex >= 0 && _list.SelectedIndex != _lastIndex && _model.MoveList(_list.SelectedIndex - _lastIndex))
-                    Refresh();
-                _name.Focus();
-                return;
-            }
-
-            twice = false;
-            // A click picks the row, as Enter does.
-            if (_list.SelectedIndex >= 0)
-            {
-                var steps = _list.SelectedIndex - _lastIndex;
-                if (steps != 0)
-                    _model.MoveList(steps);
-                Enter(false);
-            }
+            if (!Theme.Options.On)
+                Pick();
         };
+        DoubleClick.Attach(_list, Pick, () =>
+        {
+            if (Choose())
+                Refresh();
+            _name.Focus();
+        });
         root.Children.Add(_list);
         _footer = Line(Of(ThemeKeys.Faint), Size(ThemeKeys.SizeSmall));
         _footer.Margin = new Thickness(0, 6, 0, 0);
@@ -244,6 +232,17 @@ internal sealed class NameBoxWindow : Window
     }
 
     private int _lastIndex = -1;
+
+    private bool Choose() =>
+        _list.SelectedIndex >= 0 && _list.SelectedIndex != _lastIndex && _model.MoveList(_list.SelectedIndex - _lastIndex);
+
+    private void Pick()
+    {
+        if (_list.SelectedIndex < 0)
+            return;
+        Choose();
+        Enter(false);
+    }
 
     private void Enter(bool alternate)
     {

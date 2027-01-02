@@ -66,7 +66,8 @@ internal sealed class CheckFormulaWindow : Window
         {
             if (Settings.Current.CheckEnter == "fix")
                 Ui.SetKey(_onlyFix = _fixes[0], "Enter");
-            else
+            // With Revert there too, Tab comes to that first.
+            else if (!_canRevert)
                 Ui.SetKey(_fixes[0], "Tab, Enter");
         }
 

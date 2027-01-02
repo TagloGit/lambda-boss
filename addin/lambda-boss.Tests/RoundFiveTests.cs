@@ -10,34 +10,64 @@ public class RoundFiveTests
 {
     private const string Old = "=LAMBDA(from, rights, [cap], LET(cap, IF(ISOMITTED(cap), $B$2, cap), slots, 31, MIN(cap, MOD(from + rights, slots))))";
 
-    private static EditedLambda Edited => LambdaEdits.Of("tst_go", LambdaSignatureParser.Parse(Old));
+    private static EditedLambda Edit(string lambda, string call) =>
+        EditLambdaCommand.TryParseLambdaCall(call) is { } c && LambdaSignatureParser.Parse(lambda) is { } s
+            ? LambdaEdits.Of(c.Name, s, c.Arguments.Count, EditLambdaCommand.BuildExpandedLet(s, c.Arguments))
+            : throw new ArgumentException(call);
 
     [Fact]
     public void An_edited_lambda_keeps_its_inputs_and_what_an_optional_one_falls_back_to() =>
-        Assert.Equal(new[] { new EditedInput("from", null), new EditedInput("rights", null), new EditedInput("cap", "$B$2") }, Edited.Inputs);
+        Assert.Equal(new[] { new EditedInput("from", null), new EditedInput("rights", null), new EditedInput("cap", "$B$2", Omitted: true) },
+            Edit(Old, "=tst_go(A1, B1)").Inputs);
 
-    [Fact]
-    public void It_is_offered_for_the_let_in_its_own_cell_while_the_name_is_a_lambda()
+    [Theory]
+    [InlineData("=LAMBDA(x, [y], IF(ISOMITTED(y), x, x + y))")]
+    [InlineData("=LAMBDA(x, [y], LET(y, IF(ISOMITTED(y), 2, y), z, NOT(ISOMITTED(y)), x + y + z))")]
+    [InlineData("=LAMBDA(x, [y], LET(z, x * 2, y, IF(ISOMITTED(y), z, y), y + z))")]
+    public void An_optional_input_that_would_be_written_back_otherwise_is_not_kept_optional(string lambda)
+    {
+        var edited = Edit(lambda, "=F(A1, B1)");
+        Assert.Null(edited.Inputs[1].Default);
+        Assert.NotNull(LambdaEdits.BreaksCalls(LambdaSignatureParser.Parse(lambda), new[] { new NewInput("x", "x", false), new NewInput("y", "y", false) }));
+    }
+
+    [Theory]
+    [InlineData("=LET(from, A1, rights, B1, cap, $B$2, slots, 31, MOD(from + rights, slots))", true)]
+    [InlineData("=LET(from, A1, rights, B1, cap, $B$3, slots, 31, more, 2, MOD(from + rights, slots) * more)", true)]
+    [InlineData("=LET(from, A1, rights, B1, MOD(from + rights, 31))", false)]
+    [InlineData("=LET(from, A1, rights, B1, cap, 4, other, 2, from + rights + other)", false)]
+    public void It_is_offered_for_the_let_it_became_and_not_for_another_in_that_cell(string formula, bool offered)
     {
         const string cell = "[tst]Sheet1!$A$1";
-        LambdaEdits.Remember(cell, Edited);
-        var let = LetParser.Parse("=LET(from, A1, rights, B1, slots, 31, MOD(from + rights, slots))");
-        Assert.Equal("tst_go", LambdaEdits.For(cell, let, _ => Old)?.Name);
+        LambdaEdits.Remember(cell, Edit(Old, "=tst_go(A1, B1)"));
+        var let = LetParser.Parse(formula);
+        Assert.Equal(offered ? "tst_go" : null, LambdaEdits.For(cell, let, _ => Old)?.Name);
         Assert.Null(LambdaEdits.For("[tst]Sheet1!$A$2", let, _ => Old));
         Assert.Null(LambdaEdits.For(cell, let, _ => null));
-        Assert.Null(LambdaEdits.For(cell, LetParser.Parse("=LET(other, A1, other + 1)"), _ => Old));
+    }
+
+    [Fact]
+    public void A_short_lambda_is_known_by_having_the_same_names()
+    {
+        const string cell = "[tst]Sheet1!$C$1", lambda = "=LAMBDA(x, x + 1)";
+        LambdaEdits.Remember(cell, Edit(lambda, "=F(A1)"));
+        Assert.NotNull(LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, x + 2)"), _ => lambda));
+        Assert.Null(LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, y, B1, x + y)"), _ => lambda));
     }
 
     [Theory]
     [InlineData("from,rights,[cap]", null)]
-    [InlineData("start,rights,[cap]", null)]
+    [InlineData("from>start,rights,[cap]", null)]
     [InlineData("from,rights,[cap],[slots]", null)]
     [InlineData("from,rights,[cap],slots", "2 to 3 inputs now and would take 3 to 4")]
     [InlineData("from,rights", "2 to 3 inputs now and would take 2 inputs")]
-    [InlineData("rights,from,[cap]", "another order")]
+    [InlineData("rights,from,[cap]", "input 1 is from now and would be rights")]
+    [InlineData("from,slots,[cap]", "input 2 is rights now and would be slots")]
+    [InlineData("from,[rights],cap", "cap can be left out now")]
     public void Saving_over_it_says_when_the_cells_that_call_it_would_break(string now, string? says)
     {
-        var inputs = now.Split(',').Select(n => (n.Trim('[', ']'), n[0] == '[')).ToList();
+        var inputs = now.Split(',').Select(n => (Bare: n.Trim('[', ']').Split('>'), Optional: n[0] == '['))
+            .Select(n => new NewInput(n.Bare[0], n.Bare[^1], n.Optional)).ToList();
         var said = LambdaEdits.BreaksCalls(LambdaSignatureParser.Parse(Old), inputs);
         if (says == null)
             Assert.Null(said);
@@ -50,7 +80,7 @@ public class RoundFiveTests
     {
         var made = LetToLambdaBuilder.Build(new LambdaGenerationRequest("F",
             LambdaEdits.WithInputs(LetParser.Parse("=LET(a, A1, b, B1+2, c, 3*2, a*b*c)"),
-                new EditedLambda("F", new[] { new EditedInput("a", null), new EditedInput("b", null) })),
+                new EditedLambda("F", new[] { new EditedInput("a", null), new EditedInput("b", null) }, Array.Empty<string>(), "")),
             new[] { new InputChoice("a", "a", true), new InputChoice("b", "b", true) }));
         Assert.Equal("=LAMBDA(a,b,LET(c,3*2,a*b*c))", string.Concat(made.Where(c => !char.IsWhiteSpace(c))));
     }
@@ -66,6 +96,10 @@ public class RoundFiveTests
         var written = Box(400, 220, 560, 500);
         Assert.Equal((572, 220), ToastPlace.Choose(660, 220, written, Box(200, 220, 360, 256), Screen, Screen));
     }
+
+    [Fact]
+    public void Low_on_the_screen_it_still_goes_beside_them() =>
+        Assert.Equal((572, 718), ToastPlace.Choose(660, 222, Box(400, 760, 560, 796), null, Screen, Screen));
 
     [Fact]
     public void With_no_room_beside_them_it_keeps_clear_of_the_cell_it_names()

@@ -17,6 +17,8 @@ internal static class ToastPlace
             top = beside ? Math.Min(written.Top, source!.Value.Top) : written.Top,
             right = beside ? Math.Max(written.Right, source!.Value.Right) : written.Right;
 
+        // A fill low on the screen, or one that starts above it, still has room beside it.
+        top = Math.Max(work.Top, Math.Min(top, work.Bottom - height));
         int lowest = Math.Min(excel.Bottom, work.Bottom) - height - 60;
         var places = new[]
         {

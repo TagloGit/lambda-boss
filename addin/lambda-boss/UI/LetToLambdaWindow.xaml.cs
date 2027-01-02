@@ -155,7 +155,6 @@ public partial class LetToLambdaWindow
     private string _foldName = "";
     private bool _madeRoom;
     private readonly EditedLambda? _edited;
-    private bool _savesBack;
 
     /// <summary>
     ///     Creates the dialog. <paramref name="resolveExistingRefersTo" />
@@ -188,7 +187,7 @@ public partial class LetToLambdaWindow
         RowKeys.Attach(InputsList, LambdaNameBox, nameLast: true);
         _absoluteNote = OptionalWarningText.Text;
         WrapNameNote();
-        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible && !_savesBack);
+        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible);
         Ui.SetKey(CancelButton, "Esc");
         var layout = new DialogLayout(new DialogParts
         {
@@ -241,7 +240,8 @@ public partial class LetToLambdaWindow
                     continue;
                 _rows.Move(_rows.IndexOf(row), at++);
                 row.IsOptional = input.Default != null;
-                if (!string.IsNullOrEmpty(input.Default))
+                // Left out by the cell, the default is in the LET, where it may have been edited.
+                if (input.Default != null && !input.Omitted)
                     row.DefaultExpression = input.Default!;
             }
         }
@@ -569,16 +569,15 @@ public partial class LetToLambdaWindow
             return;
         }
 
-        _savesBack = false;
         var existingRefersTo = _resolveExistingRefersTo(name);
         if (existingRefersTo != null)
         {
             if (LambdaSignatureParser.IsLambdaFormula(existingRefersTo))
             {
                 var breaks = Theme.Options.On ? BreaksCalls(existingRefersTo) : null;
-                _savesBack = _edited != null && breaks == null && FormulaScopes.NameEquals(name, _edited.Name);
                 ShowNameInfo(!Theme.Options.On ? $"'{name}' already exists — Save will overwrite the existing LAMBDA."
-                    : _savesBack ? $"Enter saves it back to {name}. The cells that call it still work."
+                    : breaks == null && _edited != null && FormulaScopes.NameEquals(name, _edited.Name)
+                        ? $"Edited from {name}. Ctrl+Enter saves it back, with the same inputs."
                     : breaks != null ? $"'{name}' already exists. {breaks} Ctrl+Enter overwrites it."
                     : $"'{name}' already exists. Ctrl+Enter overwrites it.");
             }
@@ -660,7 +659,7 @@ public partial class LetToLambdaWindow
         try
         {
             return LambdaEdits.BreaksCalls(LambdaSignatureParser.Parse(refersTo),
-                _rows.Where(r => r.Keep).Select(r => (r.ParamName.Trim(), r.IsOptional)).ToList());
+                _rows.Where(r => r.Keep).Select(r => new NewInput(r.BindingName, r.ParamName.Trim(), r.IsOptional)).ToList());
         }
         catch (FormatException)
         {

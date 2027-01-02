@@ -85,7 +85,7 @@ internal static class EditLambdaCommand
             try
             {
                 activeCell!.Formula2 = letFormula;
-                LambdaEdits.Remember((string)activeCell.Address[External: true], LambdaEdits.Of(call.Name, signature));
+                LambdaEdits.Remember((string)activeCell.Address[External: true], LambdaEdits.Of(call.Name, signature, call.Arguments.Count, letFormula));
                 Logger.Info($"EditLambda: Expanded '{call.Name}' into LET");
             }
             catch (Exception ex)
@@ -364,7 +364,7 @@ internal static class EditLambdaCommand
     ///     True when <paramref name="rhs" /> is exactly the canonical optional
     ///     wrapper <c>IF(ISOMITTED(param), default, param)</c>.
     /// </summary>
-    private static bool IsIsOmittedWrapperFor(string rhs, string param)
+    internal static bool IsIsOmittedWrapperFor(string rhs, string param)
     {
         var trimmed = rhs.Trim();
         if (!StartsWithIfOpen(trimmed, 0, out var afterOpenParen))
