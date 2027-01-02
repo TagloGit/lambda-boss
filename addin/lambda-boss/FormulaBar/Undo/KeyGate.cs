@@ -105,11 +105,11 @@ internal static class KeyGate
     ///     Keeps every key from now on. Called on the thread that is giving the keyboard away. Returns the
     ///     hold's number, for <see cref="Release" />.
     /// </summary>
-    public static int Hold(bool entering = false)
+    public static int Hold()
     {
         using (Gate.Enter())
         {
-            Keeper.Hold(entering);
+            Keeper.Hold();
             return Keeper.HoldNumber;
         }
     }
@@ -127,7 +127,7 @@ internal static class KeyGate
     public static void KeepClick(Action<int> turn, bool committing, IntPtr window)
     {
         using (Gate.Enter())
-            Keeper.KeepClick(turn, committing, window.ToInt64());
+            Keeper.KeepClick(turn, committing, window.ToInt64(), GetMessageTime()); // in the mouse hook: the time of this click
     }
 
     /// <summary>The click is done, and the keys after it follow; or it can't be, and they go with it. On the thread that gets them.</summary>
@@ -155,23 +155,6 @@ internal static class KeyGate
     {
         using (Gate.Enter())
             Keeper.LeadTo(window.ToInt64());
-    }
-
-    /// <summary>See <see cref="GateKeeper.LeadOn" />. Excel's thread.</summary>
-    public static void LeadOn(IntPtr window)
-    {
-        using (Gate.Enter())
-            Keeper.LeadOn(window.ToInt64());
-    }
-
-    /// <summary>See <see cref="GateKeeper.HasLeftSinceEnter" />.</summary>
-    public static bool HasLeftSinceEnter
-    {
-        get
-        {
-            using (Gate.Enter())
-                return Keeper.HasLeftSinceEnter;
-        }
     }
 
     /// <summary>See <see cref="GateKeeper.EditWindow" />. Excel's thread.</summary>
@@ -505,17 +488,13 @@ internal static class KeyGate
                     return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
                 }
 
-                if (down && !IsPlayBackScan(scan) && (!Keeper.IsIdle || wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab or CommitKeys.VkEscape))
-                    using (Gate.Enter())
-                        Keeper.NoteTyped(new KeyStroke((ushort)wParam.ToInt64(), false));
-
                 if (!Keeper.IgnoresKeys)
                 {
                     if (CommitKeys.IsLock((ushort)wParam.ToInt64()) && (lParam.ToInt64() & 0xC0000000L) == 0x40000000L && !IsPlayBackScan(scan))
                         return Swallow(); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
-                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt))
+                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt, GetMessageTime()))
                             return Swallow();
                 }
             }
@@ -535,6 +514,9 @@ internal static class KeyGate
 
     /// <summary>The hook is told of a key that was played back.</summary>
     public static bool IsPlayedBack(IntPtr lParam) => IsPlayBackScan(ScanOf(lParam));
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
 
     private static bool IsPlayBackScan(ushort scan) => scan is PlayBackScan or PlayBackRightShiftScan;
 
@@ -670,6 +652,8 @@ internal static class KeyGate
         // Excel's own mode only on its thread, and only what may be asked at any time.
         public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
 
+        public bool IsCommitting => FormulaBarOverlay.CommittingAnyThread;
+
         public bool IsOverlayOpen => FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread;
 
         public bool HasOverlayKeyboard => FormulaBarNative.GetForegroundWindow() is var front && front != IntPtr.Zero && front == FormulaBarOverlay.HandleAnyThread;
@@ -779,8 +763,7 @@ internal static class KeyGate
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
-            // A window of our own with no workbook behind it (a list, say) is not another workbook.
-            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window && FormulaBarNative.GetWindowThreadProcessId(now, out _) == _excelThread)
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
             return (_window, _windowSince, _windowBefore);
         }

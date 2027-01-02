@@ -752,13 +752,11 @@ internal sealed class FormulaBarOverlay : Window
         Assist.KeyTrace.Step("text set");
         if (opening?.TakeKeyboard() == false)
             return false;
-        FollowFront();
         if (!IsVisible)
         {
             _lastRect = null;
             Poll(); // in its place first
             ShowOverlay();
-            FollowFront(); // the first showing takes a while
         }
 
         Activate();
@@ -1060,7 +1058,7 @@ internal sealed class FormulaBarOverlay : Window
         UpdateFlags();
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
-        KeyGate.Hold(entering: finish != FinishKey.Pointed);
+        KeyGate.Hold();
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
@@ -1076,7 +1074,7 @@ internal sealed class FormulaBarOverlay : Window
         ShowCell(source, _shownText, _view);
         if (source is not null)
         {
-            KeyGate.Hold(entering: true);
+            KeyGate.Hold();
             CancelRequested?.Invoke(source);
         }
 
@@ -1415,21 +1413,9 @@ internal sealed class FormulaBarOverlay : Window
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         if (_refocusFromCellsOnly && !KeyGate.IsInCells)
             return; // looked at again with the next poll
-        if (_refocusFromCellsOnly)
-            FollowFront();
         _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
-    }
-
-    /// <summary>The user can have gone to another workbook: the overlay comes in front of that one, not of ours with ours.</summary>
-    private void FollowFront()
-    {
-        var front = FormulaBarNative.GetForegroundWindow();
-        if (front == _xlMain || !KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
-            return;
-        Logger.Info("FormulaBar: another workbook is in front: the editor opens there");
-        SetExcelWindow(front);
     }
 
     private static bool IsMouseDown() =>
