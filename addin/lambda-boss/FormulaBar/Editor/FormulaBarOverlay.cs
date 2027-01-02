@@ -1416,6 +1416,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_xlMain != IntPtr.Zero)
             FormulaBarNative.SetForegroundWindow(_xlMain);
+        StayInFront("at once");
     }
 
     private void RefocusIfMouseUp()
@@ -1603,16 +1604,21 @@ internal sealed class FormulaBarOverlay : Window
             Show();
         }
 
-        // Hidden for a moment as an edit ends, while Excel comes to the front: then it came back behind Excel,
-        // and the options window with it.
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (_xlMain != IntPtr.Zero && FormulaBarNative.IsBehind(hwnd, _xlMain))
-        {
-            FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
-            Logger.Info($"FormulaBar: the bar was behind Excel's window; in front again: {!FormulaBarNative.IsBehind(hwnd, _xlMain)}");
-        }
-
+        StayInFront("poll");
         UpdateFlags();
+    }
+
+    /// <summary>
+    ///     When an edit ends and Excel gets the keyboard, its window often comes in front of ours, though it
+    ///     owns it: Excel's own bar covered ours then, and the options window was gone.
+    /// </summary>
+    private void StayInFront(string when)
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsBehind(hwnd, _xlMain))
+            return;
+        FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
+        Logger.Info($"DIAG behind Excel, {when}; in front again: {!FormulaBarNative.IsBehind(hwnd, _xlMain)}");
     }
 
     private void HideByPoll()

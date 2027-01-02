@@ -119,8 +119,7 @@ internal static class FormulaBarNative
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, NativeMethods.SwpNoSize | SwpNoMove | NativeMethods.SwpNoActivate);
 
     /// <summary>
-    ///     An owned window can end up behind its owner: it was hidden while the owner came to the front, and a
-    ///     window that is shown again keeps its old place. Looks down from <paramref name="hwnd" />, where the
+    ///     An owned window can end up behind its owner (<see cref="FormulaBarOverlay" />). Looks down from <paramref name="hwnd" />, where the
     ///     owner is nearly always the next one.
     /// </summary>
     public static bool IsBehind(IntPtr hwnd, IntPtr owner)
