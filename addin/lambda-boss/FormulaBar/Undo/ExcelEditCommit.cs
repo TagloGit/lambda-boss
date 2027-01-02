@@ -1,0 +1,353 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Editor;
+
+namespace LambdaBoss.FormulaBar.Undo;
+
+/// <summary>A commit through Excel's own edit, and who to tell how it went (both on Excel's thread).</summary>
+internal sealed record EditCommit(
+    IntPtr ExcelWindow,
+    string Text,
+    bool Unchanged,
+    FinishKey Finish,
+    Func<bool> IsWritten,
+    Action Succeeded,
+    Action<string?> Failed,
+    Action NoEdit);
+
+/// <summary>
+///     Writes a cell the way the user would in Excel's bar: F2, paste, Enter, as real keys (spec 0023,
+///     second pass). So Ctrl+Z works, with everything before it still there. F2 goes alone; once Excel
+///     is seen to be editing, the rest goes in one piece, and a timer watches Excel work through it.
+///     F2 not opening an edit (a macro has the key) is <see cref="EditCommit.NoEdit" />. Excel refusing (a dialog, or staying in
+///     its edit) is cleared away and reported, and the overlay still has the text. Excel's thread only.
+/// </summary>
+internal static class ExcelEditCommit
+{
+    private const int TickMs = 10;
+
+    /// <summary>Ticks (about 15 ms each, none while Excel calculates) before giving up.</summary>
+    private const int MaxTicks = 500;
+
+    private static EditCommit? _job;
+    private static ClipboardKeeper? _clipboard;
+    private static Stopwatch _clock = new();
+    private static TimerProc? _timerProc; // kept alive while the timer runs
+    private static UIntPtr _timer;
+    private static int _ticks;
+    private static int _quietTicks;
+    private static int _escapes;
+    private static bool _changed;
+    private static bool _refused;
+
+    /// <summary>F2 was sent, the rest not yet.</summary>
+    private static bool _opening;
+
+    /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
+    private static bool _away;
+
+    private static CommitKeys.Content _content;
+    private static int _notDelivered;
+    private static string? _reason;
+
+    /// <summary>A commit's keys are on their way: selection and cell changes now are its own.</summary>
+    public static bool IsRunning => _job is not null;
+
+    /// <summary>Excel says a cell on the sheet changed: the formula is in.</summary>
+    public static void NoteChange() => _changed = true;
+
+    /// <summary>
+    ///     Starts a commit; the source cell must be active and the key gate holding. False, with
+    ///     nothing touched, when the clipboard or the keyboard can't be had: write directly instead.
+    /// </summary>
+    public static bool Start(EditCommit job)
+    {
+        if (_job is not null)
+            return false;
+        _clock = Stopwatch.StartNew();
+        ClipboardKeeper? clipboard = null;
+        var content = job.Unchanged ? CommitKeys.Content.Unchanged
+            : job.Text.Length == 0 ? CommitKeys.Content.Empty
+            : CommitKeys.Content.Paste;
+        if (content == CommitKeys.Content.Paste)
+        {
+            clipboard = new ClipboardKeeper();
+            if (!clipboard.Borrow(job.Text))
+            {
+                Logger.Info("FormulaBar: the clipboard is busy: writing directly");
+                return false;
+            }
+        }
+
+        if (!FocusGrid(job.ExcelWindow))
+        {
+            Logger.Info("FormulaBar: Excel's sheet didn't take the keyboard: writing directly");
+            clipboard?.Restore();
+            return false;
+        }
+
+        var modifiers = KeyGate.HeldModifiers();
+        if (!KeyGate.SendBatch(CommitKeys.OpenEdit(Down(modifiers)), modifiers, job.ExcelWindow))
+        {
+            clipboard?.Restore();
+            return false;
+        }
+
+        _job = job;
+        _clipboard = clipboard;
+        _content = content;
+        _opening = true;
+        _ticks = _quietTicks = _escapes = _notDelivered = 0;
+        _changed = _refused = _away = false;
+        _reason = null;
+        _timerProc = OnTimer;
+        _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TickMs, _timerProc);
+        return true;
+    }
+
+    /// <summary>
+    ///     What to let go first. Enter itself is usually still down: let go, so Excel sees a fresh press.
+    /// </summary>
+    private static List<ushort> Down(IEnumerable<ushort> modifiers) =>
+        modifiers.Concat(KeyGate.UpsHeldBack())
+            .Concat(new[] { CommitKeys.VkReturn, CommitKeys.VkTab }.Where(KeyGate.IsDown)).Distinct().ToList();
+
+    /// <summary>Gives the sheet of <paramref name="excelWindow" /> the keyboard. Excel's thread.</summary>
+    public static bool FocusGrid(IntPtr excelWindow)
+    {
+        var desk = FormulaBarNative.FindWindowEx(excelWindow, IntPtr.Zero, "XLDESK", null);
+        var grid = desk == IntPtr.Zero
+            ? IntPtr.Zero
+            : FormulaBarNative.FindWindowEx(desk, IntPtr.Zero, FormulaBarNative.SheetGridClass, null);
+        if (grid == IntPtr.Zero)
+            return false;
+        // Never over another program; the focus below is then what the user comes back to.
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front != excelWindow && KeyGate.IsOurs(front))
+            FormulaBarNative.SetForegroundWindow(excelWindow);
+        if (FormulaBarNative.GetFocus() != grid)
+            SetFocus(grid);
+        return FormulaBarNative.GetForegroundWindow() == excelWindow && FormulaBarNative.GetFocus() == grid;
+    }
+
+    /// <summary>Excel is showing a dialog.</summary>
+    public static bool HasDialog(IntPtr excelWindow) => !IsWindowEnabled(excelWindow);
+
+    /// <summary>The feature is stopping mid-commit: give the clipboard back.</summary>
+    public static void Abandon()
+    {
+        StopTimer();
+        _clipboard?.Restore();
+        _clipboard = null;
+        _job = null;
+    }
+
+    private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        try
+        {
+            if (_job is { } job)
+                Watch(job);
+            else
+                StopTimer();
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/commit watch", ex);
+            if (_ticks > MaxTicks)
+                End(_changed);
+        }
+    }
+
+    /// <summary>
+    ///     One look at Excel. A timer message only comes once the queue is empty, so when the batch has
+    ///     been delivered Excel has dealt with it, unless it put up a dialog.
+    /// </summary>
+    private static void Watch(EditCommit job)
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front == IntPtr.Zero)
+            return; // between two windows
+        var ours = KeyGate.IsOurs(front);
+        if (!ours)
+        {
+            if (!_away)
+            {
+                _away = true;
+                Logger.Info("FormulaBar: another program came in front during a commit");
+                KeyGate.Drop();
+            }
+
+            if (_opening || KeyGate.BatchDelivered)
+                _clipboard?.Restore(); // Excel has pasted already, or won't
+        }
+
+        if (KeyGate.IsSwitching)
+            return; // wait for Alt or Win to come up, and see who is in front then
+
+        if (ours)
+            _ticks++;
+        if (_ticks > MaxTicks)
+        {
+            Logger.Info("FormulaBar: Excel didn't finish the edit in time");
+            End(_changed);
+            return;
+        }
+
+        // A tick comes when Excel has no more keys waiting: keys not seen after many went elsewhere.
+        if (!KeyGate.BatchDelivered && _notDelivered++ < 50)
+            return;
+
+        if (!IsWindowEnabled(job.ExcelWindow))
+        {
+            var dialog = Dialog(job.ExcelWindow);
+            if (!_refused)
+            {
+                _reason = DialogText.Of(dialog);
+                if (_reason?.IndexOf("circular reference", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    End(true); // a warning, not a refusal: the formula goes in once the user has read it
+                    return;
+                }
+
+                _refused = true;
+                Logger.Info($"FormulaBar: Excel answered with a dialog ({FormulaBarNative.ClassOf(dialog)}): {_reason}");
+            }
+
+            if (_quietTicks++ % 5 != 0)
+                return; // give the last Esc time
+            _escapes++;
+            if (_escapes <= 3 && Press(CommitKeys.VkEscape, front))
+                return;
+            if (dialog != IntPtr.Zero)
+                PostMessage(dialog, _escapes % 2 == 0 ? WmCommand : WmClose, new IntPtr(IdNo), IntPtr.Zero);
+            return;
+        }
+
+        var editing = !FormulaBarKeyHook.IsExcelReady();
+        if (_opening && !_refused && !_away)
+        {
+            if (editing)
+            {
+                _opening = false;
+                _notDelivered = 0;
+                KeyGate.Hold(); // after a long wait for Alt it may have opened
+                var modifiers = KeyGate.HeldModifiers();
+                if (!KeyGate.SendBatch(CommitKeys.Fill(Down(modifiers), _content, job.Finish), modifiers, job.ExcelWindow))
+                {
+                    _refused = true; // leave the edit, and say so
+                    _reason = "Excel lost the keyboard before it was in.";
+                }
+
+                return;
+            }
+
+            if (_quietTicks++ < 3)
+                return;
+            StopTimer();
+            _job = null;
+            _clipboard?.Restore();
+            _clipboard = null;
+            job.NoEdit();
+            return;
+        }
+
+        if (editing)
+        {
+            if (!KeyGate.IsOurs(front))
+                return; // Esc would go to the other program: once the user is back
+            // Still in the edit. Once can be a moment in between; twice isn't.
+            if (_quietTicks++ < 2)
+                return;
+            _refused = true;
+            _quietTicks = 0;
+            if (front == job.ExcelWindow || FocusGrid(job.ExcelWindow))
+                Press(CommitKeys.VkEscape, job.ExcelWindow);
+            return;
+        }
+
+        // After a dialog only the cell tells: one that warned leaves the formula in it, and a
+        // refused value (validation) is announced as a change and then taken back.
+        End(_refused || _away ? !_opening && job.IsWritten() : _changed || job.Unchanged || job.IsWritten());
+    }
+
+    /// <summary>One key to <paramref name="front" />, a window of Excel's own thread. False when it isn't in front.</summary>
+    private static bool Press(ushort vk, IntPtr front) =>
+        FormulaBarNative.GetWindowThreadProcessId(front, out _) == FormulaBarNative.GetCurrentThreadId()
+        && KeyGate.SendBatch(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }, Array.Empty<ushort>(), front);
+
+    private static void End(bool written)
+    {
+        StopTimer();
+        var job = _job;
+        _job = null;
+        _clipboard?.Restore();
+        _clipboard = null;
+        if (job is null)
+            return;
+        Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : "refused")} in {_clock.ElapsedMilliseconds} ms "
+                    + $"({job.Text.Length} characters, {job.Finish})");
+        if (written)
+            job.Succeeded();
+        else
+            job.Failed(_reason ?? (_away ? "another program came in front before it was in." : null));
+    }
+
+    private static void StopTimer()
+    {
+        if (_timer != UIntPtr.Zero)
+            KillTimer(IntPtr.Zero, _timer);
+        _timer = UIntPtr.Zero;
+    }
+
+    /// <summary>The dialog Excel is showing: in front, or the first window of this thread that isn't Excel's or ours.</summary>
+    private static IntPtr Dialog(IntPtr excelWindow)
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (IsDialog(front))
+            return front;
+        var found = IntPtr.Zero;
+        EnumThreadWindows(FormulaBarNative.GetCurrentThreadId(), (h, _) =>
+        {
+            if (!IsDialog(h))
+                return true;
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+
+        bool IsDialog(IntPtr h) =>
+            h != IntPtr.Zero && h != excelWindow && h != FormulaBarOverlay.HandleAnyThread
+            && FormulaBarNative.IsWindowVisible(h) && IsWindowEnabled(h)
+            && FormulaBarNative.GetWindowThreadProcessId(h, out _) == FormulaBarNative.GetCurrentThreadId()
+            && FormulaBarNative.ClassOf(h) != FormulaBarNative.ExcelMainClass;
+    }
+
+    private const uint WmClose = 0x0010;
+    private const uint WmCommand = 0x0111;
+    private const int IdNo = 7;
+
+    private delegate void TimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
+
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint elapse, TimerProc proc);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread, EnumProc proc, IntPtr param);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+}

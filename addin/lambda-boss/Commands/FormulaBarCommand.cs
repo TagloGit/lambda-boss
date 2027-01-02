@@ -8,7 +8,9 @@ using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Results;
+using LambdaBoss.FormulaBar.Undo;
 
 using Excel = Microsoft.Office.Interop.Excel;
 
@@ -18,8 +20,9 @@ namespace LambdaBoss.Commands;
 ///     Wires the formula bar POC's editor surface (spec 0023, #543, Labs switch <c>formulabar</c>) to
 ///     Excel: creates the <see cref="FormulaBarOverlay"/> on the add-in's WPF thread, feeds it the
 ///     active cell from Excel's selection events, turns a selection made while editing into a
-///     pointed reference, installs the F2 / <c>=</c> key hook, and writes a committed formula with
-///     <c>Formula2</c>. Nothing runs while the switch is off.
+///     pointed reference, installs the F2 / <c>=</c> key hook, and writes a committed formula through
+///     Excel's own edit (<see cref="ExcelEditCommit"/>) or with <c>Formula2</c>. Nothing runs while
+///     the switch is off.
 ///     <para>
 ///         Excel's thread never waits on the WPF thread (only <c>BeginInvoke</c>): the overlay is owned
 ///         by <c>XLMAIN</c>, so the two threads' input is linked and a synchronous call could deadlock.
@@ -38,6 +41,9 @@ internal static class FormulaBarCommand
     private static object? _anchor;
 
     private static string? _lastPointed;
+
+    /// <summary>What was selected when the edit began: Ctrl+Enter writes into all of it (main thread).</summary>
+    private static (SourceCell Source, string Address)? _editSelection;
 
     /// <summary>The Excel window a pointing drag started in (main thread).</summary>
     private static object? _anchorWindow;
@@ -89,6 +95,7 @@ internal static class FormulaBarCommand
             _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
+            KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             var xlMain = new IntPtr(_app.Hwnd);
             ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
@@ -103,6 +110,8 @@ internal static class FormulaBarCommand
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
+                        overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
+                        KeyGate.Install(excelThread: false);
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
@@ -156,6 +165,9 @@ internal static class FormulaBarCommand
         _started = false;
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
+        ExcelEditCommit.Abandon();
+        KeyGate.Uninstall();
+        ClipboardKeeper.Shutdown();
         if (_app != null)
         {
             // One at a time: a handler that was never added (a failed start) mustn't stop the rest.
@@ -267,7 +279,7 @@ internal static class FormulaBarCommand
 
     private static void OnSheetSelectionChange(object sh, Excel.Range target)
     {
-        if (_ownSelection)
+        if (_ownSelection || ExcelEditCommit.IsRunning)
             return;
         try
         {
@@ -294,6 +306,8 @@ internal static class FormulaBarCommand
     /// <summary>A cell changed (Ctrl+Enter, paste, undo): re-read the active cell, which may be one of them.</summary>
     private static void OnSheetChange(object sh, Excel.Range target)
     {
+        if (ExcelEditCommit.IsRunning)
+            ExcelEditCommit.NoteChange();
         if (_ownSelection || FormulaBarOverlay.EditingAnyThread)
             return;
         try
@@ -418,7 +432,7 @@ internal static class FormulaBarCommand
     internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
-    private static string CellText(dynamic cell)
+    internal static string CellText(dynamic cell)
     {
         string text = FormulaText(cell.Formula2);
         string prefix = "";
@@ -451,9 +465,24 @@ internal static class FormulaBarCommand
     {
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        if (!CellsSelected())
+            return false; // a shape or chart: F2 and = are about it
+        // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
+        KeyGate.Hold();
         FormulaBarOverlay.Opening();
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
-        Post(o => o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true));
+        Post(o =>
+        {
+            try
+            {
+                o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true);
+            }
+            finally
+            {
+                FormulaBarOverlay.Opened();
+                KeyGate.Release();
+            }
+        });
         return true;
     }
 
@@ -603,7 +632,7 @@ internal static class FormulaBarCommand
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
-    private static void OnCommitRequested(string text, SourceCell source, CommitMove move) =>
+    private static void OnCommitRequested(CommitRequest request) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             if (!ExcelGate.Allows("a commit"))
@@ -611,29 +640,7 @@ internal static class FormulaBarCommand
             _ownSelection = true;
             try
             {
-                var cell = Resolve(source);
-                if (cell is null)
-                {
-                    Post(o => o.CommitFailed($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed)."));
-                    return;
-                }
-
-                SelectIfMoved(cell, source);
-                try
-                {
-                    cell.Formula2 = text;
-                }
-                catch (COMException ex)
-                {
-                    Logger.Info($"FormulaBar: Excel refused the formula for {source} ({ex.Message})");
-                    var message = RejectionMessage(text);
-                    Post(o => o.CommitFailed(message));
-                    return;
-                }
-
-                string stored = CellText(cell);
-                Post(o => o.CommitSucceeded(stored));
-                MoveAfterEnter(cell, move);
+                Commit(request);
             }
             catch (Exception ex)
             {
@@ -647,18 +654,201 @@ internal static class FormulaBarCommand
             }
         });
 
-    private static void OnCancelRequested(SourceCell source, CommitMove move) =>
+    /// <summary>Writes the cell through Excel's own edit, or directly where that can't be. Macro context.</summary>
+    private static void Commit(CommitRequest request)
+    {
+        var source = request.Source;
+        var cell = Resolve(source);
+        if (cell is null)
+        {
+            Post(o => o.CommitFailed($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed)."));
+            return;
+        }
+
+        object cellObject = cell;
+        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        SelectIfMoved(cell, source);
+        // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
+        if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
+        {
+            if (request.Unchanged)
+            {
+                WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving");
+                return;
+            }
+
+            Post(o => o.CommitFailed($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard."));
+            return;
+        }
+
+        var window = new IntPtr((int)app.Hwnd);
+        string before = CellText(cell);
+        var why = CommitRoute.WhyDirect(request.Text, FormulaBarOptions.Get(FormulaBarOptions.Commit), LocaleOf(app),
+            cell.NumberFormat as string ?? "");
+        if (why is null)
+        {
+            var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
+                IsWritten: () => CellText((dynamic)cellObject) is var now && (now != before || now == request.Text),
+                Succeeded: () => AfterCommit(window),
+                Failed: dialog =>
+                {
+                    Logger.Info($"FormulaBar: Excel refused the formula for {source}");
+                    var message = RejectionMessage(request.Text, dialog);
+                    Post(o => o.CommitFailed(message));
+                },
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
+            if (started)
+                return;
+            why = "Excel's edit wasn't available";
+        }
+
+        WriteInstead(request, window, why);
+    }
+
+    /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
+    private static void WriteInstead(CommitRequest request, IntPtr window, string why)
+    {
+        var source = request.Source;
+        var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
+        if (cell is null)
+        {
+            Post(o => o.CommitFailed("The cell can't be reached any more."));
+            return;
+        }
+
+        Logger.Info($"FormulaBar: {source} written directly: {why}");
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
+        {
+            WriteInstead(cell, request, window);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/direct commit", ex);
+            var message = $"The formula couldn't be written: {ex.Message}";
+            Post(o => o.CommitFailed(message));
+        }
+        finally
+        {
+            _ownSelection = own;
+        }
+    }
+
+    private static void WriteInstead(dynamic cell, CommitRequest request, IntPtr window)
+    {
+        var source = request.Source;
+        IReadOnlyList<CellEdit>? undo = null;
+        if (!request.Unchanged)
+        {
+            try
+            {
+                undo = WriteDirectly(cell, request);
+            }
+            catch (COMException ex)
+            {
+                Logger.Info($"FormulaBar: Excel refused the formula for {source} ({ex.Message})");
+                var message = RejectionMessage(request.Text);
+                Post(o => o.CommitFailed(message));
+                return;
+            }
+        }
+
+        MoveAfterEnter(cell, request.Finish);
+        ExcelEditCommit.FocusGrid(window);
+        AfterCommit(window);
+        if (undo is not null)
+            DirectUndo.Add(undo); // last: any change after it would clear it
+        else if (!request.Unchanged)
+            DirectUndo.Forget();
+    }
+
+    /// <summary>
+    ///     The formula is in and Excel has the keyboard: end the edit, show the cell Excel moved to,
+    ///     then play back what was typed meanwhile, in that order.
+    /// </summary>
+    private static void AfterCommit(IntPtr window)
+    {
+        Post(o => o.CommitSucceeded());
+        if (ExcelEditCommit.HasDialog(window))
+            ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
+        else
+            ReadActiveCell();
+        Post(_ => KeyGate.Release());
+    }
+
+    /// <summary>
+    ///     Formula2 into the cell, or (Ctrl+Enter) the whole selection, or an array formula over it.
+    ///     Returns what to undo, or null when it can't be undone.
+    /// </summary>
+    private static IReadOnlyList<CellEdit>? WriteDirectly(dynamic cell, CommitRequest request)
+    {
+        var (book, sheet) = (request.Source.Workbook, request.Source.Sheet);
+        if (request.Finish is not (FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter))
+        {
+            string before = CellText(cell);
+            var format = cell.NumberFormat as string;
+            cell.Formula2 = request.Text;
+            return new[] { new CellEdit(book, sheet, request.Source.Address, before, CellText(cell), format) };
+        }
+
+        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        dynamic selection = app.ActiveWindow.RangeSelection;
+        if (request.Finish == FinishKey.CtrlShiftEnter)
+        {
+            selection.FormulaArray = request.Text;
+            return null;
+        }
+
+        List<CellEdit>? edits = null;
+        if ((double)selection.CountLarge <= DirectUndo.MaxCells)
+        {
+            edits = new List<CellEdit>();
+            foreach (var o in selection.Cells)
+            {
+                dynamic c = o;
+                edits.Add(new CellEdit(book, sheet, (string)c.Address(false, false), CellText(c), "", c.NumberFormat as string));
+                HiddenSheetEvaluator.Release((object)o);
+            }
+        }
+
+        cell.Formula2 = request.Text;
+        // Relative to the active cell, as Ctrl+Enter is; A1 text would be read from the first cell.
+        if ((bool)cell.HasFormula)
+            selection.Formula2R1C1 = cell.Formula2R1C1;
+        else
+            selection.Formula2 = request.Text;
+        dynamic ws = cell.Worksheet;
+        return edits?.Select(e => e with { After = CellText(ws.Range[e.Address]) }).ToList();
+    }
+
+    /// <summary>How this Excel reads typed text.</summary>
+    private static TypingLocale LocaleOf(dynamic app)
+    {
+        const int xlDecimalSeparator = 3, xlListSeparator = 5, xlR1C1 = -4150, msoLanguageIdUi = 2, english = 9;
+        try
+        {
+            return new TypingLocale((string)app.International[xlListSeparator], (string)app.International[xlDecimalSeparator],
+                (int)app.ReferenceStyle == xlR1C1, ((int)app.LanguageSettings.LanguageID[msoLanguageIdUi] & 0x3FF) == english);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/locale", ex);
+            return new TypingLocale("?", "?", false, false); // can't tell: write directly
+        }
+    }
+
+    private static void OnCancelRequested(SourceCell source) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
-            if (!ExcelGate.Allows("a cancel"))
-                return;
             _ownSelection = true;
             try
             {
-                if (Resolve(source) is { } cell)
+                if (ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
                 {
                     SelectIfMoved(cell, source);
-                    MoveAfterEnter(cell, move);
+                    dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+                    ExcelEditCommit.FocusGrid(new IntPtr((int)app.Hwnd));
                 }
             }
             catch (Exception ex)
@@ -668,6 +858,7 @@ internal static class FormulaBarCommand
             finally
             {
                 _ownSelection = false;
+                KeyGate.Release();
             }
         });
 
@@ -680,11 +871,13 @@ internal static class FormulaBarCommand
     /// <summary>
     ///     The step Enter takes from the written cell (rows, columns): Excel's own
     ///     <c>MoveAfterReturn</c> / <c>MoveAfterReturnDirection</c>, reversed for Shift+Enter; none
-    ///     for <see cref="CommitMove.Stay"/> or when Excel's option is off. Pure.
+    ///     when Excel's option is off. Tab goes right and Shift+Tab left; the Ctrl keys stay. Pure.
     /// </summary>
-    internal static (int Rows, int Columns) EnterStep(CommitMove move, bool excelMoves, int direction)
+    internal static (int Rows, int Columns) EnterStep(FinishKey finish, bool excelMoves, int direction)
     {
-        if (move == CommitMove.Stay || !excelMoves)
+        if (finish is FinishKey.Tab or FinishKey.ShiftTab)
+            return (0, finish == FinishKey.Tab ? 1 : -1);
+        if (finish is not (FinishKey.Enter or FinishKey.ShiftEnter) || !excelMoves)
             return (0, 0);
         var (r, c) = direction switch
         {
@@ -693,17 +886,16 @@ internal static class FormulaBarCommand
             XlToLeft => (0, -1),
             _ => (1, 0)
         };
-        return move == CommitMove.Previous ? (-r, -c) : (r, c);
+        return finish == FinishKey.ShiftEnter ? (-r, -c) : (r, c);
     }
 
     /// <summary>
-    ///     After Enter (spec 0023): selects the next cell as
-    ///     Excel's Enter would, and shows it. Nothing at the sheet's edge. Macro context, inside
-    ///     <c>_ownSelection</c>.
+    ///     After a direct write: selects the next cell as Excel's Enter or Tab would. Nothing at the
+    ///     sheet's edge. Macro context, inside <c>_ownSelection</c>.
     /// </summary>
-    private static void MoveAfterEnter(dynamic cell, CommitMove move)
+    private static void MoveAfterEnter(dynamic cell, FinishKey finish)
     {
-        if (move == CommitMove.Stay)
+        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter)
             return;
         var fetched = new List<object?>(); // every COM object fetched here, released at the end
         T Keep<T>(T o)
@@ -727,7 +919,7 @@ internal static class FormulaBarCommand
                 // Can't read Excel's option: down, as its default.
             }
 
-            var (dr, dc) = EnterStep(move, excelMoves, direction);
+            var (dr, dc) = EnterStep(finish, excelMoves, direction);
             if (dr == 0 && dc == 0)
                 return;
             int row = cell.Row;
@@ -756,7 +948,6 @@ internal static class FormulaBarCommand
                 if (!CanSelect(sheet, target))
                     return;
                 target.Activate(); // keeps the block selected
-                ReadActiveCell();
                 return;
             }
 
@@ -767,7 +958,6 @@ internal static class FormulaBarCommand
             if (!CanSelect(sheet, nextCell))
                 return;
             nextCell.Select();
-            ReadActiveCell();
         }
         catch (Exception ex)
         {
@@ -807,12 +997,14 @@ internal static class FormulaBarCommand
     }
 
     /// <summary>
-    ///     What the status strip says when Excel refuses a formula: Excel gives no reason over COM,
-    ///     so the bracket and shape check says what it can.
+    ///     What the status strip says when Excel refuses a formula: what Excel's own dialog said
+    ///     (<paramref name="dialog" />), when it could be read; else what the bracket and shape check finds.
     /// </summary>
-    internal static string RejectionMessage(string text)
+    internal static string RejectionMessage(string text, string? dialog = null)
     {
         const string Tail = " Fix it and press Enter, or Esc to discard.";
+        if (dialog is not null && dialog.StartsWith("Update Values", StringComparison.OrdinalIgnoreCase))
+            return "Excel can't find a sheet or workbook the formula names." + Tail;
         try
         {
             var problem = FormulaChecker.Check(text).Problems.FirstOrDefault(p =>
@@ -826,7 +1018,9 @@ internal static class FormulaBarCommand
             Logger.Error("FormulaBar/reject message", ex);
         }
 
-        return "Excel didn't accept the formula." + Tail;
+        if (dialog is null && text.Contains("!"))
+            return "Excel didn't accept the formula. Does the sheet it names exist?" + Tail;
+        return (dialog is null ? "Excel didn't accept the formula." : $"Excel didn't accept the formula: {dialog}") + Tail;
     }
 
     /// <summary>The source cell's range, or null when its workbook or sheet is gone. Macro context.</summary>
@@ -844,23 +1038,83 @@ internal static class FormulaBarCommand
         }
     }
 
-    /// <summary>Puts Excel's selection back on the cell if pointing moved it. Macro context.</summary>
+    /// <summary>Notes what is selected as an edit begins. Macro context.</summary>
+    private static void NoteEditSelection()
+    {
+        try
+        {
+            _editSelection = null;
+            if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
+                _editSelection = (source, SelectionAddress());
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/edit selection", ex);
+        }
+    }
+
+    private static string SelectionAddress()
+    {
+        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        dynamic window = app.ActiveWindow;
+        dynamic range = window.RangeSelection;
+        string address = range.Address(false, false);
+        HiddenSheetEvaluator.Release((object)range);
+        HiddenSheetEvaluator.Release((object)window);
+        return address;
+    }
+
+    /// <summary>
+    ///     Puts Excel's selection back as it was when the edit began, the cell active, if pointing
+    ///     moved it. Macro context.
+    /// </summary>
     private static void SelectIfMoved(dynamic cell, SourceCell source)
     {
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
         dynamic active = app.ActiveCell;
+        var selected = _editSelection is { } noted && noted.Source == source ? noted.Address : null;
         if (active != null)
         {
             dynamic ws = active.Worksheet;
             if ((string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
-                                                         && (string)active.Address(false, false) == source.Address)
+                                                         && (string)active.Address(false, false) == source.Address
+                                                         && (selected is null || SelectionAddress() == selected)
+                                                         && CellsSelected())
                 return;
         }
 
         dynamic sheet = cell.Worksheet;
         sheet.Parent.Activate();
         sheet.Activate();
-        cell.Select();
+        if (selected is null)
+        {
+            cell.Select();
+            return;
+        }
+
+        sheet.Range[selected].Select();
+        cell.Activate();
+    }
+
+    /// <summary>Cells are selected, not a shape or a chart (which would take the keys).</summary>
+    private static bool CellsSelected()
+    {
+        object? selection = null;
+        try
+        {
+            dynamic app = _app!;
+            selection = (object?)app.Selection;
+            return selection is not null && IsRange(selection);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/selected", ex);
+            return true;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(selection);
+        }
     }
 
     /// <summary>
