@@ -36,8 +36,10 @@ internal sealed class GridPointing
     private TextAnchor? _lateStart;
     private TextAnchor? _lateEnd;
 
-    // Enter was pressed before that answer: the commit waits for it.
-    private FinishKey? _waiting;
+    // Enter, an arrow or an editing key was pressed before that answer, and waits for it. The keys
+    // after it are kept (KeyGate).
+    private Action? _waiting;
+    private string _tookTooLong = "";
     private readonly DispatcherTimer _patience;
 
     // Mirrors for Excel's thread.
@@ -71,7 +73,7 @@ internal sealed class GridPointing
         DockPanel.SetDock(_modeLabel, Dock.Right);
         overlay.SidePanel.Children.Add(_modeLabel);
         _patience = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _patience.Tick += (_, _) => StopWaiting("Excel is still busy finding the cells you pointed at, so nothing was written yet. Press Enter again in a moment.");
+        _patience.Tick += (_, _) => StopWaiting(_tookTooLong);
 
         overlay.EditStarted += (_, _) =>
         {
@@ -163,6 +165,13 @@ internal sealed class GridPointing
             var mods = Keyboard.Modifiers;
             var key = KeyOf(e);
             var ctrl = (mods & ModifierKeys.Control) != 0;
+            if (_late is not null && ActsOnText(key, mods))
+            {
+                e.Handled = true;
+                HoldBack(key, mods);
+                return;
+            }
+
             if (MoveFor(key, mods) is { } move)
             {
                 if (ctrl && Move(move, ctrl, (mods & ModifierKeys.Shift) != 0))
@@ -171,6 +180,13 @@ internal sealed class GridPointing
             }
 
             Settle();
+            if (_late is not null && ActsOnText(key, mods))
+            {
+                e.Handled = true;
+                HoldBack(key, mods);
+                return;
+            }
+
             if (key != Key.End)
                 _endKey = false;
             if (key == Key.Space && (mods is ModifierKeys.Control or ModifierKeys.Shift) && _overlay.PointedIsLive && ArrowsPoint)
@@ -271,9 +287,6 @@ internal sealed class GridPointing
         var live = _pending is not null || _overlay.PointedIsLive;
         if (!sheetStep && (!ArrowsPoint || (!live && !_enterMode)))
             return !ctrl && !shift && ToEndOfText(key);
-        if (_late is not null)
-            return true; // where this one starts isn't known yet
-
         if (key is PointKey.Left or PointKey.Right or PointKey.Up or PointKey.Down)
             ctrl |= _endKey;
         _endKey = false;
@@ -376,10 +389,12 @@ internal sealed class GridPointing
         _late = null;
         var placed = !start.IsDeleted && !end.IsDeleted && end.Offset >= start.Offset && request.Reference is not null;
         if (placed)
-            _editor.Document.Replace(start.Offset, end.Offset - start.Offset, request.Reference!);
-        if (_waiting is not { } finish)
+            _overlay.InsertLateReference(start.Offset, end.Offset - start.Offset, request.Reference!);
+        Refresh();
+        if (_waiting is not { } next)
             return;
-        if (!placed)
+        // A change of sheet has no reference.
+        if (!placed && request.Key is not (PointKey.NextSheet or PointKey.PreviousSheet))
         {
             StopWaiting("Excel couldn't give the cells you pointed at, so nothing was written. Point at them again.");
             return;
@@ -387,7 +402,7 @@ internal sealed class GridPointing
 
         _waiting = null;
         _patience.Stop();
-        _overlay.FinishWaitingCommit(finish);
+        next();
     }
 
     /// <summary>
@@ -399,12 +414,59 @@ internal sealed class GridPointing
         Settle();
         if (_late is null)
             return false;
-        _waiting = finish;
+        WaitForAnswer(() => _overlay.FinishWaitingCommit(finish),
+            "Excel is still busy finding the cells you pointed at, so nothing was written yet. Press Enter again in a moment.");
+        return true;
+    }
+
+    private void WaitForAnswer(Action next, string tookTooLong)
+    {
+        _waiting = next;
+        _tookTooLong = tookTooLong;
         KeyGate.Hold();
         _patience.Stop();
         _patience.Start();
-        return true;
     }
+
+    /// <summary>
+    ///     What this key does depends on the reference still to come, so it waits, and every key and
+    ///     click after it. Typing goes on meanwhile; Enter, Tab and Esc have their own way.
+    /// </summary>
+    private static bool ActsOnText(Key key, ModifierKeys mods)
+    {
+        var (ctrl, alt) = ((mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Alt) != 0);
+        return key switch
+        {
+            Key.Enter or Key.Tab or Key.Escape => false,
+            Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown
+                or Key.Back or Key.Delete or Key.Insert or (>= Key.F1 and <= Key.F24) => true,
+            Key.Space when mods == ModifierKeys.Shift => true,
+            _ => ctrl && !alt // with Alt it is AltGr, which types
+        };
+    }
+
+    private void HoldBack(Key key, ModifierKeys mods) =>
+        WaitForAnswer(() =>
+        {
+            if (Keyboard.Modifiers == mods)
+            {
+                _overlay.ForwardPress(KeyInterop.VirtualKeyFromKey(key));
+            }
+            else if (MoveFor(key, mods) is { } move)
+            {
+                Move(move, (mods & ModifierKeys.Control) != 0, (mods & ModifierKeys.Shift) != 0);
+            }
+            else
+            {
+                // Its Ctrl or Shift is up by now: it can't be done as pressed, so nor can what follows.
+                KeyGate.Drop();
+                _overlay.SetStatus("Excel was busy, and the last keys were not used. Press them again.");
+                return;
+            }
+
+            if (!FormulaBarOverlay.CommittingAnyThread)
+                KeyGate.Release();
+        }, "Excel is still busy finding the cells you pointed at. The keys pressed since were not used; press them again in a moment.");
 
     private void StopWaiting(string why)
     {

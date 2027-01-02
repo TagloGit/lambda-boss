@@ -51,6 +51,18 @@ internal static class CommitKeys
     public static readonly ushort[] Modifiers =
         { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
 
+    /// <summary>A click kept among the keys: the left button's own code, which no key has.</summary>
+    public static readonly KeyStroke Click = new(0x01, false);
+
+    /// <summary>How many of the held keys come before the first click.</summary>
+    public static int BeforeClick(IReadOnlyList<KeyStroke> held)
+    {
+        for (var i = 0; i < held.Count; i++)
+            if (held[i] == Click)
+                return i;
+        return held.Count;
+    }
+
     public static bool IsModifier(ushort vk) =>
         vk is VkShift or VkControl or VkMenu || Array.IndexOf(Modifiers, vk) >= 0;
 

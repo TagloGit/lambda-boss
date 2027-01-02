@@ -50,7 +50,7 @@ internal interface ISheetView
     (int Row, int Column) FirstFree { get; }
 
     /// <summary>The last used cell: where Ctrl+End goes.</summary>
-    (int Row, int Column) LastUsed { get; }
+    (int Row, int Column) LastUsed(bool visible);
 }
 
 /// <summary>
@@ -100,7 +100,7 @@ internal static class PointMoves
             PointKey.PageLeft => (row, Landing(column - sheet.PageColumns(-1), EnterSteps.SheetColumns, sheet.ColumnHidden)),
             PointKey.PageRight => (row, Landing(column + sheet.PageColumns(1), EnterSteps.SheetColumns, sheet.ColumnHidden)),
             PointKey.Home => ctrl ? sheet.FirstFree : (row, sheet.FirstFree.Column),
-            PointKey.End when ctrl => sheet.LastUsed,
+            PointKey.End when ctrl => sheet.LastUsed(visible: !extend), // Shift takes the hidden ones in
             _ => (row, column)
         };
         if (extend)

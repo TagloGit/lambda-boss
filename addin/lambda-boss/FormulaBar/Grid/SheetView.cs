@@ -101,20 +101,18 @@ internal sealed class SheetView : ISheetView, IDisposable
         }
     }
 
-    public (int Row, int Column) LastUsed
+    public (int Row, int Column) LastUsed(bool visible)
     {
-        get
-        {
-            // Not SpecialCells' last cell: that leaves out columns used only in hidden rows. A hidden
-            // last row or column gives the one before it.
-            var used = BoxOf((object)Keep((object)_sheet.UsedRange));
-            var (row, column) = (used.Bottom, used.Right);
-            while (row > used.Top && row > used.Bottom - EnterSteps.MaxSkip && RowHidden(row))
-                row--;
-            while (column > used.Left && column > used.Right - EnterSteps.MaxSkip && ColumnHidden(column))
-                column--;
+        // Not SpecialCells' last cell: that leaves out columns used only in hidden rows.
+        var used = BoxOf((object)Keep((object)_sheet.UsedRange));
+        var (row, column) = (used.Bottom, used.Right);
+        if (!visible)
             return (row, column);
-        }
+        while (row > used.Top && row > used.Bottom - EnterSteps.MaxSkip && RowHidden(row))
+            row--;
+        while (column > used.Left && column > used.Right - EnterSteps.MaxSkip && ColumnHidden(column))
+            column--;
+        return (row, column);
     }
 
     // ------------------------------------------------------------ panes

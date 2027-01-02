@@ -8,6 +8,12 @@ namespace LambdaBoss.FormulaBar.Editor;
 internal enum PointerPhase
 {
     Down,
+
+    /// <summary>The second press of a double click.</summary>
+    DoubleDown,
+
+    /// <summary>The right button, only while keys are kept.</summary>
+    RightDown,
     Move,
     Up
 }
@@ -18,7 +24,8 @@ internal enum PointerPhase
 ///     with its screen point. When the handler takes it, Excel never sees the press, the moves or the
 ///     release. What it doesn't take (scroll bars, the tab buttons, a press while Excel is busy) is
 ///     Excel's. A right click on the sheet is swallowed mid-edit: no cell menu, whose Delete or Paste
-///     would act on the cells. Main thread only.
+///     would act on the cells. While typed keys are kept (<see cref="Undo.KeyGate" />) every press on
+///     the sheet is the handler's, so it takes its turn among them. Main thread only.
 /// </summary>
 internal static class FormulaBarMouseHook
 {
@@ -42,8 +49,8 @@ internal static class FormulaBarMouseHook
 
     /// <summary>
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
-    ///     only in Excel's Ready mode, with the phase, the screen point and the grid window under it;
-    ///     for <see cref="PointerPhase.Down"/> it returns whether it pointed at a cell (the click is
+    ///     with the phase, the screen point and the grid window under it. A press comes only in Excel's
+    ///     Ready mode or while keys are kept, and the handler returns whether it took it (the click is
     ///     then swallowed, else it goes to Excel).
     /// </summary>
     public static void Install(Func<PointerPhase, int, int, IntPtr, bool> handler)
@@ -73,7 +80,8 @@ internal static class FormulaBarMouseHook
         {
             if (code == 0 && _handler is { } handler)
             {
-                if (!FormulaBarOverlay.EditingAnyThread)
+                var keeping = Undo.KeyGate.IsKeeping;
+                if (!FormulaBarOverlay.EditingAnyThread && !keeping)
                 {
                     _dragging = false;
                 }
@@ -83,17 +91,24 @@ internal static class FormulaBarMouseHook
                     var info = Marshal.PtrToStructure<MouseHookStruct>(lParam);
                     var onGrid = info.HitTestCode == HtClient
                                  && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass;
-                    // Excel's own edit is writing the formula: a click now would point in it.
-                    if (onGrid && !_dragging && FormulaBarOverlay.CommittingAnyThread && msg is >= WmLButtonDown and <= WmRButtonDblClk)
-                        return new IntPtr(1);
+                    if (onGrid && !keeping && FormulaBarOverlay.CommittingAnyThread
+                        && msg is WmLButtonDown or WmLButtonDblClk or WmRButtonDown)
+                    {
+                        // The gate gave up on a slow commit. Excel's own edit is writing the formula, and
+                        // a click now would point in it: keep it, and the keys after it, until that ends.
+                        Undo.KeyGate.Hold();
+                        keeping = true;
+                    }
+
                     switch (msg)
                     {
                         case WmLButtonDown or WmLButtonDblClk when onGrid:
                         {
                             // The object model only in Ready mode: a hook also runs inside Excel's own
                             // message peeks (a long recalc), where a COM call would re-enter Excel.
-                            var ready = FormulaBarKeyHook.IsExcelReady();
-                            _dragging = ready && handler(PointerPhase.Down, info.X, info.Y, info.Hwnd);
+                            var ready = keeping || FormulaBarKeyHook.IsExcelReady();
+                            var phase = msg == WmLButtonDblClk ? PointerPhase.DoubleDown : PointerPhase.Down;
+                            _dragging = ready && handler(phase, info.X, info.Y, info.Hwnd);
                             if (_dragging)
                                 return new IntPtr(1);
                             // A scroll bar or a tab button: Excel's, down and up.
@@ -107,8 +122,10 @@ internal static class FormulaBarMouseHook
                                 _dragging = false;
                                 handler(PointerPhase.Up, info.X, info.Y, info.Hwnd);
                             }
-                            else if (FormulaBarKeyHook.IsExcelReady())
+                            else
+                            {
                                 handler(PointerPhase.Move, info.X, info.Y, info.Hwnd);
+                            }
 
                             return new IntPtr(1);
                         case WmLButtonUp when _dragging:
@@ -118,6 +135,8 @@ internal static class FormulaBarMouseHook
                         case WmRButtonDown or WmRButtonUp or WmRButtonDblClk when onGrid:
                             // Mid-edit a right click would move the selection (pointing) and open the
                             // cell menu, whose Delete or Paste would act on the cells.
+                            if (keeping && msg == WmRButtonDown)
+                                handler(PointerPhase.RightDown, info.X, info.Y, info.Hwnd);
                             return new IntPtr(1);
                     }
                 }

@@ -224,11 +224,20 @@ what the editor does:
 
 The editor asks Excel's thread for each pointing key and doesn't wait, unless another key is typed before
 the answer: then up to 250 ms. After that typing goes on and the reference is put in its place when it
-comes. Enter waits for it, and after 5 s says why nothing was written.
+comes. Enter waits for it, and after 5 s says why nothing was written. An arrow or any other key that acts on
+the text (F4, Backspace, Ctrl+Z) waits too, with every key and click after it.
 
 An arrow or a click that enters the formula goes through Excel's own edit like Enter (`FinishKey.Pointed`).
 The move is made once the formula is in, then the cell it leads to is read, then the keys typed meanwhile are
-played back. Clicks on the sheet during the write are swallowed.
+played back.
+
+**Clicks keep their place among the keys.** While keys are kept (the editor is opening, the formula is being
+written, a key waits for Excel) a press on the sheet is kept with them, with where the button went. In its turn
+it points, or, once the edit has ended, selects what Excel's own click or drag would have. One that can't be
+done then (a right or double click, Ctrl, a group button, Excel in an edit of its own) is dropped together with
+the keys after it: they were meant for where it led.
+
+Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, so a total counts it.
 
 ### Committing (option `commit`)
 

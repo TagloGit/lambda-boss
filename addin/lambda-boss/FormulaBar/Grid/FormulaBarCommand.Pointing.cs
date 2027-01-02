@@ -223,38 +223,12 @@ internal static partial class FormulaBarCommand
             return;
         void Show(bool pointing)
         {
-            if (!ExcelGate.Allows("a sheet tab"))
+            if (pointing)
+                FreshPointing();
+            if (ShowTab(name, grid) is not { } bookName || !pointing)
                 return;
-            object? window = null;
-            object? sheet = null;
-            object? book = null;
-            try
-            {
-                window = WindowOf(grid);
-                if (window is null)
-                    return;
-                if (pointing)
-                    FreshPointing();
-                book = (object)((dynamic)window).Parent;
-                sheet = (object)((dynamic)book).Sheets[name];
-                ((dynamic)window).Activate();
-                ShowSheet(sheet);
-                if (!pointing)
-                    return;
-                string bookName = ((dynamic)book).Name;
-                var prefix = PointingText.Qualifier(bookName == source.Workbook ? null : bookName, name);
-                Post(o => o.InsertPointedReference(prefix));
-            }
-            catch (Exception ex)
-            {
-                Logger.Error("FormulaBar/show sheet", ex);
-            }
-            finally
-            {
-                HiddenSheetEvaluator.Release(sheet);
-                HiddenSheetEvaluator.Release(book);
-                HiddenSheetEvaluator.Release(window);
-            }
+            var prefix = PointingText.Qualifier(bookName == source.Workbook ? null : bookName, name);
+            Post(o => o.InsertPointedReference(prefix));
         }
 
         var open = GridPointing.LiveAnyThread || GridPointing.SpotAnyThread == PointSpot.Open;
@@ -267,6 +241,38 @@ internal static partial class FormulaBarCommand
         // At once, not as a queued macro: the next press may already be on its way to this sheet.
         Show(pointing: open);
         Post(o => o.FinishPointing());
+    }
+
+    /// <summary>Shows a sheet of the workbook whose grid this is. Its workbook's name, or null when it couldn't.</summary>
+    private static string? ShowTab(string name, IntPtr grid)
+    {
+        if (!ExcelGate.Allows("a sheet tab"))
+            return null;
+        object? window = null;
+        object? sheet = null;
+        object? book = null;
+        try
+        {
+            window = WindowOf(grid);
+            if (window is null)
+                return null;
+            book = (object)((dynamic)window).Parent;
+            sheet = (object)((dynamic)book).Sheets[name];
+            ((dynamic)window).Activate();
+            ShowSheet(sheet);
+            return (string)((dynamic)book).Name;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/show sheet", ex);
+            return null;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(window);
+        }
     }
 
     // ------------------------------------------------------------ entering the formula by moving on
@@ -353,20 +359,37 @@ internal static partial class FormulaBarCommand
         {
             switch (phase)
             {
+                case PointerPhase.Up when _keptDown is { } kept:
+                    _keptDown = null;
+                    kept.To = (x, y);
+                    kept.Released = true;
+                    return true;
+                case PointerPhase.Move when _keptDown is { } kept:
+                    kept.To = (x, y);
+                    return true;
                 case PointerPhase.Up:
+                    if (_dragging && FormulaBarKeyHook.IsExcelReady())
+                        DragTo(x, y);
                     EndDrag();
                     Post(o => o.FinishPointing());
                     return true;
                 case PointerPhase.Move:
-                    if (_dragging)
+                    if (_dragging && FormulaBarKeyHook.IsExcelReady())
                         DragTo(x, y);
                     return true;
             }
 
             EndDrag();
-            if (KeyGate.KeepClick(() => ClickLater(x, y, grid)))
-                return true; // the editor is still opening: after the keys typed before it
-            return OnPress(x, y, grid);
+            _keptDown = null;
+            var click = new KeptClick(phase, x, y, grid, IsKeyDown(0x10), IsKeyDown(0x11));
+            if (KeyGate.KeepClick(() => PlayClick(click)))
+            {
+                if (phase != PointerPhase.RightDown)
+                    _keptDown = click;
+                return true;
+            }
+
+            return phase != PointerPhase.RightDown && OnPress(x, y, grid, click.Shift, click.Ctrl);
         }
         catch (Exception ex)
         {
@@ -376,7 +399,7 @@ internal static partial class FormulaBarCommand
         }
     }
 
-    private static bool OnPress(int x, int y, IntPtr grid)
+    private static bool OnPress(int x, int y, IntPtr grid, bool shift, bool ctrl)
     {
         if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
             return false;
@@ -387,34 +410,14 @@ internal static partial class FormulaBarCommand
             return true;
         }
 
-        return PressOnSheet(x, y, grid, source);
+        return PressOnSheet(x, y, grid, source, shift, ctrl);
     }
-
-    /// <summary>The keys before this click are in the editor's queue: let it work through them, then click.</summary>
-    private static void ClickLater(int x, int y, IntPtr grid) =>
-        _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => ExcelAsyncUtil.QueueAsMacro(() =>
-        {
-            try
-            {
-                if (ExcelGate.Allows("a click") && OnPress(x, y, grid))
-                    OnPointer(PointerPhase.Up, x, y, grid);
-            }
-            finally
-            {
-                // A click that enters the formula is a commit, which lets the keys go itself.
-                Post(_ =>
-                {
-                    if (!FormulaBarOverlay.CommittingAnyThread)
-                        KeyGate.Release();
-                });
-            }
-        })));
 
     /// <summary>The tab strip is the grid window's last rows of pixels: only there is a tab asked for.</summary>
     private static bool NearBottom(int y, IntPtr grid) =>
         FormulaBarNative.RectOf(grid) is { } r && y > r.Bottom - Math.Max(60, r.Height / 12);
 
-    private static bool PressOnSheet(int x, int y, IntPtr grid, SourceCell source)
+    private static bool PressOnSheet(int x, int y, IntPtr grid, SourceCell source, bool shift, bool ctrl)
     {
         object? window = null;
         object? sheet = null;
@@ -445,8 +448,6 @@ internal static partial class FormulaBarCommand
             if (block is null)
                 return false;
 
-            var shift = IsKeyDown(0x10);
-            var ctrl = IsKeyDown(0x11);
             if (GridPointing.SpotAnyThread == PointSpot.Inside)
                 return true; // in a string: nothing to point for, and nothing for Excel to do
             if (!GridPointing.LiveAnyThread && GridPointing.SpotAnyThread == PointSpot.Finished)
@@ -688,21 +689,32 @@ internal static partial class FormulaBarCommand
         }
     }
 
-    private static void SelectOn(string bookName, string sheetName, string address)
+    /// <summary>Selects cells; <paramref name="active" />: the active one of them. False when that isn't allowed.</summary>
+    private static bool SelectOn(string bookName, string sheetName, string address, string? active = null)
     {
         object? sheet = null;
         object? range = null;
+        object? cell = null;
         try
         {
             sheet = (object)((dynamic)_app!).Workbooks[bookName].Sheets[sheetName];
             ((dynamic)sheet).Parent.Activate();
             ((dynamic)sheet).Activate();
             range = (object)((dynamic)sheet).Range[address];
-            if (CanSelect((dynamic)sheet, (dynamic)range))
-                ((dynamic)range).Select();
+            if (!CanSelect((dynamic)sheet, (dynamic)range))
+                return false;
+            ((dynamic)range).Select();
+            if (active is not null)
+            {
+                cell = (object)((dynamic)sheet).Range[active];
+                ((dynamic)cell).Activate();
+            }
+
+            return true;
         }
         finally
         {
+            HiddenSheetEvaluator.Release(cell);
             HiddenSheetEvaluator.Release(range);
             HiddenSheetEvaluator.Release(sheet);
         }

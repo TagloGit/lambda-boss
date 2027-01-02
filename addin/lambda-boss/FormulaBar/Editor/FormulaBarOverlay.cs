@@ -533,6 +533,17 @@ internal sealed class FormulaBarOverlay : Window
 
     internal string? PointedText => _pointed?.Text;
 
+    /// <summary>
+    ///     A reference that took its time goes where it belongs, before what was typed since. The next
+    ///     arrow or F4 still finds the one last pointed at: this one, or one clicked meanwhile.
+    /// </summary>
+    internal void InsertLateReference(int start, int length, string reference)
+    {
+        var later = _pointed is { } p && p.Start >= start + length ? p : null;
+        Editor.Document.Replace(start, length, reference);
+        _pointed = later is null ? new PointedReference(start, reference) : later with { Start = later.Start + reference.Length - length };
+    }
+
     /// <summary>The reference last pointed at is text like any other from now on.</summary>
     internal void ForgetPointed() => _pointed = null;
 

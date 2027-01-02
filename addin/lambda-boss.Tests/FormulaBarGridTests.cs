@@ -229,7 +229,7 @@ public class PointMovesTests
         public int PageRows(int direction) => 38;
         public int PageColumns(int direction) => 24;
         public (int Row, int Column) FirstFree => (1, 1);
-        public (int Row, int Column) LastUsed => (16, 12);
+        public (int Row, int Column) LastUsed(bool visible) => (visible ? 15 : 16, 12);
     }
 
     [Theory]
@@ -247,6 +247,7 @@ public class PointMovesTests
     [InlineData("B12", "C+Home", "A1")]
     [InlineData("C12", "Up S+Home", "A11:C11")]
     [InlineData("B12", "Up CS+End", "B11:L16")]
+    [InlineData("B12", "C+End", "L15")]
     [InlineData("B12", "CS+Down", "B12:B1048576")]
     [InlineData("B12", "Up S+Up CS+Right", "B10:XFD11")]
     [InlineData("B12", "Left Left Left", "A12")]
