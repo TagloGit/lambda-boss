@@ -821,7 +821,7 @@ internal static partial class FormulaBarCommand
             // Selecting the cell would pull the user back.
             if (fills && _editSelection is { } noted && noted.Source == source)
                 request = request with { Fill = cell.Worksheet.Range[noted.Address] };
-            return WriteInstead(request, own, "another workbook is in front");
+            return WriteInstead(request, own, "another workbook is in front", tell: true);
         }
 
         SelectIfMoved(cell, source);
@@ -842,15 +842,31 @@ internal static partial class FormulaBarCommand
         if (why is null)
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
-                IsWritten: () => CellText((dynamic)cellObject) is var now && (now != before || now == request.Text),
+                Before: before,
+                Now: () =>
+                {
+                    try
+                    {
+                        return CellText((dynamic)cellObject);
+                    }
+                    catch (COMException ex) when (ex.HResult == unchecked((int)0x800A01A8))
+                    {
+                        return null; // the cell is gone
+                    }
+                },
                 Succeeded: () => EndCommit(() => new CommitEnd.Written(window, request)),
                 Failed: dialog => EndCommit(() =>
                 {
                     Logger.Info($"FormulaBar: Excel refused the formula for {source}");
                     return new CommitEnd.Refused(RejectionMessage(request.Text, dialog));
                 }),
+                NotIn: what => EndCommit(() =>
+                {
+                    Logger.Info($"FormulaBar: the formula isn't in {source}: {what}");
+                    return new CommitEnd.Refused($"Not in {source.Address} yet: {what}. What you typed since was dropped. Press Enter to try again, or Esc to discard.");
+                }),
                 NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() =>
-                    EndCommit(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))),
+                    EndCommit(() => WriteInstead(request, window, "F2 didn't open Excel's edit", tell: true))),
                 IsOnCell: () => IsActive(source),
                 OtherCell: () => EndCommit(() =>
                 {
@@ -861,10 +877,10 @@ internal static partial class FormulaBarCommand
                 }),
                 // Excel's own bar would have entered it. Mostly the user is still away, and a write needs no keyboard.
                 Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() =>
-                    EndCommit(() => WriteInstead(request, window, "another window came in front")))));
+                    EndCommit(() => WriteInstead(request, window, "another window came in front", tell: true)))));
             if (started)
                 return new CommitEnd.Later();
-            why = "Excel's edit wasn't available";
+            return WriteInstead(request, window, "Excel's edit wasn't available", tell: true);
         }
 
         return WriteInstead(request, window, why);
@@ -891,7 +907,8 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
-    private static CommitEnd WriteInstead(CommitRequest request, IntPtr window, string why)
+    /// <param name="tell">The user isn't used to it in this workbook: say that Excel's undo list is gone.</param>
+    private static CommitEnd WriteInstead(CommitRequest request, IntPtr window, string why, bool tell = false)
     {
         var source = request.Source;
         var cell = Resolve(source);
@@ -924,6 +941,8 @@ internal static partial class FormulaBarCommand
             ExcelEditCommit.FocusGrid(window);
         return new CommitEnd.Written(window, stays ? request with { Finish = FinishKey.None } : request, () =>
         {
+            if (tell && !request.Unchanged)
+                Post(o => o.SetPassingStatus("Entered directly: Excel's earlier undo steps are gone"));
             if (undo is not null)
                 DirectUndo.Add(undo); // last: any change after it would clear it
             else if (!request.Unchanged)
