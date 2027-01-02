@@ -1088,10 +1088,12 @@ internal sealed class FormulaBarOverlay : Window
         if (source is not null)
         {
             KeyGate.Hold(entering: true);
-            CancelRequested?.Invoke(source);
+            CancelRequested?.Invoke(source); // Excel's thread gives the sheet the keyboard
         }
-
-        FocusExcel();
+        else
+        {
+            FocusExcel();
+        }
     }
 
     /// <summary>
