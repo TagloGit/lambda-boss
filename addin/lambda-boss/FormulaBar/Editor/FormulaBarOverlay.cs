@@ -103,6 +103,8 @@ internal sealed class FormulaBarOverlay : Window
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
     private static volatile bool _openingFlag;
+    private static volatile int _ownerless;
+    private static int _timesLetGo;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
     private static volatile bool _committingFlag;
@@ -519,6 +521,7 @@ internal sealed class FormulaBarOverlay : Window
         _settle.Stop();
         _editingFlag = false;
         _openingFlag = false;
+        _ownerless = 0;
         _canTakeKeysFlag = false;
         _editSourceFlag = null;
         Interlocked.Exchange(ref _handleFlag, 0);
@@ -531,9 +534,14 @@ internal sealed class FormulaBarOverlay : Window
         if (xlMain == IntPtr.Zero || xlMain == _xlMain)
             return;
         _xlMain = xlMain;
+        _lastRect = null;
+        if (_ownerless != 0)
+            return;
         try
         {
             var window = new WindowInteropHelper(this) { Owner = xlMain };
+            if (_ownerless != 0)
+                FormulaBarNative.SetOwner(window.Handle, IntPtr.Zero); // let go just now
             if (window.Handle != IntPtr.Zero && KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
                 FormulaBarNative.Raise(window.Handle); // the new owner has just come in front of it
         }
@@ -541,8 +549,34 @@ internal sealed class FormulaBarOverlay : Window
         {
             Logger.Error("FormulaBar/owner", ex);
         }
+    }
 
-        _lastRect = null;
+    /// <summary>
+    ///     Any thread: a workbook may be closing. Windows destroys a window with its owner, and the overlay
+    ///     still has the text: no window owns it until <see cref="TakeOwner" />.
+    /// </summary>
+    public static void LetGoOfOwner()
+    {
+        var window = HandleAnyThread;
+        if (window == IntPtr.Zero)
+            return;
+        _ownerless = Interlocked.Increment(ref _timesLetGo);
+        FormulaBarNative.SetOwner(window, IntPtr.Zero);
+    }
+
+    /// <summary>Any thread: the number of the time it was let go; 0: it has an owner.</summary>
+    public static int Ownerless => _ownerless;
+
+    /// <summary>Owned again, by the window it follows, or by <paramref name="other" /> when that one is gone.</summary>
+    /// <param name="ownerless"><see cref="Ownerless" /> when this was asked: let go again since, it stays so.</param>
+    public void TakeOwner(IntPtr other, int ownerless)
+    {
+        if (Interlocked.CompareExchange(ref _ownerless, 0, ownerless) != ownerless)
+            return;
+        var window = _xlMain != IntPtr.Zero && FormulaBarNative.IsWindow(_xlMain) ? _xlMain : other;
+        Logger.Info($"FormulaBar: the overlay has an owner again ({(window == _xlMain ? "the same window" : "another window")})");
+        _xlMain = IntPtr.Zero; // the same one counts too
+        SetExcelWindow(window);
     }
 
     /// <summary>

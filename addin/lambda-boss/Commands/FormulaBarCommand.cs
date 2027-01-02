@@ -402,8 +402,27 @@ internal static partial class FormulaBarCommand
     private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel)
     {
         ExcelEditCommit.NoteClosingOrSaving();
+        if (FormulaBarOverlay.EditingAnyThread)
+        {
+            FormulaBarOverlay.LetGoOfOwner();
+            GiveOwnerBack();
+        }
+
         RemoveHiddenSheet(wb);
     }
+
+    /// <summary>
+    ///     The overlay gets an owner again once Excel is ready for a macro: by then the workbook is closed, or
+    ///     stays. Sooner, its window could still be about to go. During a commit, the commit's end asks again.
+    /// </summary>
+    private static void GiveOwnerBack() => ExcelAsyncUtil.QueueAsMacro(() =>
+    {
+        var ownerless = FormulaBarOverlay.Ownerless;
+        if (_app is null || ExcelEditCommit.IsRunning || ownerless == 0)
+            return;
+        var front = new IntPtr(_app.Hwnd);
+        Post(o => o.TakeOwner(front, ownerless));
+    });
 
     private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
     {
@@ -425,23 +444,10 @@ internal static partial class FormulaBarCommand
 
     private static void OnExcelMoved()
     {
-        if (_app is null || _ownSelection)
+        if (_app is null || _ownSelection || ExcelEditCommit.IsRunning)
             return;
         try
         {
-            if (ExcelEditCommit.IsRunning)
-            {
-                // The user's answer can be closing the formula's workbook. Windows destroys a window with its
-                // owner, and the overlay still has the text: another window has to own it by then.
-                if (ExcelEditCommit.IsWaitingForUser)
-                {
-                    var other = new IntPtr(_app.Hwnd);
-                    Post(o => o.SetExcelWindow(other));
-                }
-
-                return;
-            }
-
             var stay = InProtectedView();
             Post(o => o.StayAway(stay));
             if (stay)
@@ -798,6 +804,8 @@ internal static partial class FormulaBarCommand
                 end = new CommitEnd.Refused($"The formula couldn't be written: {ex.Message}");
             }
 
+            if (end is not CommitEnd.Later && FormulaBarOverlay.Ownerless != 0)
+                GiveOwnerBack();
             switch (end)
             {
                 case CommitEnd.Written written:
