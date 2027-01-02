@@ -266,6 +266,53 @@ public class KeyGateRandomTests
         Assert.Equal((1, true), (world.LostKeys, gate.IsIdle));
     }
 
+    /// <summary>
+    ///     Shift was let go after the last key taken, so the play-back presses it, and the release is among the
+    ///     keys that wait. However it ends, Shift isn't left down in the program the user is in by then.
+    /// </summary>
+    [Theory]
+    [InlineData(CommitKeys.VkLShift)]
+    [InlineData(CommitKeys.VkRShift)]
+    [InlineData(CommitKeys.VkLControl)]
+    [InlineData(CommitKeys.VkRControl)]
+    public void AModifierPlayedBack_IsLetGo_UnlessTheUserHoldsIt(ushort vk)
+    {
+        foreach (var end in new[] { "away", "fault", "given up", "switched off" })
+        foreach (var holds in new[] { false, true })
+        {
+            var world = new StillWorld();
+            var gate = new GateKeeper(world);
+            gate.Hold();
+            gate.Takes(new KeyStroke(vk, false), ours: false);
+            gate.Takes(new KeyStroke('A', false), ours: false);
+            gate.Release(gate.HoldNumber);
+            Assert.True(world.Down.Contains(vk), "played back");
+            if (holds)
+                gate.Takes(new KeyStroke('B', false), ours: false);
+            else
+                gate.Takes(new KeyStroke(vk, true), ours: false);
+            if (holds) // pressed again meanwhile, and not let go
+            {
+                gate.Takes(new KeyStroke(vk, true), ours: false);
+                gate.Takes(new KeyStroke(vk, false), ours: false);
+            }
+
+            world.Front = end == "given up" ? FrontWindow.Ours : FrontWindow.Other;
+            if (end == "away")
+                gate.LookAway();
+            else if (end == "fault")
+                gate.Fail();
+            else
+                gate.GiveUp(end);
+            Assert.True(holds == world.Down.Contains(vk), $"{vk:X2} {end}, held by the user {holds}: down {world.Down.Contains(vk)}");
+
+            var sent = world.Sent.Count + world.Let.Count;
+            world.Down.Add(vk); // the user presses it there
+            gate.LookAway();
+            Assert.True(sent == world.Sent.Count + world.Let.Count, $"{vk:X2} {end}: let go twice");
+        }
+    }
+
     private sealed class StillWorld : IKeyWorld
     {
         public int Now { get; set; } = 1000;
@@ -274,16 +321,31 @@ public class KeyGateRandomTests
         public bool IsInCells { get; set; } = true;
         public int ExcelRunsSince => 0;
         public bool IsKeyWaiting => false;
-        public bool IsDown(ushort vk) => false;
+        public HashSet<ushort> Down { get; } = new();
+        public bool IsDown(ushort vk) => Down.Contains(vk);
         public bool ShiftWasDown { get; set; }
         public bool WasDown(ushort vk) => ShiftWasDown && vk == CommitKeys.VkLShift;
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack)
         {
             Sent.AddRange(keys);
+            Note(keys);
             return keys.Count;
         }
 
         public void LookAgainIn(int ms) { }
+        public void LetGo(IReadOnlyList<KeyStroke> keys)
+        {
+            Let.AddRange(keys);
+            Note(keys);
+        }
+
+        private void Note(IReadOnlyList<KeyStroke> keys)
+        {
+            foreach (var k in keys)
+                _ = k.Up ? Down.Remove(k.Vk) : Down.Add(k.Vk);
+        }
+
+        public List<KeyStroke> Let { get; } = new();
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why) => Gone.AddRange(keys);
         public List<KeyStroke> Gone { get; } = new();
         public List<KeyStroke> Sent { get; } = new();
@@ -404,7 +466,8 @@ public class KeyGateRandomTests
         {
             User,
             Batch,
-            PlayBack
+            PlayBack,
+            LetGo
         }
 
         private readonly record struct Event(ushort Vk, bool Up, From From, int Number, bool Caps, bool Alt, HashSet<ushort>? Sync = null, bool Enters = false, int Book = 0, bool First = false, int At = 0, bool Back = false)
@@ -496,6 +559,7 @@ public class KeyGateRandomTests
         private int _excelBack = 1000;
         private int _overlayRan = 1000;
         private int _stallAt;
+        private int _awayAt;
         private bool _editing;
         private bool _committing;
         private bool _opening;
@@ -550,7 +614,7 @@ public class KeyGateRandomTests
                 for (var n = _random.Next(1, 4); n > 0 && _script.Count > 0; n--)
                     _script.Dequeue().Do();
             // Windows has no "send if still in front": in that moment the other program gets them.
-            if (playBack && _front == Who.Other)
+            if (playBack && _front == Who.Other && keys.Any(k => !k.Up))
             {
                 _wentElsewhere = true;
                 foreach (var k in keys.Where(k => !k.Up && !CommitKeys.IsModifier(k.Vk) && k.Vk != Caps))
@@ -583,6 +647,13 @@ public class KeyGateRandomTests
             }
 
             return sent;
+        }
+
+        public void LetGo(IReadOnlyList<KeyStroke> keys)
+        {
+            Note($"lets go [{string.Join(" ", keys.Select(Show))}]");
+            foreach (var k in keys)
+                Inject(k.Vk, k.Up, From.LetGo);
         }
 
         public void LookAgainIn(int ms) => _looksDue.Add((Now + ms, _running));
@@ -1274,7 +1345,7 @@ public class KeyGateRandomTests
                         _wrongKeys ??= $"{Show(key)} came twice in one commit";
                 }
             }
-            else if (!_gate.IgnoresKeys && _gate.Takes(key, e.From == From.PlayBack, e.Alt))
+            else if (e.From != From.LetGo && !_gate.IgnoresKeys && _gate.Takes(key, e.From == From.PlayBack, e.Alt))
             {
                 Note($"  {_running} kept {Show(key)}");
                 if (_swallows && _running == Who.Excel && _queues[Who.Excel].Any(x => !x.IsClick && x.Up == e.Up))
@@ -1706,6 +1777,11 @@ public class KeyGateRandomTests
                 return;
             }
 
+            if (_front != Who.Other || !_queues.Values.All(q => q.Count == 0) || Now < _busyUntil || Now < _overlayBusyUntil)
+                _awayAt = Now;
+            else if (Now - _awayAt > 200)
+                NoteLeftDown("in the other program");
+
             _running = _random.Next(2) == 0 ? Who.Excel : Who.Overlay;
             if (Now < (_running == Who.Excel ? _busyUntil : _overlayBusyUntil))
                 return;
@@ -1725,7 +1801,9 @@ public class KeyGateRandomTests
 
             if (_running == Who.Overlay)
                 _overlayRan = Now;
-            else if (Now - _stallAt >= 100)
+            if (Now - _stallAt >= 100)
+                _gate.LookAway();
+            if (_running == Who.Excel && Now - _stallAt >= 100)
             {
                 _stallAt = Now;
                 _gate.LookForStall(_committing, hung: Now - _overlayRan > 500);
@@ -1802,8 +1880,17 @@ public class KeyGateRandomTests
             return Check() is { } fault ? fault + "\n" + _log : null;
         }
 
+        /// <summary>A Shift, Ctrl or Alt is down that the user isn't holding.</summary>
+        private void NoteLeftDown(string where)
+        {
+            var left = _down.Where(m => CommitKeys.IsModifier(m) && !_fingers.Contains(m)).ToList();
+            if (left.Count > 0 && !_lostAlt)
+                _wrongKeys ??= $"{string.Join(" ", left.Select(m => Show(new KeyStroke(m, false))))} left down {where}";
+        }
+
         private string? Check()
         {
+            NoteLeftDown("at the end");
             foreach (var i in _ignored.OrderByDescending(i => i))
             {
                 _typed.RemoveAt(i);
