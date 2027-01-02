@@ -187,6 +187,17 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
+        <!-- Where the first row would be, when nothing matches (not in the classic look) -->
+        <TextBlock x:Name="EmptyText"
+                   Grid.Row="3"
+                   Margin="14,12,14,0"
+                   VerticalAlignment="Top"
+                   Foreground="{DynamicResource Lb.Muted}"
+                   FontSize="{DynamicResource Lb.Size.Body}"
+                   TextWrapping="Wrap"
+                   IsHitTestVisible="False"
+                   Visibility="Collapsed" />
+
         <!-- Prefix prompt (shown when loading) -->
         <Border x:Name="PrefixPanel"
                 Grid.Row="4"

@@ -287,8 +287,12 @@ public partial class LambdaPopup
             SlashCommand c => c.Description,
             LibraryDisplayItem l => l.Description,
             LambdaDisplayItem l => l.Description,
-            _ => ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0 ? "Nothing matches" : ""
+            _ => ""
         };
+        var empty = Theme.Options.On && !Theme.Options.Look.IsClassic
+                    && ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0;
+        EmptyText.Text = empty ? $"Nothing matches \u201c{SearchBox.Text}\u201d" : "";
+        EmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void NextLook()

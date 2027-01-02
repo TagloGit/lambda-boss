@@ -98,7 +98,7 @@ internal static class Looks
         new LookMetrics(Fluent, 12, 12.5, 14, 15, 18, 12, 20, 16, 12, 6, 12, 5, 10, 6, 16, 8, 0, false));
 
     public static readonly Look Arena = new(
-        "arena", "Arena", "On the clock: big, high contrast, every key shown, docked on the right so the sheet stays in view.",
+        "arena", "Arena", "On the clock: big, high contrast, every key shown, docked at the side so the sheet stays in view.",
         LookLayout.Side, "dark",
         Make(false, window: "#FFFFFF", surface: "#FFFFFF", field: "#FFFFFF", border: "#000000", fieldBorder: "#000000",
             text: "#000000", muted: "#3D3D3D", accent: "#0037B8", onAccent: "#FFFFFF", heading: "#0037B8",
