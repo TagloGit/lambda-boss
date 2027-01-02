@@ -9,6 +9,8 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using GongSolutions.Wpf.DragDrop;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>The fold to write once the LAMBDA is registered.</summary>
@@ -69,7 +71,7 @@ public class LetInputRow : INotifyPropertyChanged
     ///     A state row's RHS is a whole SetVars call, so it's capped to leave room for the
     ///     parameter box. Ordinary rows stay uncapped.
     /// </summary>
-    public double RhsPreviewMaxWidth => _isStateStepRow ? 200 : double.PositiveInfinity;
+    public double RhsPreviewMaxWidth => _isStateStepRow || !Theme.Options.Look.IsClassic ? 200 : double.PositiveInfinity;
 
     /// <summary>True on the rows of a state step that the input badge can move to.</summary>
     public bool CanTakeInputBadge => _isStateStepRow && Badge.Length == 0;
@@ -140,16 +142,15 @@ public class LetInputRow : INotifyPropertyChanged
 
 public partial class LetToLambdaWindow
 {
-    private static readonly Brush ErrorBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#e74856"));
-    private static readonly Brush InfoBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#d7ba7d"));
+    private static Brush ErrorBrush => Theme.Brush(ThemeKeys.Error);
+    private static Brush InfoBrush => Theme.Brush(ThemeKeys.Warning);
 
     private readonly Func<string, string?> _resolveExistingRefersTo;
     private readonly ParsedLet _parsed;
     private readonly ObservableCollection<LetInputRow> _rows;
     private readonly bool _isStateStep;
     private string _foldName = "";
+    private bool _madeRoom;
 
     /// <summary>
     ///     Creates the dialog. <paramref name="resolveExistingRefersTo" />
@@ -165,7 +166,22 @@ public partial class LetToLambdaWindow
         Func<string, string?> resolveExistingRefersTo,
         StateStep? stateStep = null)
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "LET to LAMBDA",
+            Root = Root,
+            Lead = new FrameworkElement[] { LeadLabel, LambdaNameBox, NameErrorText },
+            EditLabel = EditLabel,
+            Edit = EditFrame,
+            Extras = new FrameworkElement[] { OptionalWarningText, FoldPanel },
+            Footer = Footer,
+            Status = StatusText
+        });
+        LookFrame.Attach(this, "let-to-lambda", l => LookFrame.DialogSize(l, hasResult: false), layout.Arrange);
         _parsed = parsed;
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;
@@ -230,7 +246,8 @@ public partial class LetToLambdaWindow
 
     private void ShowFold(ParsedLet parsed, StateStep step)
     {
-        Height += 110;
+        if (!LookFrame.Remembers("let-to-lambda"))
+            Height += 110;
         FoldPanel.Visibility = Visibility.Visible;
         FoldBox.Text = StateFold.Build(StateFold.Seed(parsed, step), "");
 
@@ -317,6 +334,11 @@ public partial class LetToLambdaWindow
     {
         var anyAbsolutized = _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
+        if (!anyAbsolutized || _madeRoom || !IsVisible)
+            return;
+        _madeRoom = true;
+        OptionalWarningText.Measure(new Size(Math.Max(100, Root.ActualWidth), double.PositiveInfinity));
+        LookFrame.MakeRoom(this, OptionalWarningText.DesiredSize.Height);
     }
 
     /// <summary>
@@ -581,6 +603,9 @@ public partial class LetToLambdaWindow
         DialogResult = true;
         Close();
     }
+
+    // The name's message takes its brush from code, so it is set again.
+    private void OnThemeChanged() => UpdateSaveEnabled();
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {

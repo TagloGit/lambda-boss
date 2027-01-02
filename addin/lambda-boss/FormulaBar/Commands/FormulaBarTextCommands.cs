@@ -57,6 +57,9 @@ internal sealed class FormulaBarTextCommands
     private bool _commitPending;
     private bool _namesGivenUp;
 
+    /// <summary>The text Enter kept open because the names weren't there: the next Enter may write it as typed.</summary>
+    private string? _toldAbout;
+
     private readonly FormulaBarOverlay _overlay;
     private readonly FormulaBarResults? _results;
     private readonly TextEditor _editor;
@@ -96,7 +99,7 @@ internal sealed class FormulaBarTextCommands
             _namesTimer.Stop();
             if (!_commitPending)
                 return;
-            Logger.Info("FormulaBar: names not read within 300 ms: Enter writes the text as typed");
+            Logger.Info("FormulaBar: names not read within 300 ms: the edit stays open");
             _namesGivenUp = true;
             RetryCommit();
         };
@@ -108,6 +111,7 @@ internal sealed class FormulaBarTextCommands
         overlay.EditSettled += (_, _) => CaptureNames(_generation, _overlay.Source?.Workbook);
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.SourceChanged += (_, _) => UpdateFoldings();
+        overlay.OptionsApplied += (_, _) => UpdateMinimap();
         overlay.CommitFilter = FilterCommit;
         overlay.PointingOverride = reference => _occurrences.ReplaceAll(reference);
         UpdateFoldings();
@@ -125,6 +129,7 @@ internal sealed class FormulaBarTextCommands
         _formattedFrom = null;
         _commitPending = false;
         _namesGivenUp = false;
+        _toldAbout = null;
         _namesTimer.Stop();
         _generation++;
         UpdateMinimap();
@@ -185,7 +190,7 @@ internal sealed class FormulaBarTextCommands
 
             if (!_overlay.IsEditing)
             {
-                if (key == Key.F9 && mods == ModifierKeys.None && !FormulaBarResults.F9Replaces && EvaluateLinkAt(SelectionEndOrCaret()))
+                if (key == Key.F9 && mods == ModifierKeys.None && !FormulaBarResults.F9Replaces && EvaluateLinkAt(SelectionEndOrCaret(), byKey: true))
                     e.Handled = true;
                 return;
             }
@@ -232,7 +237,7 @@ internal sealed class FormulaBarTextCommands
                     Expand();
                     break;
                 case Key.F9 when mods == ModifierKeys.None && !FormulaBarResults.F9Replaces:
-                    if (EvaluateLinkAt(SelectionEndOrCaret()))
+                    if (EvaluateLinkAt(SelectionEndOrCaret(), byKey: true))
                         e.Handled = true; // else the results' F9
                     break;
             }
@@ -256,7 +261,7 @@ internal sealed class FormulaBarTextCommands
             if (_editor.GetPositionFromPoint(e.GetPosition(_editor)) is not { } pos)
                 return;
             var offset = _editor.Document.GetOffset(pos.Location);
-            if (!EvaluateLinkAt(offset))
+            if (!EvaluateLinkAt(offset, byKey: false))
                 return;
             e.Handled = true;
             if (!_overlay.IsEditing)
@@ -319,8 +324,10 @@ internal sealed class FormulaBarTextCommands
                 return _formattedFrom;
 
             var arrived = _namesGivenUp || _namesGeneration == _generation;
+            var names = _namesGeneration == _generation ? _names : null;
             var decision = ChainCommit.Decide(text, LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Chaining), arrived,
-                _namesGivenUp ? null : _names);
+                names, told: text == _toldAbout);
+            _namesGivenUp = false; // the next Enter waits again
             switch (decision.Kind)
             {
                 case ChainCommitKind.WaitForNames:
@@ -333,8 +340,17 @@ internal sealed class FormulaBarTextCommands
                     _overlay.SetStatus("Reading the workbook's names…");
                     return null;
                 case ChainCommitKind.Refuse:
+                    _toldAbout = decision.Message == ChainCommit.NamesMissing ? text : null;
+                    if (_toldAbout is not null && _namesGeneration == _generation)
+                    {
+                        // The read failed (Excel was busy): once more, for the next Enter.
+                        _namesGeneration = -1;
+                        CaptureNames(_generation, _overlay.Source?.Workbook);
+                    }
+
                     _overlay.SetStatus(decision.Message);
-                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
+                    // The formula is whole; what was typed after its Enter goes. Said behind that message.
+                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop(LambdaBoss.FormulaBar.Undo.GateKeeper.Refused);
                     return null;
                 case ChainCommitKind.Transpiled:
                     Logger.Info("FormulaBar: chained text transpiled on Enter");
@@ -469,7 +485,9 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ minimap (#18)
 
-    private void UpdateMinimap() => _minimap.Update(_overlay.IsEditing || _overlay.IsFloating);
+    private void UpdateMinimap() => _minimap.Update(
+        LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Minimap)
+        && (_overlay.IsEditing || _overlay.IsFloating));
 
     // ------------------------------------------------------------ dot chaining (#25, #28)
 
@@ -513,7 +531,7 @@ internal sealed class FormulaBarTextCommands
     ///     the formula with every chain nested (so LET names around it resolve). False when the offset
     ///     isn't in a link.
     /// </summary>
-    private bool EvaluateLinkAt(int offset)
+    private bool EvaluateLinkAt(int offset, bool byKey)
     {
         if (_results is null || _overlay.Source is null)
             return false;
@@ -528,7 +546,7 @@ internal sealed class FormulaBarTextCommands
         var at = ChainLinkTarget.NearestIndex(full, link.Nested, link.ChainStart);
         if (at < 0)
             return false;
-        _results.EvaluateIn(full, at, at + link.Nested.Length);
+        _results.EvaluateIn(full, at, at + link.Nested.Length, byKey);
         return true;
     }
 
@@ -552,7 +570,7 @@ internal sealed class FormulaBarTextCommands
             ChainNames? names = null;
             try
             {
-                if (parts is not null)
+                if (parts is not null) // the tables' columns may still be empty: not needed here
                     names = new ChainNames(parts.Names.Select(r => (r.Name, r.RefersTo)).ToList(), parts.Tables.Select(t => t.Name).ToList(), LambdaHints.Catalog.Names());
             }
             catch (Exception ex)
@@ -561,7 +579,7 @@ internal sealed class FormulaBarTextCommands
             }
 
             dispatcher.BeginInvoke(new Action(() => NamesArrived(generation, names)));
-        });
+        }, namesOnly: true);
     }
 
     /// <summary>Window thread: this edit's names (null: the read failed, so nothing is transpiled).</summary>

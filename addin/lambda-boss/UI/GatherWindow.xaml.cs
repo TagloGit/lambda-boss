@@ -5,6 +5,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
+
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -39,6 +42,8 @@ public partial class GatherWindow
 {
     private const string DefaultStatusText =
         "Save writes the LET into the sink cell · Esc to cancel";
+
+    private string IdleStatus => Theme.Words(DefaultStatusText, $"Save writes the LET into {SavedTarget.A1Address}");
 
     /// <summary>
     ///     How long typing has to pause before the LET preview re-renders.
@@ -138,9 +143,41 @@ public partial class GatherWindow
         bool gatherNext = false,
         Func<string, string?>? resolveExistingRefersTo = null,
         IReadOnlyList<SinkCellInfo>? sinkTargets = null,
-        int firstSinkOffset = 1)
+        int firstSinkOffset = 1,
+        Func<FormulaRef, string?>? valueOf = null)
     {
+        _valueOf = valueOf;
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Gather",
+            Root = Root,
+            Lead = new FrameworkElement[] { LeadPanel },
+            Context = new (FrameworkElement, FrameworkElement, bool)[]
+            {
+                (SinkLabel, SinkPanel, true), (OriginalLabel, original, false)
+            },
+            EditLabel = EditLabel,
+            Edit = EditPanel,
+            Extras = new FrameworkElement[] { OrphansSection },
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame },
+            Capped = new FrameworkElement[] { EditFrame },
+            CanShowFormula = true
+        });
+        LookFrame.Attach(this, "gather", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            ArrangeHints(l);
+        });
         _result = initial;
         _recompute = recompute;
         _gatherNext = gatherNext;
@@ -156,12 +193,17 @@ public partial class GatherWindow
 
         BuildRowsFromBindings(initial.Bindings);
         BindingsList.ItemsSource = _rows;
+        preview?.Follow(BindingsList, row => (row as GatherRowVm)?.Name);
         OrphansList.ItemsSource = _orphans;
+
+        BindingsList.GotKeyboardFocus += (_, e) => ShowFormulaRows((e.NewFocus as FrameworkElement)?.DataContext as GatherRowVm);
+        ShowFormulaRows();
+        ReadNextValue();
 
         if (_gatherNext)
         {
             LambdaNamePanel.Visibility = Visibility.Visible;
-            SinkLabel.Text = "Sink  (Alt+\u2192 / Alt+\u2190 writes the result further right)";
+            ArrangeHints(Theme.Options.Look.Layout);
             Loaded += (_, _) => LambdaNameBox.Focus();
         }
     }
@@ -246,13 +288,19 @@ public partial class GatherWindow
     /// </summary>
     private void RefreshPreview()
     {
+        WritePreview();
+        ShowFormulaRows();
+    }
+
+    private void WritePreview()
+    {
         var lambdaName = CurrentLambdaName();
         if (lambdaName.Length > 0 && ExcelNameValidator.Validate(lambdaName).IsValid)
         {
             var lambda = BuildLambda(lambdaName);
             if (lambda != null)
             {
-                PreviewText.Text = lambda.Formula + "\n\nSink: " + lambda.Call;
+                PreviewText.Text = lambda.Formula + "\n\n" + Theme.Words("Sink", $"Written to {SavedTarget.A1Address}") + ": " + lambda.Call;
                 return;
             }
         }
@@ -269,6 +317,52 @@ public partial class GatherWindow
         GatherLambdaBuilder.ValidateName(
             CurrentLambdaName(), _result.Bindings, _resolveExistingRefersTo);
 
+    private bool _closed;
+
+    // The rows and the messages take their brushes from code, so they are asked for them again.
+    private void OnThemeChanged()
+    {
+        RefreshPreview();
+        ReadNextValue();
+        foreach (var row in BindingsList.Items.OfType<GatherRowVm>().Concat(OrphansList.Items.OfType<GatherRowVm>()))
+            row.Restyle();
+        UpdateSaveButtonEnabled(_rowNameProblem);
+    }
+
+    /// <summary>
+    ///     The sink's keys sit in its label in the classic look. Elsewhere the label may be beside
+    ///     the sink, so they go on the line above, and the list gets column headings.
+    /// </summary>
+    private void ArrangeHints(LookLayout layout)
+    {
+        var classic = layout == LookLayout.Classic;
+        EditLabel.Text = classic ? "Bindings" : "Names";
+        SinkLabel.Text = classic ? "Sink" : "Writes to";
+        if (!classic)
+            LambdaNameBox.ToolTip = "Leave empty to write the LET. A name makes a LAMBDA and writes a call to it.";
+        OrphansNote.Text = classic
+            ? "Orphaned (re-include or promote a row above to bring them back)"
+            : "Not used any more: tick or switch back the row above that left them out";
+        // It is there to read, not to type in, so elsewhere it doesn't look like a box.
+        if (classic)
+            SinkAddressText.SetResourceReference(TextBlock.BackgroundProperty, ThemeKeys.Field);
+        else
+            SinkAddressText.Background = null;
+        ColumnHeads.Visibility = layout is LookLayout.Form or LookLayout.Panes && !Theme.Options.InFormula ? Visibility.Visible : Visibility.Collapsed;
+        _tableRow ??= BindingsList.ItemTemplate;
+        var rows = Theme.Options.InFormula ? (DataTemplate)Resources["FormulaRow"] : _tableRow;
+        if (!ReferenceEquals(BindingsList.ItemTemplate, rows))
+            BindingsList.ItemTemplate = rows;
+        // The frame arranges before the constructor has set the fields, and the constructor asks again.
+        if (_result != null && !_gatherNext)
+            WalkHintText.Text = classic ? BuildWalkHint(_result) : BuildPlainHint(_result);
+        if (_result == null || !_gatherNext)
+            return;
+        const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
+        SinkLabel.Text = classic ? $"Sink  ({keys})" : "Writes to";
+        WalkHintText.Text = classic ? BuildWalkHint(_result) : BuildPlainHint(_result) + " \u00B7 " + keys;
+    }
+
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
         SavedFormula = null;
@@ -284,6 +378,7 @@ public partial class GatherWindow
     /// </summary>
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         _previewDebounce.Cancel();
         base.OnClosed(e);
     }
@@ -312,6 +407,14 @@ public partial class GatherWindow
         if (m == n)
             return $"Walking {n} cells from {addr}";
         return $"Walking {m} of {n} cells from {addr} — restricted by selection";
+    }
+
+    private static string BuildPlainHint(GatherResult result)
+    {
+        var all = $"{result.FreeWalkCount} cell{(result.FreeWalkCount == 1 ? "" : "s")} behind {result.Sink.A1Address}";
+        return result.WalkedCount == result.FreeWalkCount
+            ? "Made from the " + all
+            : $"Made from {result.WalkedCount} of the {all}, the ones you selected";
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -627,6 +730,115 @@ public partial class GatherWindow
         // a gather with no spill in it should carry no spill wording at all.
         SliceNoteText.Visibility =
             HasSliceRow(_rows) ? Visibility.Visible : Visibility.Collapsed;
+        ShowFormulaRows();
+        ReadNextValue();
+    }
+
+    private readonly Func<FormulaRef, string?>? _valueOf;
+    private readonly Dictionary<FormulaRef, string?> _values = new();
+    private DataTemplate? _tableRow;
+    private GatherRowVm? _at;
+    private bool _readingValues;
+    private List<string> _names = new();
+
+    /// <summary>
+    ///     Reads what the rows' cells hold, one at a time while nothing else is going on: the window
+    ///     opens and takes keys without waiting for Excel.
+    /// </summary>
+    private void ReadNextValue()
+    {
+        if (_valueOf == null || _readingValues || !Theme.Options.On || Theme.Options.Look.IsClassic || !Theme.Options.ShowValues)
+            return;
+        foreach (var row in _rows)
+            if (!row.IsExpansion && _values.TryGetValue(row.Source, out var known))
+                row.Value = known;
+        var next = _rows.FirstOrDefault(r => !r.IsExpansion && !_values.ContainsKey(r.Source));
+        if (next == null)
+            return;
+        _readingValues = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        {
+            _readingValues = false;
+            if (_closed)
+                return;
+            _values[next.Source] = _valueOf(next.Source);
+            ReadNextValue();
+        }));
+    }
+
+    /// <summary>
+    ///     With names edited in the formula: gives each row what stands round it there, and writes the
+    ///     end of the formula under the rows. <paramref name="at" /> is the row the keyboard came to,
+    ///     whose name is marked wherever it is used.
+    /// </summary>
+    private void ShowFormulaRows(GatherRowVm? at = null)
+    {
+        if (at != null)
+            _at = at;
+        // The frame asks before the constructor has set the fields, and the constructor asks again.
+        if (_result == null || BindingsList.ItemsSource == null)
+            return;
+        var on = Theme.Options.InFormula;
+        FormulaTail.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on)
+            return;
+
+        var name = CurrentLambdaName();
+        var lambda = name.Length > 0 && ExcelNameValidator.Validate(name).IsValid ? BuildLambda(name) : null;
+        // The same list while the names are the same: a row whose line hasn't changed isn't drawn again.
+        var names = _rows.Where(r => r.Include).Select(r => r.Name).ToList();
+        if (names.SequenceEqual(_names))
+            names = _names;
+        _names = names;
+        var marked = _rows.FirstOrDefault(r => _at != null && !r.IsExpansion && r.Source.Equals(_at.Source))?.Name;
+        string Written(string text) => lambda == null ? text : LetToLambdaBuilder.AbsolutizeCellRefs(text, names);
+
+        bool IsArgument(GatherRowVm row) => lambda != null && IsParameterRow(row);
+        bool IsInner(GatherRowVm row) => row.Include && !IsArgument(row);
+        var lastArgument = _rows.Count - 1;
+        while (lastArgument >= 0 && !IsArgument(_rows[lastArgument]))
+            lastArgument--;
+        // A value, or a slice under its array, can stand among the arguments in the list, but the LET
+        // only starts after the last of them. It is said there as it will be written.
+        var early = _rows.Take(lastArgument + 1).Where(IsInner).ToList();
+        var opening = "    LET(" + string.Concat(early.Select(e => $"\n        {e.Name}, {Written(e.RhsLine)},"));
+        // With no names at all the formula is written without a LET.
+        var bare = lambda == null && _result.Bindings.Count == 0;
+
+        var inLet = lambda == null;
+        var lead = lambda != null ? name + " = LAMBDA(" : bare ? "=" : "=LET(";
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            if (!inLet && i > lastArgument && IsInner(row))
+            {
+                inLet = true;
+                lead = lead.Length > 0 ? lead + "\n" + opening : opening;
+            }
+
+            var ahead = i < lastArgument && IsInner(row);
+            var text = IsArgument(row) ? "" : ahead ? "= " + Written(row.RhsLine) : Written(row.RhsLine) + ",";
+            row.ShowInFormula(
+                lead.Length == 0 ? null : new CodeLine(lead, names),
+                new CodeLine(text, names, marked != null && text.IndexOf(marked, StringComparison.OrdinalIgnoreCase) >= 0 ? marked : null),
+                IsArgument(row), ahead, lambda != null && inLet);
+            lead = "";
+        }
+
+        if (!inLet && early.Count > 0)
+        {
+            inLet = true;
+            lead = lead.Length > 0 ? lead + "\n" + opening : opening;
+        }
+
+        var body = Written(_result.Body ?? "").Replace("\n", "\n    ");
+        var tail = (lambda != null && inLet ? "        " : "    ") + body
+                   + (bare ? "" : lambda == null ? "\n)" : (inLet ? "\n    )" : "") + "\n)");
+        if (lambda != null)
+            tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
+        else if (_gatherNext)
+            tail += "\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
+        CodeLine.SetOf(FormulaTail, new CodeLine((lead.Length == 0 ? "" : lead + "\n") + tail, names, marked));
     }
 
     /// <summary>
@@ -907,7 +1119,43 @@ public partial class GatherWindow
 
         _result = newResult;
         RefreshPreview();
+        var place = Theme.Options.On ? FocusedRow() : null;
         BuildRowsFromBindings(newResult.Bindings);
+        if (place is { } at)
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FocusRow(at.Source, at.Row, at.Control)));
+    }
+
+    // The rows are built afresh, and the keyboard was in one of them: with look and feel on it goes
+    // back to the same place, where it would take a Tab for every control above to return (#584).
+    private (FormulaRef Source, int Row, Type Control)? FocusedRow() =>
+        Keyboard.FocusedElement is Control { DataContext: GatherRowVm vm } control && _rows.IndexOf(vm) is >= 0 and var row
+            ? (vm.Source, row, control.GetType())
+            : null;
+
+    private void FocusRow(FormulaRef source, int row, Type control)
+    {
+        // Only when nothing in the window has the keyboard: a quick Tab or click may have moved on.
+        if (_rows.Count == 0 || (Keyboard.FocusedElement is Control { IsVisible: true } now && now != this && IsAncestorOf(now)))
+            return;
+        var vm = _rows.FirstOrDefault(r => !r.IsExpansion && r.Source.Equals(source)) ?? _rows[Math.Min(row, _rows.Count - 1)];
+        BindingsList.UpdateLayout();
+        var item = BindingsList.ItemContainerGenerator.ContainerFromItem(vm);
+        if (item != null && Find(item) is { } found)
+            found.Focus();
+
+        Control? Find(DependencyObject at)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(at); i++)
+            {
+                var child = VisualTreeHelper.GetChild(at, i);
+                if (child is Control { IsVisible: true } c && c.GetType() == control)
+                    return c;
+                if (Find(child) is { } deeper)
+                    return deeper;
+            }
+
+            return null;
+        }
     }
 
     /// <summary>
@@ -1016,6 +1264,8 @@ public partial class GatherWindow
         {
             _suppressRecompute = false;
         }
+
+        ShowFormulaRows();
     }
 
     private void SetValueNote(string? text)
@@ -1067,7 +1317,7 @@ public partial class GatherWindow
         if (!_gatherNext)
         {
             SaveButton.IsEnabled = allValid;
-            StatusText.Text = nameProblem ?? DefaultStatusText;
+            StatusText.Text = nameProblem ?? IdleStatus;
             return;
         }
 
@@ -1095,15 +1345,15 @@ public partial class GatherWindow
                 : sinkCheck.Blocked
                     ? "Can't write there: Alt+\u2192 / Alt+\u2190 to pick another cell"
                 : CurrentLambdaName().Length > 0
-                    ? "Save registers the LAMBDA and writes a call to it into the sink cell · Esc to cancel"
-                    : DefaultStatusText;
+                    ? Theme.Words(
+                        "Save registers the LAMBDA and writes a call to it into the sink cell · Esc to cancel",
+                        $"Save makes the LAMBDA and calls it in {SavedTarget.A1Address}")
+                    : IdleStatus;
     }
 
-    private static readonly Brush ErrorBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush ErrorBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush InfoBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#d7ba7d"));
+    private static Brush InfoBrush => Theme.Brush(ThemeKeys.Warning);
 }
 
 /// <summary>
@@ -1131,26 +1381,19 @@ public class GatherRowVm : INotifyPropertyChanged
     /// </summary>
     internal const double SliceIndentPixels = 14;
 
-    private static readonly Brush ActiveAddressBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9cdcfe"));
+    private static Brush ActiveAddressBrush => Theme.Brush(ThemeKeys.Hint);
 
-    private static readonly Brush ActiveRoleBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#808080"));
+    private static Brush ActiveRoleBrush => Theme.Brush(ThemeKeys.Muted);
 
-    private static readonly Brush ActiveNameBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#dcdcaa"));
+    private static Brush ActiveNameBrush => Theme.Brush(ThemeKeys.Name);
 
-    private static readonly Brush ActiveRhsBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#cccccc"));
+    private static Brush ActiveRhsBrush => Theme.Brush(ThemeKeys.Text);
 
-    private static readonly Brush MutedBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6a6a6a"));
+    private static Brush MutedBrush => Theme.Brush(ThemeKeys.Off);
 
-    private static readonly Brush InvalidNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush InvalidNameBorderBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush DefaultNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3e3e3e"));
+    private static Brush DefaultNameBorderBrush => Theme.Brush(ThemeKeys.FieldBorder);
 
     private bool _include;
     private bool _isNameValid = true;
@@ -1302,7 +1545,78 @@ public class GatherRowVm : INotifyPropertyChanged
             _rhs = v;
             OnPropertyChanged();
             OnPropertyChanged(nameof(RhsLine));
+            OnPropertyChanged(nameof(RhsShown));
+            OnPropertyChanged(nameof(CellNote));
         }
+    }
+
+    /// <summary>What its cells hold now, once read (look and feel).</summary>
+    internal string? Value
+    {
+        get => _value;
+        set
+        {
+            if (_value == value)
+                return;
+            _value = value;
+            OnPropertyChanged(nameof(RhsShown));
+            OnPropertyChanged(nameof(CellNote));
+        }
+    }
+
+    private string? _value;
+    private bool _isArgument;
+
+    private static bool ShowsValues =>
+        Theme.Options.On && !Theme.Options.Look.IsClassic && Theme.Options.ShowValues;
+
+    /// <summary>
+    ///     The table's last column. An input's formula is only its address again, so it can show what
+    ///     the cell holds.
+    /// </summary>
+    public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues
+        ? Rhs == Address ? Value : RhsLine + " = " + Value
+        : RhsLine;
+
+    /// <summary>Beside the row's line of formula: its cell where the line doesn't say, and what it holds.</summary>
+    public string CellNote
+    {
+        get
+        {
+            if (IsExpansion)
+                return "";
+            // An input's line is its address, with its sheet, unless it is an argument: then it isn't in the line.
+            var cell = RoleEnum != BindingRole.Input || IsSlice ? Address : _isArgument ? RhsLine : "";
+            return Value == null || !ShowsValues ? cell : cell.Length == 0 ? Value : cell + " = " + Value;
+        }
+    }
+
+    public CodeLine? Lead { get; private set; }
+    public CodeLine? Code { get; private set; }
+    public Thickness NameIndent { get; private set; }
+
+    /// <summary>After the name, except where the row is only listed here and written further down.</summary>
+    public string Comma { get; private set; } = ",";
+
+    /// <param name="ahead">It stands among the arguments but is written in the LET after them.</param>
+    internal void ShowInFormula(CodeLine? lead, CodeLine code, bool isArgument, bool ahead, bool isInner)
+    {
+        var indent = new Thickness((isInner ? 48 : 24) + (IsSlice ? 20 : 0), 0, 0, 0);
+        var comma = ahead ? "" : ",";
+        // Only what has changed is drawn again: this runs for every row at every move of the keyboard.
+        var (newLead, newCode, newNote, newIndent, newComma) =
+            (!Equals(Lead, lead), !Equals(Code, code), _isArgument != isArgument, NameIndent != indent, Comma != comma);
+        (Lead, Code, _isArgument, NameIndent, Comma) = (lead, code, isArgument, indent, comma);
+        if (newLead)
+            OnPropertyChanged(nameof(Lead));
+        if (newCode)
+            OnPropertyChanged(nameof(Code));
+        if (newNote)
+            OnPropertyChanged(nameof(CellNote));
+        if (newIndent)
+            OnPropertyChanged(nameof(NameIndent));
+        if (newComma)
+            OnPropertyChanged(nameof(Comma));
     }
 
     /// <summary><see cref="Rhs" /> on one line: a hardcoded text can hold line breaks.</summary>
@@ -1446,6 +1760,9 @@ public class GatherRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

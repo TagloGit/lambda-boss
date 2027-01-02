@@ -107,6 +107,28 @@ internal sealed class FormulaBarAssist
 
         CreatePanels();
         overlay.SourceInitialized += (_, _) => CreatePanels();
+        // Another display scaling (changed in Windows, or the overlay is on another screen now): a panel
+        // waiting off the screen keeps the old one until it's first shown, and the keys typed at that
+        // moment were lost. So make them again now.
+        var remaking = false;
+        void RemakePanels()
+        {
+            if (remaking)
+                return;
+            remaking = true;
+            _dispatcher.BeginInvoke(new Action(() =>
+            {
+                remaking = false;
+                HidePopups();
+                _list.Panel.Destroy();
+                _tip.Panel.Destroy();
+                CreatePanels();
+                SchedulePass();
+            }));
+        }
+
+        overlay.DpiChanged += (_, _) => RemakePanels();
+        _list.Panel.ScreensChanged += RemakePanels;
 
         _openTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = OpenDelay };
         _openTimer.Tick += (_, _) =>
@@ -155,15 +177,14 @@ internal sealed class FormulaBarAssist
         _editor.TextArea.LostKeyboardFocus += (_, _) => HidePopups();
         _editor.TextArea.GotKeyboardFocus += (_, _) => SchedulePass();
 
-        Action optionsChanged = () => _dispatcher.BeginInvoke(new Action(() =>
+        // An option or the look: the hints are drawn again, and the list and the tip placed again at their new size.
+        overlay.OptionsApplied += (_, _) =>
         {
             view.Redraw();
             SchedulePass();
-        }));
-        FormulaBarOptions.Changed += optionsChanged;
+        };
         overlay.Closed += (_, _) =>
         {
-            FormulaBarOptions.Changed -= optionsChanged;
             _list.Panel.Destroy();
             _tip.Panel.Destroy();
         };
@@ -753,7 +774,13 @@ internal sealed class FormulaBarAssist
     // What's read of the workbook's formulas to see which functions it uses.
     private const int MostCells = 20000;
     private const int MostSheets = 12;
-    private const int BlockCells = 2000;
+    private const int FirstBlockCells = 200;
+    private const int MostBlockCells = 2000;
+
+    /// <summary>The next block's size: bigger while blocks are quick, smaller after a slow one (long formulas).</summary>
+    internal static int NextBlock(int cells, double ms) =>
+        ms < 4 ? Math.Min(MostBlockCells, cells * 2) : ms > 8 ? Math.Max(1, cells / 4) : cells;
+
     private static readonly TimeSpan MostReadTime = TimeSpan.FromMilliseconds(40);
 
     /// <summary>Macro context: what was read of the workbook, seen from the cell being edited.</summary>
@@ -778,6 +805,7 @@ internal sealed class FormulaBarAssist
         public readonly System.Diagnostics.Stopwatch Busy = new();
         public int Sheet = 1;
         public int Row = 1;
+        public int Cells = FirstBlockCells;
         public double Longest;
     }
 
@@ -828,7 +856,9 @@ internal sealed class FormulaBarAssist
             reading.Busy.Stop();
         }
 
-        reading.Longest = Math.Max(reading.Longest, (reading.Busy.Elapsed - before).TotalMilliseconds);
+        var took = (reading.Busy.Elapsed - before).TotalMilliseconds;
+        reading.Cells = NextBlock(reading.Cells, took);
+        reading.Longest = Math.Max(reading.Longest, took);
         if (more && !oneTurn && reading.Busy.Elapsed < MostReadTime)
         {
             WorkbookNames.Later(() => ReadFormulas(workbook, reading, done));
@@ -886,8 +916,15 @@ internal sealed class FormulaBarAssist
             rows = (object)((dynamic)used).Rows;
             columns = (object)((dynamic)used).Columns;
             var width = Convert.ToInt32(((dynamic)columns).Count);
+            if (width > MostBlockCells)
+            {
+                reading.Sheet++; // one row is too much for a turn; this only orders the list
+                reading.Row = 1;
+                return;
+            }
+
             var count = Math.Min(Convert.ToInt32(((dynamic)rows).Count), Math.Max(1, MostCells / width));
-            var last = Math.Min(count, reading.Row + Math.Max(1, BlockCells / width) - 1);
+            var last = Math.Min(count, reading.Row + Math.Max(1, reading.Cells / width) - 1);
             block = (object)((dynamic)rows).Item($"{reading.Row}:{last}");
             object? read = ((dynamic)block).Formula2;
             foreach (var value in read as object[,] ?? new[,] { { read! } })
