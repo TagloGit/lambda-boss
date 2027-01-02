@@ -49,6 +49,9 @@ internal interface IKeyWorld
     /// <summary>The window in front, when it is ours: a workbook's, with the overlay and dialogs over it.</summary>
     long Window { get; }
 
+    /// <summary>The workbook's window in front, or the last one that was while another program is; 0: none yet.</summary>
+    long LastWindow { get; }
+
     /// <summary>Since when it is that one; not too early.</summary>
     int WindowSince { get; }
 
@@ -708,16 +711,17 @@ internal sealed class GateKeeper
     /// <param name="clicked">The window clicked, if any.</param>
     private void NoteWindow(long clicked)
     {
-        if (_world.Front != FrontWindow.Ours)
+        var last = _world.LastWindow; // the key can be from just before the user went to another program
+        if (last == 0)
             return;
         var isHere = IsSinceWindow(_world.OnExcelThread ? _world.ExcelFreeAt : _world.OverlayFreeAt);
+        if (_home == 0) // also with the overlay open: it may yet fail to open
+            _home = clicked != 0 ? clicked : isHere || _world.WindowBefore == 0 ? last : _world.WindowBefore;
         // For the open formula, unless one of those before it enters that.
         if (_world.IsOverlayOpen && !_enterComing && !_heldAgain.Concat(_held).Any(Enters))
             return;
-        if (_home == 0)
-            _home = clicked != 0 ? clicked : isHere || _world.WindowBefore == 0 ? _world.Window : _world.WindowBefore;
         bool IsStrange(long at) => at != 0 && at != _home && at != EditWindow && at != clicked && at != _turnOf?.Window && _clicks.All(c => c.Window != at);
-        _isMixed |= IsStrange(_world.Window) || (!isHere && IsStrange(_world.WindowBefore));
+        _isMixed |= IsStrange(last) || (!isHere && IsStrange(_world.WindowBefore));
     }
 
     /// <summary>The user does something, and what they did before has waited too long: it is let go, or given up.</summary>
