@@ -44,11 +44,13 @@ public partial class StateWindow
     {
         Theme.Attach(this);
         InitializeComponent();
-        Ui.SetKey(SaveButton, "Enter");
+        Ui.SetKey(SaveButton, EnterGoesOn ? "Ctrl+Enter" : "Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
         Ui.SetPlaceholder(NameBox, "Blank keeps it in the cell");
         var (preview, _) = FormulaView.Over(PreviewBox, ThemeKeys.SizeBody, ThemeKeys.GapBlockSmall);
-        var layout = new DialogLayout(new DialogParts
+        _preview = preview;
+        var layout = _layout = new DialogLayout(new DialogParts
         {
             Title = "State",
             Root = Root,
@@ -58,9 +60,10 @@ public partial class StateWindow
             Extras = new FrameworkElement[] { OptionsPanel, MessageText },
             Result = preview,
             Footer = Footer,
-            Grows = true
+            Grows = true,
+            OneColumn = true
         });
-        LookFrame.Attach(this, "state", l => LookFrame.DialogSize(l), l =>
+        LookFrame.Attach(this, "state", l => LookFrame.DialogSize(l, hasResult: l != LookLayout.Panes), l =>
         {
             layout.Arrange(l);
             ArrangeOptions(l == LookLayout.Classic);
@@ -144,6 +147,23 @@ public partial class StateWindow
 
     private bool AnswerFormChanged() => (AnswerLetBox.IsChecked == true) != _openedAnswerLet;
 
+    private readonly FrameworkElement _preview;
+    private readonly DialogLayout _layout;
+
+    /// <summary>Enter after a name goes to the next one (a choice in Settings); Ctrl+Enter still saves.</summary>
+    private static bool EnterGoesOn => Theme.Options.On && Settings.Current.StateEnter == "next";
+
+    // To the name above or below, or from a new name to the next.
+    private bool GoToName(int by)
+    {
+        var to = _rows.FindIndex(r => r.Name.IsKeyboardFocusWithin) + by;
+        if (to < 0 || to >= _rows.Count)
+            return false;
+        _rows[to].Name.Focus();
+        _rows[to].Name.BringIntoView();
+        return true;
+    }
+
     private string? _classicKeys;
     private Style? _classicBoxes;
 
@@ -158,7 +178,7 @@ public partial class StateWindow
         Resources[typeof(TextBox)] = classic ? _classicBoxes : LookFrame.TextBoxStyle;
         KeysText.Text = classic
             ? _classicKeys
-            : "Alt+A answer · Alt+↑↓ order · Alt+D debug · Alt+G guard · Alt+L LET names";
+            : (EnterGoesOn ? "Enter next name · " : "") + "↑↓ names · with Alt: A answer, ↑↓ order, D debug, G guard, L LET names";
         OptionsPanel.RowDefinitions.Clear();
         OptionsPanel.ColumnDefinitions[1].Width = classic ? new GridLength(200) : new GridLength(1, GridUnitType.Star);
         var boxes = new[] { DebugBox, GuardBox, AnswerLetBox };
@@ -348,28 +368,44 @@ public partial class StateWindow
         var preview = result.Formula ?? "";
         if (result.Definition != null)
             preview += $"\n\n{result.DefinitionName} =\n{result.Definition[1..]}";
-        PreviewBox.Text = preview.Replace("\n", Environment.NewLine);
+        // Half-typed, the last formula that worked stays, faded, rather than blink away.
+        var keep = Theme.Options.On && preview.Length == 0 && PreviewBox.Text.Length > 0;
+        _preview.Opacity = keep ? 0.45 : 1;
+        if (!keep)
+            PreviewBox.Text = preview.Replace("\n", Environment.NewLine);
         SaveButton.IsEnabled = result.Formula != null;
 
         var lines = new List<string>();
         if (result.Error != null) lines.Add(result.Error);
         lines.AddRange(result.Blockers);
         lines.AddRange(result.Notes);
+        if (Theme.Options.On && result.Error == null && AnswerLetBox.IsChecked == true && AnswerKeys().Count == 0)
+            lines.Add("LET names writes out the answer, so tick the variables it should have (Alt+A).");
 
         var dropping = _engine.IsDebug && DebugBox.IsChecked != true && _engine.DebugKeys.Count > 0;
         DebugText.Text = "Debug outputs, not state variables: " + string.Join(", ", _engine.DebugKeys)
             + (dropping ? ". Save drops them." : ".");
 
         MessageText.Text = string.Join(Environment.NewLine, lines);
-        MessageText.SetResourceReference(TextBlock.ForegroundProperty, result.Error != null ? ThemeKeys.Error : ThemeKeys.Warning);
+        MessageText.SetResourceReference(TextBlock.ForegroundProperty, result.Error == null ? ThemeKeys.Warning
+            // Nothing typed yet is no mistake.
+            : Theme.Options.On && _rows.All(r => r.Name.Text.Trim().Length == 0) ? ThemeKeys.Muted
+            : ThemeKeys.Error);
         MessageText.Visibility = lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Field_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (!_loaded) return;
+        var rows = _rows.Count;
         EnsureBlankRow();
         Refresh();
+        if (_rows.Count != rows && Theme.Options.On)
+        {
+            _layout.Balance();
+            // With room for every row again, the first ones come back into view.
+            _rows.FirstOrDefault(r => r.Name.IsKeyboardFocusWithin)?.Name.BringIntoView();
+        }
     }
 
     private void Form_SelectionChanged(object sender, SelectionChangedEventArgs e) => Refresh();
@@ -443,6 +479,22 @@ public partial class StateWindow
         else if (IsAnswerKey(e.Key, e.SystemKey, Keyboard.Modifiers) && RowHasFocus())
         {
             ToggleFocusedAnswer();
+            e.Handled = true;
+        }
+        else if (Theme.Options.On && e.Key is (Key.Up or Key.Down) && Keyboard.Modifiers == ModifierKeys.None && RowHasFocus())
+        {
+            GoToName(e.Key == Key.Up ? -1 : 1);
+            e.Handled = true;
+        }
+        else if (EnterGoesOn && e.Key == Key.Enter && RowKeys.IsHeld())
+        {
+            // Held a little long, it would save from the next, empty row.
+            e.Handled = true;
+        }
+        else if (EnterGoesOn && e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None
+                 && _rows.Any(r => r.Name.Text.Trim().Length > 0 && r.Name.IsKeyboardFocusWithin))
+        {
+            GoToName(1);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter && SaveButton.IsEnabled && !CancelButton.IsKeyboardFocused && !FormBox.IsDropDownOpen)

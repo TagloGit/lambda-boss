@@ -322,6 +322,15 @@ internal static class KeyGate
         return window != IntPtr.Zero && process == OwnProcess;
     }
 
+    /// <summary>
+    ///     A window of the rest of the add-in is in front: the popup, Gather, or the one that catches what is
+    ///     typed until they are up. They have a thread of their own. The overlay's thread.
+    /// </summary>
+    public static bool IsInWindowOfAddIn =>
+        FormulaBarNative.GetForegroundWindow() is var front && IsOurs(front)
+        && FormulaBarNative.GetWindowThreadProcessId(front, out _) is var thread
+        && thread != _excelThread && thread != FormulaBarNative.GetCurrentThreadId();
+
     /// <summary>The overlay or a workbook's window is in front, with no dialog, and a key goes to the cells or the overlay. Any thread.</summary>
     public static bool IsInCells
     {

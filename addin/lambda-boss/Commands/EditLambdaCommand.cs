@@ -91,6 +91,18 @@ internal static class EditLambdaCommand
             {
                 Logger.Error("EditLambda/SetFormula", ex);
                 ShowError($"Failed to update cell: {ex.Message}");
+                return;
+            }
+
+            try
+            {
+                LambdaEdits.Remember((string)activeCell.Address[External: true],
+                    LambdaEdits.Of(call.Name, signature, call.Arguments.Count, letFormula));
+            }
+            catch (Exception ex)
+            {
+                // The cell is written. LET to LAMBDA only won't know what it was.
+                Logger.Error("EditLambda/Remember", ex);
             }
         }
         catch (Exception ex)
@@ -363,7 +375,7 @@ internal static class EditLambdaCommand
     ///     True when <paramref name="rhs" /> is exactly the canonical optional
     ///     wrapper <c>IF(ISOMITTED(param), default, param)</c>.
     /// </summary>
-    private static bool IsIsOmittedWrapperFor(string rhs, string param)
+    internal static bool IsIsOmittedWrapperFor(string rhs, string param)
     {
         var trimmed = rhs.Trim();
         if (!StartsWithIfOpen(trimmed, 0, out var afterOpenParen))

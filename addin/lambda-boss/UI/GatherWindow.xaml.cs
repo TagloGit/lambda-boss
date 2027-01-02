@@ -150,7 +150,10 @@ public partial class GatherWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
+        RowKeys.Attach(BindingsList, LambdaNameBox);
+        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => LambdaNameStatus.Visibility == Visibility.Visible);
         Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
@@ -203,9 +206,10 @@ public partial class GatherWindow
         if (_gatherNext)
         {
             LambdaNamePanel.Visibility = Visibility.Visible;
-            ArrangeHints(Theme.Options.Look.Layout);
             Loaded += (_, _) => LambdaNameBox.Focus();
         }
+
+        ArrangeHints(Theme.Options.Look.Layout);
     }
 
     /// <summary>
@@ -360,7 +364,8 @@ public partial class GatherWindow
             return;
         const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
         SinkLabel.Text = classic ? $"Sink  ({keys})" : "Writes to";
-        WalkHintText.Text = classic ? BuildWalkHint(_result) : BuildPlainHint(_result) + " \u00B7 " + keys;
+        WalkHintText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        WalkHintText.Text = classic ? BuildWalkHint(_result) : "\u2193 goes to the names \u00B7 Alt+\u2192 writes further right \u00B7 " + BuildPlainHint(_result);
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -648,6 +653,16 @@ public partial class GatherWindow
         _previewDebounce.Flush();
     }
 
+    private int PlaceIn(List<FormulaRef> before, FormulaRef source)
+    {
+        var at = before.IndexOf(source);
+        for (var i = at + 1; at >= 0 && i < before.Count; i++)
+            for (var row = 0; row < _rows.Count; row++)
+                if (_rows[row].Source.Equals(before[i]))
+                    return row;
+        return _rows.Count;
+    }
+
     private void BuildRowsFromBindings(IReadOnlyList<BindingRow> bindings)
     {
         _suppressRecompute = true;
@@ -655,6 +670,7 @@ public partial class GatherWindow
         {
             foreach (var v in _rows)
                 v.PropertyChanged -= Row_PropertyChanged;
+            var before = _rows.Select(r => r.Source).ToList();
             _rows.Clear();
             // Orphan rows are inert (no checkbox, no toggle) so they
             // never raise PropertyChanged events — clearing the list
@@ -694,7 +710,8 @@ public partial class GatherWindow
                 if (surfaced.Contains(source)) continue;
                 var vm = new GatherRowVm(snapshot, false);
                 vm.PropertyChanged += Row_PropertyChanged;
-                _rows.Add(vm);
+                // With look and feel on it stays where it was, in front of the row it stood before.
+                _rows.Insert(Theme.Options.On ? PlaceIn(before, source) : _rows.Count, vm);
             }
 
             // Orphaned rows go into a separate section. Filtering rules
@@ -837,7 +854,7 @@ public partial class GatherWindow
         if (lambda != null)
             tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
         else if (_gatherNext)
-            tail += "\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
+            tail += "\n\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
         CodeLine.SetOf(FormulaTail, new CodeLine((lead.Length == 0 ? "" : lead + "\n") + tail, names, marked));
     }
 
@@ -1243,10 +1260,11 @@ public partial class GatherWindow
             RefreshPreview();
 
             var bindings = newResult.Bindings;
-            var n = Math.Min(bindings.Count, _rows.Count);
+            var rows = _rows.Where(r => r.Include).ToList();
+            var n = Math.Min(bindings.Count, rows.Count);
             for (var i = 0; i < n; i++)
             {
-                var vm = _rows[i];
+                var vm = rows[i];
                 var binding = bindings[i];
                 // Defensive: if positions diverge (shouldn't happen for
                 // name-only changes), skip the in-place update for this
@@ -1333,7 +1351,7 @@ public partial class GatherWindow
         }
         else
         {
-            LambdaNameStatus.Text = lambdaMessage;
+            LambdaNameStatus.Text = isWarning && Theme.Options.On ? lambdaMessage + " Ctrl+Enter to do that." : lambdaMessage;
             LambdaNameStatus.Foreground = isWarning ? InfoBrush : ErrorBrush;
             LambdaNameStatus.Visibility = Visibility.Visible;
         }
@@ -1341,7 +1359,9 @@ public partial class GatherWindow
         StatusText.Text = nameProblem != null
             ? nameProblem
             : !lambdaOk
-                ? "Fix the Lambda name before saving"
+                ? !_rows.Any(IsParameterRow) && ExcelNameValidator.Validate(CurrentLambdaName()).IsValid
+                    ? Theme.Words("Fix the Lambda name before saving", "A LAMBDA needs an input: tick one, or clear the Lambda name")
+                    : "Fix the Lambda name before saving"
                 : sinkCheck.Blocked
                     ? "Can't write there: Alt+\u2192 / Alt+\u2190 to pick another cell"
                 : CurrentLambdaName().Length > 0
@@ -1574,6 +1594,11 @@ public class GatherRowVm : INotifyPropertyChanged
     ///     The table's last column. An input's formula is only its address again, so it can show what
     ///     the cell holds.
     /// </summary>
+    /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
+    public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+
+    public double WrapHeight => Wrap == TextWrapping.Wrap ? 64 : double.PositiveInfinity;
+
     public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues
         ? Rhs == Address ? Value : RhsLine + " = " + Value
         : RhsLine;
@@ -1674,7 +1699,7 @@ public class GatherRowVm : INotifyPropertyChanged
     public bool IsOrphan => OrphanedByAddress != null;
 
     public string OrphanHintText =>
-        OrphanedByAddress == null ? "" : $"orphaned by {OrphanedByAddress}";
+        OrphanedByAddress == null ? "" : Theme.Words($"orphaned by {OrphanedByAddress}", $"off with {OrphanedByAddress}");
 
     public bool Include
     {

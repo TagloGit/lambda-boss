@@ -8,4 +8,10 @@ internal sealed record SlashCommand(string Name, string Description, Action Invo
 {
     /// <summary>Kept at the top of the list (look and feel).</summary>
     public bool IsPinned { get; init; }
+
+    /// <summary>Not a command: it looks for what was typed among the LAMBDAs.</summary>
+    public bool IsSearch { get; init; }
+
+    /// <summary>Its number with Alt: the same wherever the list puts it. Empty for none.</summary>
+    public string AltKey { get; init; } = "";
 }

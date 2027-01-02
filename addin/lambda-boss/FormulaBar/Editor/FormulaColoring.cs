@@ -123,8 +123,8 @@ internal static class FormulaColoring
 
         // A column in A:C: a bare column name beside the range operator.
         if (ColumnOnly.IsMatch(text))
-            return (i + 1 < tokens.Count && tokens[i + 1].Text == ":")
-                   || (i > 0 && tokens[i - 1].Text == ":");
+            return (i + 1 < tokens.Count && tokens[i + 1].IsRange)
+                   || (i > 0 && tokens[i - 1].IsRange);
         return false;
     }
 

@@ -40,6 +40,7 @@ public static class ShowLambdaPopupCommand
                 Logger.Info("The windows' thread hasn't ended after 2 s");
         }
 
+        TypeAhead.Forget();
         _windowDispatcher = null;
         _windowThread = null;
         _window = null;
@@ -52,16 +53,21 @@ public static class ShowLambdaPopupCommand
     [ExcelCommand]
     public static void ShowLambdaPopup()
     {
+        var turn = 0;
         try
         {
             dynamic app = ExcelDnaUtil.Application;
             var excelHwnd = new IntPtr(app.Hwnd);
+
+            _excelHwnd = excelHwnd;
+            turn = HoldKeys(excelHwnd);
 
             // Scan Name Manager on the Excel main thread (COM-safe)
             var loaded = ScanLoadedLibraries();
 
             EnsureWindowThread();
             RefreshLook();
+            TypeAhead.Opening();
 
             _windowDispatcher?.Invoke(() =>
             {
@@ -100,6 +106,10 @@ public static class ShowLambdaPopupCommand
         catch (Exception ex)
         {
             Logger.Error("ShowLambdaPopup", ex);
+        }
+        finally
+        {
+            KeysOver(turn);
         }
     }
 
@@ -173,9 +183,71 @@ public static class ShowLambdaPopupCommand
     {
         EnsureWindowThread();
         RefreshLook();
+        TypeAhead.Opening();
         if (_windowDispatcher != null)
             action(_windowDispatcher);
     }
+
+    /// <summary>
+    ///     From Excel's thread, first thing in a command that opens a window: what is typed from here
+    ///     on is for that window. <see cref="KeysOver" /> ends it.
+    /// </summary>
+    /// <returns>What <see cref="KeysOver" /> needs to end it.</returns>
+    internal static int HoldKeys(IntPtr excelHwnd)
+    {
+        if (!Theme.Options.On)
+            return 0;
+        TypeAhead.ReturnTo(excelHwnd);
+        // The first time, the thread takes the keyboard before it builds its windows.
+        _holdFirst = excelHwnd;
+        EnsureWindowThread();
+        var turn = TypeAhead.Turn;
+        if (_holdFirst != IntPtr.Zero)
+            _windowDispatcher?.Invoke(() =>
+            {
+                // The shortcut closes an open popup.
+                if (_window is { IsVisible: true })
+                    return;
+                TypeAhead.Hold(excelHwnd);
+                turn = TypeAhead.Turn;
+            });
+        _holdFirst = IntPtr.Zero;
+        return turn;
+    }
+
+    /// <summary>From Excel's thread, last thing in such a command, whether or not a window came.</summary>
+    internal static void KeysOver(int turn) => TypeAhead.Over(_windowDispatcher, turn);
+
+    /// <summary>From Excel's thread, before a message box: it opens over Excel, with the keyboard.</summary>
+    internal static void KeysBeforeMessage() => TypeAhead.BeforeMessage(_windowDispatcher);
+
+    private static IntPtr _holdFirst;
+
+    /// <summary>
+    ///     From the popup: closes it and runs a command that opens a window of its own on Excel's
+    ///     thread. What is typed meanwhile waits for that window.
+    /// </summary>
+    internal static void RunFromPopup(System.Windows.Window popup, Action command)
+    {
+        TypeAhead.Hold(_excelHwnd);
+        var turn = TypeAhead.Turn;
+        popup.Hide();
+        ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            try
+            {
+                if (Theme.Options.On)
+                    TypeAhead.ReturnTo(new IntPtr(((Microsoft.Office.Interop.Excel.Application)ExcelDnaUtil.Application).Hwnd));
+                command();
+            }
+            finally
+            {
+                KeysOver(turn);
+            }
+        });
+    }
+
+    private static IntPtr _excelHwnd;
 
     /// <summary>
     ///     Before a window opens: the look may follow Windows' light or dark, and may place windows
@@ -221,6 +293,12 @@ public static class ShowLambdaPopupCommand
         {
             NativeMethods.SetThreadDpiAwarenessContext(
                 NativeMethods.DpiAwarenessContextPerMonitorAwareV2);
+
+            if (_holdFirst != IntPtr.Zero)
+            {
+                TypeAhead.Hold(_holdFirst);
+                _holdFirst = IntPtr.Zero;
+            }
 
             _window = new LambdaPopup();
             _window.LibraryLoadRequested += OnLibraryLoadRequested;
@@ -408,6 +486,20 @@ public static class ShowLambdaPopupCommand
                         if (updated > 0) parts.Add($"{updated} updated");
                         if (unchanged > 0) parts.Add($"{unchanged} unchanged");
                         var summary = parts.Count > 0 ? string.Join(", ", parts) : $"{lambdas.Count} loaded";
+
+                        // The popup has closed by now, so Excel's status bar says it too, with the name to type.
+                        if (UI.Theming.Theme.Options.On)
+                        {
+                            var picked = request.Lambda is { } one
+                                ? lambdas.Select(l => l.Name).FirstOrDefault(n =>
+                                    n.Equals(one, StringComparison.OrdinalIgnoreCase)
+                                    || n.EndsWith("." + one, StringComparison.OrdinalIgnoreCase))
+                                : null;
+                            StatusNote.Show((picked is null
+                                ? $"{request.DisplayName} loaded: {summary}"
+                                : $"{picked} is ready ({request.DisplayName}: {summary})")
+                                + (loadNote is null ? "" : $". {loadNote}"), loadNote is null ? 6 : 15);
+                        }
 
                         _windowDispatcher?.Invoke(() =>
                             _window?.SetStatus(loadNote is null
