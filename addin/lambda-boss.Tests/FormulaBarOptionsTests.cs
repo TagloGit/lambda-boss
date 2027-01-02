@@ -85,21 +85,70 @@ public class FormulaBarOptionsTests
         });
     }
 
-    [Theory]
-    [InlineData("{\"CacheTtlMinutes\": 7, oops")]
-    [InlineData("")]
-    public void AFileThatCantBeRead_IsLeftAlone_AndTheChangeCountsForTheSession(string broken)
+    /// <summary>A second Excel changes options after this one read the file.</summary>
+    [Fact]
+    public void TwoExcels_KeepEachOthersOptions()
     {
-        InAFile(broken, path =>
+        InAFile("{\"PopupShortcutMoved\": true, \"LabsSwitchesOn\": [\"formulabar\"]}", path =>
+        {
+            FormulaBarOptions.Set(FormulaBarOptions.Wrap, "off");
+            Other(path, s => s.FormulaBar!.Changed["tab"] = "spaces");
+
+            // Another setting saved here leaves the bar's alone.
+            Settings.Current.CacheTtlMinutes = 7;
+            Assert.True(Settings.Current.Save(path));
+            Assert.Equal("spaces", Settings.Load(path).FormulaBar!.Changed["tab"]);
+
+            // One option changed here leaves the other, and is then the value here too.
+            FormulaBarOptions.Set(FormulaBarOptions.CurrentLine, Flip(FormulaBarOptions.CurrentLine));
+            var saved = Settings.Load(path).FormulaBar!.Changed;
+            Assert.Equal(new[] { "current-line", "tab", "wrap" }, saved.Keys.OrderBy(k => k));
+            Assert.Equal("spaces", FormulaBarOptions.Get(FormulaBarOptions.Tab));
+
+            // Turning the bar off leaves the other's switches.
+            Other(path, s => s.LabsSwitchesOn.Add("names"));
+            Assert.True(FormulaBarOptions.TurnOff());
+            Assert.Equal(new[] { "names" }, Settings.Load(path).LabsSwitchesOn);
+            Assert.Equal(7, Settings.Load(path).CacheTtlMinutes);
+        });
+    }
+
+    [Fact]
+    public void BackToWhatThisExcelRead_IsSavedOverTheOthersChange()
+    {
+        InAFile("{\"PopupShortcutMoved\": true, \"FormulaBar\": {\"Preset\": \"minimal\", \"Changed\": {}}}", path =>
+        {
+            Other(path, s => s.FormulaBar = new FormulaBarSettings { Preset = BarPresets.Everything });
+            FormulaBarOptions.UsePreset(BarPresets.Minimal);
+            Assert.Equal(BarPresets.Minimal, Settings.Load(path).FormulaBar!.Preset);
+        });
+    }
+
+    [Fact]
+    public void AFileThatCantBeRead_IsReplaced_WithACopyBesideIt()
+    {
+        InAFile("{\"CacheTtlMinutes\": 7, oops", path =>
         {
             FormulaBarOptions.Set(FormulaBarOptions.Tab, "spaces");
-            Assert.True(FormulaBarOptions.SessionOnly);
-            Assert.Equal("spaces", FormulaBarOptions.Get(FormulaBarOptions.Tab));
-            Assert.False(FormulaBarOptions.TurnOff());
-            Assert.Equal(broken, File.ReadAllText(path));
+            Assert.False(FormulaBarOptions.SessionOnly);
+            Assert.Equal("spaces", Settings.Load(path).FormulaBar!.Changed["tab"]);
+            Assert.Equal("{\"CacheTtlMinutes\": 7, oops", File.ReadAllText(path + ".unreadable"));
+        });
+    }
 
-            // Mended: the next change saves this session's too.
-            File.WriteAllText(path, "{\"CacheTtlMinutes\": 7}");
+    [Fact]
+    public void AFileThatCantBeOpened_IsLeftAlone_AndTheNextSaveTakesTheChangeAlong()
+    {
+        InAFile("{\"PopupShortcutMoved\": true, \"CacheTtlMinutes\": 7}", path =>
+        {
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                FormulaBarOptions.Set(FormulaBarOptions.Tab, "spaces");
+                Assert.True(FormulaBarOptions.SessionOnly);
+                Assert.Equal("spaces", FormulaBarOptions.Get(FormulaBarOptions.Tab));
+                Assert.False(FormulaBarOptions.TurnOff());
+            }
+
             FormulaBarOptions.Set(FormulaBarOptions.Wrap, "off");
             Assert.False(FormulaBarOptions.SessionOnly);
             var saved = Settings.Load(path);
@@ -107,6 +156,15 @@ public class FormulaBarOptionsTests
             Assert.Equal("spaces", saved.FormulaBar!.Changed["tab"]);
             Assert.Equal("off", saved.FormulaBar.Changed["wrap"]);
         });
+    }
+
+    private static string Flip(BarOption option) => FormulaBarOptions.IsOn(option) ? "off" : "on";
+
+    private static void Other(string path, Action<Settings> change)
+    {
+        var other = Settings.Load(path);
+        change(other);
+        Assert.True(other.Save(path));
     }
 
     private static void InAFile(string text, Action<string> test)
@@ -118,7 +176,7 @@ public class FormulaBarOptionsTests
         try
         {
             File.WriteAllText(path, text);
-            Settings.SetCurrent(new Settings { LabsSwitchesOn = { "formulabar" } });
+            Settings.SetCurrent(Settings.Load(path));
             FormulaBarOptions.FilePath = path;
             test(path);
         }
