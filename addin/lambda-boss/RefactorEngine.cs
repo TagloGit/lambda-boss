@@ -33,6 +33,9 @@ namespace LambdaBoss;
 /// </summary>
 public static class RefactorEngine
 {
+    // What CellRefExtractor takes for a cell when it stands alone.
+    private static readonly Regex CellSpelling = new("^[A-Za-z]{1,3}[0-9]+$", RegexOptions.CultureInvariant);
+
     // Identifier rewriter: substitutes whole-token identifiers from
     // <paramref name="subs" /> while leaving strings, sheet/workbook
     // qualifiers, and cell-shaped tokens alone. Cell refs in qualified
@@ -131,6 +134,87 @@ public static class RefactorEngine
         IReadOnlyList<RefactorRowState>? rowStates,
         IWorkbookContext? context)
     {
+        // x1 is a cell to everything below, so a LET name spelled like one gets another for now (#628).
+        var (hidden, names) = HideCellLikeNames(formula);
+        if (hidden == null)
+            return new RefactorResult(
+                formula, Array.Empty<RefactorInputRow>(), Array.Empty<RefactorCalcBindingRow>(), formula,
+                Array.Empty<RefactorPromotableRow>(),
+                new RefactorDiagnostic(RefactorDiagnosticKind.MalformedLet,
+                    $"'{names[0].Name}' is both a name and a cell in this formula. Rename it first."));
+        if (names.Count == 0) return RefactorChecked(formula, activeSheet, rowStates, context);
+
+        string Hide(string text) => names.Aggregate(text, (t, n) =>
+            FormulaScopes.NameEquals(t, n.Name) ? n.Stand : t == "name:" + n.Name ? "name:" + n.Stand : t);
+        string Show(string text) => names.Aggregate(text, (t, n) => t.Replace(n.Stand, n.Name));
+        Dictionary<string, string> ShowAll(IReadOnlyDictionary<string, string> all) =>
+            all.ToDictionary(k => Show(k.Key), k => Show(k.Value));
+
+        var result = RefactorChecked(
+            hidden, activeSheet,
+            rowStates?.Select(r => r with { Key = Hide(r.Key), Name = Hide(r.Name) }).ToList(), context);
+        return result with
+        {
+            OriginalFormula = formula,
+            Inputs = result.Inputs.Select(i => i with
+            {
+                Key = Show(i.Key), Name = Show(i.Name), Rhs = Show(i.Rhs), MergedFrom = i.MergedFrom?.Select(Show).ToList()
+            }).ToList(),
+            CalcBindings = result.CalcBindings
+                .Select(c => c with { Name = Show(c.Name), RewrittenRhs = Show(c.RewrittenRhs) }).ToList(),
+            SynthesisedLet = result.SynthesisedLet == hidden ? formula : Show(result.SynthesisedLet),
+            Kept = ShowAll(result.Kept),
+            NameClashes = ShowAll(result.NameClashes)
+        };
+    }
+
+    /// <summary>
+    ///     The formula with each LET name or LAMBDA parameter that is spelled like a cell written as a
+    ///     word of letters instead, and those words. No formula when it also reads that cell.
+    /// </summary>
+    private static (string? Formula, List<(string Name, string Stand)> Names) HideCellLikeNames(string formula)
+    {
+        var names = new List<(string Name, string Stand)>();
+        var scopes = FormulaScopes.TryAnalyze(formula);
+        if (scopes == null) return (formula, names);
+
+        // Past the grid too: s0 is only ever a name, but the code that finds cells takes it for one.
+        var bound = scopes.Bindings.Where(b => CellSpelling.IsMatch(b.Name)).ToList();
+        if (bound.Count == 0) return (formula, names);
+
+        var places = new HashSet<int>(bound.Select(b => b.NameStart));
+        places.UnionWith(scopes.Uses.Where(u => u.Binding != null && bound.Contains(u.Binding)).Select(u => u.NameStart));
+        var words = NameMarks.Words(formula).ToList();
+        var stem = "celllike_";
+        while (words.Any(w => w.StartsWith(stem, StringComparison.OrdinalIgnoreCase))) stem += "_";
+
+        var hidden = new StringBuilder(formula);
+        foreach (var spelling in bound.Select(b => b.Name).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            // x1 is a name here and X1 a cell there: once inputs move, one could be read as the other.
+            if (FormulaParser.Tokenize(formula).Any(t => !places.Contains(t.Start) && !places.Contains(t.Start + 1)
+                                                         && FormulaScopes.NameEquals(t.Text.Replace("$", ""), spelling)))
+                return (null, new List<(string, string)> { (spelling, "") });
+            names.Add((spelling, stem + new string('x', names.Count + 1) + "_"));
+        }
+
+        foreach (var place in places.OrderByDescending(p => p))
+        {
+            var (name, stand) = names.First(n =>
+                string.Compare(formula, place, n.Name, 0, n.Name.Length, StringComparison.OrdinalIgnoreCase) == 0
+                && (place + n.Name.Length == formula.Length || !char.IsLetterOrDigit(formula[place + n.Name.Length])));
+            hidden.Remove(place, name.Length).Insert(place, stand);
+        }
+
+        return (hidden.ToString(), names);
+    }
+
+    private static RefactorResult RefactorChecked(
+        string formula,
+        string activeSheet,
+        IReadOnlyList<RefactorRowState>? rowStates,
+        IWorkbookContext? context)
+    {
         var kept = new Dictionary<string, string>(StringComparer.Ordinal);
         var clashes = new Dictionary<string, string>(StringComparer.Ordinal);
         while (true)
@@ -157,7 +241,7 @@ public static class RefactorEngine
             {
                 // As first shown, no input has a new name or place.
                 if (rowStates == null) return result;
-                var first = RefactorInternal(formula, activeSheet, null, context);
+                var first = RefactorChecked(formula, activeSheet, null, context);
                 if (rows.All(r => r.IsIncluded)
                     && result.Inputs.Select(i => (i.Key, i.Name)).SequenceEqual(first.Inputs.Select(i => (i.Key, i.Name))))
                     return result;

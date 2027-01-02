@@ -560,6 +560,18 @@ public partial class LetToLambdaWindow
             return;
         }
 
+        // A new name can mean something else inside the formula (#629): the builder knows.
+        try
+        {
+            LetToLambdaBuilder.Build(Request());
+        }
+        catch (InvalidOperationException ex)
+        {
+            StatusText.Text = ex.Message;
+            SaveButton.IsEnabled = false;
+            return;
+        }
+
         StatusText.Text = "";
         SaveButton.IsEnabled = true;
     }
@@ -584,7 +596,7 @@ public partial class LetToLambdaWindow
         NameErrorText.Visibility = Visibility.Collapsed;
     }
 
-    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    private LambdaGenerationRequest Request()
     {
         var inputs = _rows
             .Select(r => new InputChoice(
@@ -595,19 +607,24 @@ public partial class LetToLambdaWindow
                 r.IsOptional ? r.DefaultExpression.Trim() : null))
             .ToList();
 
-        StateStepRoles? roles = null;
+        var roles = _isStateStep
+            ? new StateStepRoles(
+                _rows.First(r => r.Badge == LetInputRow.StateBadge).BindingName,
+                _rows.FirstOrDefault(r => r.Badge == LetInputRow.InputBadge)?.BindingName)
+            : null;
+        return new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), _parsed, inputs, roles);
+    }
+
+    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
         if (_isStateStep)
         {
-            roles = new StateStepRoles(
-                _rows.First(r => r.Badge == LetInputRow.StateBadge).BindingName,
-                _rows.FirstOrDefault(r => r.Badge == LetInputRow.InputBadge)?.BindingName);
-
             var target = FoldTargetBox.Text.Trim();
             if (StateFold.IsCellAddress(target) && StateFold.IsComplete(FoldBox.Text))
                 FoldToWrite = new FoldWrite(FoldBox.Text.Trim(), target);
         }
 
-        Result = new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), _parsed, inputs, roles);
+        Result = Request();
         DialogResult = true;
         Close();
     }

@@ -136,9 +136,22 @@ public static class LetToLambdaBuilder
         var bound = new List<string>();
         foreach (var b in parsed.Bindings)
         {
-            inValue[b.Name] = ApplyRenames(AbsolutizeCellRefs(b.RhsText, bound), renames);
+            inValue[b.Name] = Renamed(b.RhsText);
             bound.Add(b.Name);
         }
+
+        // Only the names bound so far, and by scope: an inner LAMBDA's k keeps its name.
+        string Renamed(string text) => LetRenamer.RenameUses(
+            AbsolutizeCellRefs(text, bound),
+            renames.Where(r => bound.Contains(r.Key, StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(r => r.Key, r => r.Value));
+
+        var taken = TakenParameter(parsed.Bindings
+                .Where(b => !dropped.Contains(b.Name) && (!keptNames.Contains(b.Name) || kept.Any(k =>
+                    k.Choice.IsOptional && string.IsNullOrWhiteSpace(k.Choice.DefaultExpression)
+                    && FormulaScopes.NameEquals(k.Binding.Name, b.Name))))
+                .Select(b => b.Name).ToList(), parsed, kept.Select(k => k.Choice).ToList());
+        if (taken != null) throw new InvalidOperationException(NameMarks.ClashReason(taken));
 
         var internalBindings = parsed.Bindings
             .Where(b => !keptNames.Contains(b.Name) && !dropped.Contains(b.Name))
@@ -174,7 +187,7 @@ public static class LetToLambdaBuilder
             })
             .ToList();
 
-        var body = ApplyRenames(AbsolutizeCellRefs(parsed.Body, bound), renames);
+        var body = Renamed(parsed.Body);
 
         // Optional params wrap their name in [] per Excel's IntelliSense
         // convention; the bare name is still used for inner-LET bindings and
@@ -210,6 +223,51 @@ public static class LetToLambdaBuilder
         sb.Append('=');
         FormulaFormatter.AppendLambda(sb, indent: 0, paramSignatures, lambdaBody);
         return sb.ToString();
+    }
+
+    /// <summary>
+    ///     The first parameter whose name means something else where the LAMBDA would read it (#629),
+    ///     or null. <c>x</c> in place of <c>k</c> in <c>MAP(r, LAMBDA(x, x*k))</c> would be the inner
+    ///     <c>x</c>; <c>rate</c> would hide a defined name <c>rate</c> that a step reads.
+    /// </summary>
+    /// <param name="written">The bindings whose text goes into the LAMBDA; the body always does.</param>
+    private static string? TakenParameter(
+        IReadOnlyCollection<string> written, ParsedLet parsed, IReadOnlyList<InputChoice> kept)
+    {
+        var before = new List<string>();
+        foreach (var (name, text) in parsed.Bindings.Select(b => (b.Name, b.RhsText)).Append(("", parsed.Body)))
+        {
+            if (name.Length == 0 || written.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                var head = before.Count == 0 ? "" : "LET(" + string.Concat(before.Select(n => n + ",0,"));
+                var scopes = FormulaScopes.TryAnalyze(head + text + (head.Length == 0 ? "" : ")"));
+                foreach (var choice in kept)
+                {
+                    var own = FormulaScopes.NameEquals(choice.OriginalBindingName, choice.ParamName);
+                    if (scopes == null)
+                    {
+                        // It can't be read, so a new name that is anywhere in it is refused.
+                        if (!own && NameMarks.Words(text).Contains(choice.ParamName, StringComparer.OrdinalIgnoreCase))
+                            return choice.ParamName;
+                        continue;
+                    }
+
+                    bool IsNew(string other) => FormulaScopes.NameEquals(other, choice.ParamName);
+                    // A parameter named sum would win over the SUM in BYROW(r, SUM).
+                    if (scopes.BareFunctions.Any(IsNew)) return choice.ParamName;
+                    if (scopes.Uses.Any(u => u.Binding == null
+                            ? u.Qualifier == null && IsNew(u.Name)
+                            : !own && u.Binding.NameStart < head.Length
+                              && FormulaScopes.NameEquals(u.Name, choice.OriginalBindingName)
+                              && u.Visible.Any(v => v.NameStart >= head.Length && IsNew(v.Name))))
+                        return choice.ParamName;
+                }
+            }
+
+            before.Add(name);
+        }
+
+        return null;
     }
 
     /// <summary>

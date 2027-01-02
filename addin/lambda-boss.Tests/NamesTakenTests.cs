@@ -140,4 +140,58 @@ public class NamesTakenTests
     [InlineData("", "a", "=LET(q,5,b,q,c,b*2,c)")]
     public void Refactor_InputThatReadsAnother_FollowsIt(string off, string rename, string expected) =>
         Assert.Equal(expected, Flat(Refactor("=LET(a, 5, b, a, c, b*2, c)", new[] { off }, rename, "q").SynthesisedLet));
+
+    // #628: x1 is the LET's name here, not cell X1.
+    [Theory]
+    [InlineData("=LET(x1, 5, x1*2)", "", "x1", "rate", "=LET(rate,5,rate*2)")]
+    [InlineData("=LET(x1, 5, m, B1+1, X1*2+m)", "x1", "", "", "=LET(input1,B1,m,input1+1,5*2+m)")]
+    [InlineData("=LET(x1, 5, m, B1+1, x1*2+m)", "", "", "", "=LET(x1,5,input1,B1,m,input1+1,x1*2+m)")]
+    [InlineData("=LET(a, B1, t2, a+1, MAP(C1:C3, LAMBDA(q1, q1*t2)))", "", "a", "b", "=LET(b,B1,input1,C1:C3,t2,b+1,MAP(input1,LAMBDA(q1,q1*t2)))")]
+    // Past the grid: never a cell.
+    [InlineData("=LET(a, B1, s0, a+1, s0*2)", "", "", "", "=LET(a,B1,s0,a+1,s0*2)")]
+    [InlineData("=LET(x0, 5, m, 1+2, x0*2+m)", "", "x0", "q", "=LET(q,5,m,1+2,q*2+m)")]
+    [InlineData("=LET(xfe1, 5, m, 1+2, xfe1*2+m)", "xfe1", "", "", "=LET(m,1+2,5*2+m)")]
+    // In real Excel the name wins at the end of a range too: this is stored as SUM(b1:'B3').
+    [InlineData("=LET(b1, 5, m, 1+2, SUM(B1:B3)*b1+m)", "", "b1", "rate", "=LET(rate,5,m,1+2,SUM(rate:B3)*rate+m)")]
+    public void Refactor_ANameLikeACell_IsTheName(string formula, string off, string rename, string to, string expected)
+    {
+        var result = Refactor(formula, new[] { off }, rename, to);
+
+        Assert.Null(result.Diagnostic);
+        Assert.Empty(result.NameClashes);
+        Assert.Equal(expected, Flat(result.SynthesisedLet));
+    }
+
+    [Fact]
+    public void Refactor_ANameLikeACellBesideThatCell_IsRefused() =>
+        Assert.Equal("'x1' is both a name and a cell in this formula. Rename it first.",
+            RefactorEngine.Refactor("=LET(a, $X$1, x1, 5, a+x1)", "Sheet1").Diagnostic!.Message);
+
+    private static string Lambda(string formula, params InputChoice[] inputs) =>
+        Flat(LetToLambdaBuilder.Build(new LambdaGenerationRequest("Calc", LetParser.Parse(formula), inputs)));
+
+    // #629
+    [Theory]
+    [InlineData("=LET(k, 3, MAP(C1:C3, LAMBDA(x, x*k)))", "x")]
+    [InlineData("=LET(k, 3, LET(x, 5, x*k))", "x")]
+    [InlineData("=LET(k, 3, k*rate)", "rate")]
+    [InlineData("=LET(k, 3, m, rate*2, m*k)", "rate")]
+    [InlineData("=LET(k, 3, BYROW(A1:B2, SUM)*k)", "sum")]
+    [InlineData("=LET(k, 3, m, BYROW(A1:B2, SUM), m*k)", "Sum")]
+    public void LetToLambda_NewNameThatIsTaken_IsRefused(string formula, string to) =>
+        Assert.Equal($"'{to}' already means something else in this formula",
+            Assert.Throws<InvalidOperationException>(() => Lambda(formula, new InputChoice("k", to, Keep: true))).Message);
+
+    [Theory]
+    [InlineData("=LET(k, rate, k*2)", "rate", "=LAMBDA(rate,rate*2)")]
+    [InlineData("=LET(k, 3, SUM(A1:B2)*k)", "sum", "=LAMBDA(sum,SUM($A$1:$B$2)*sum)")]
+    [InlineData("=LET(k, 3, MAP(D1:D3, LAMBDA(x, x*2))+k)", "x", "=LAMBDA(x,MAP($D$1:$D$3,LAMBDA(x,x*2))+x)")]
+    [InlineData("=LET(k, 3, MAP(D1:D3, LAMBDA(k, k*2))+k)", "q", "=LAMBDA(q,MAP($D$1:$D$3,LAMBDA(k,k*2))+q)")]
+    public void LetToLambda_NewNameThatIsFree_IsUsed(string formula, string to, string expected) =>
+        Assert.Equal(expected, Lambda(formula, new InputChoice("k", to, Keep: true)));
+
+    [Fact]
+    public void LetToLambda_TwoNamesCanSwap() =>
+        Assert.Equal("=LAMBDA(b,a,b-a)", Lambda("=LET(a, 1, b, 2, a-b)",
+            new InputChoice("a", "b", Keep: true), new InputChoice("b", "a", Keep: true)));
 }
