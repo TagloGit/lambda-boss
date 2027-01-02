@@ -43,7 +43,7 @@ internal static partial class FormulaBarCommand
             Post(o =>
             {
                 if (!o.CommitForSave(began))
-                    ExcelAsyncUtil.QueueAsMacro(TellNotSaved);
+                    ExcelAsyncUtil.QueueAsMacro(() => TellNotSaved(book));
             });
             return true;
         }
@@ -55,10 +55,32 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The edit a save was called off for ended without its formula (Esc). Its commit would have said so itself.</summary>
-    private static void TellNotSaved()
+    private static void TellNotSaved(string workbook)
     {
         if (SaveHold.End(isIn: false).WasHeld)
-            Post(o => o.Tell("The workbook isn't saved. Save again."));
+            TellToSave("The workbook isn't saved.", workbook);
+    }
+
+    /// <summary>"Save again", with the workbook's name when the user has gone to another one. Excel's thread.</summary>
+    private static void TellToSave(string why, string workbook)
+    {
+        object? active = null;
+        var isInFront = false;
+        try
+        {
+            active = (object?)((dynamic)_app!).ActiveWorkbook;
+            isInFront = active is not null && (string)((dynamic)active).Name == workbook;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/workbook in front", ex); // then it is named
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(active);
+        }
+
+        Post(o => o.Tell(isInFront ? $"{why} Save again." : $"{why} Save {workbook} again."));
     }
 
     private static bool AutoSaves(Excel.Workbook wb)

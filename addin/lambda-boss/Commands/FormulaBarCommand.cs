@@ -866,7 +866,7 @@ internal static partial class FormulaBarCommand
                     if (CloseHold.End())
                         Post(o => o.Tell($"The formula is in. The workbook stayed open for it: {(wasHeld ? "save it and " : "")}close it again."));
                     else if (wasHeld)
-                        Post(o => o.Tell("The formula is in now. Save again."));
+                        TellToSave("The formula is in now.", written.Request.Source.Workbook);
                     if (toSave is not null)
                         ExcelAsyncUtil.QueueAsMacro(() => Save(toSave)); // after the move to the next cell, which can be queued too
                     break;
