@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Opens every Lambda Boss window with sample data, no Excel needed, and photographs each one.
+       Not in lambda-boss.slnx: it's a design tool, run by hand in the VM. See README.md. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <RootNamespace>LambdaBoss.Gallery</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\lambda-boss\lambda-boss.csproj" />
+    <PackageReference Include="ExcelDna.Integration" Version="1.9.0" />
+    <PackageReference Include="ExcelDna.Interop" Version="15.0.1" />
+    <PackageReference Include="PolySharp" Version="1.14.*" PrivateAssets="all" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <Compile Include="..\lambda-boss.Tests\StubCellSource.cs" Link="StubCellSource.cs" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+</Project>
