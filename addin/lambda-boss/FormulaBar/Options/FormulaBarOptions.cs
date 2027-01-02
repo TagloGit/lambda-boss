@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using LambdaBoss.Common;
@@ -257,7 +256,7 @@ internal static class FormulaBarOptions
     /// <summary>Where the options are kept; the tests have their own.</summary>
     internal static string FilePath { get; set; } = Settings.FilePath;
 
-    /// <summary>The last change couldn't be saved: it counts until Excel closes.</summary>
+    /// <summary>The last change couldn't be saved: it counts until Excel closes, unless a later save takes it along.</summary>
     public static bool SessionOnly { get; private set; }
 
     /// <summary>Sets one option and saves. A value the option doesn't have is ignored.</summary>
@@ -291,37 +290,25 @@ internal static class FormulaBarOptions
     /// </summary>
     private static void Store(Func<FormulaBarSettings, FormulaBarSettings> change)
     {
-        var ours = Settings.Current.FormulaBar ?? new FormulaBarSettings();
-        FormulaBarSettings? result = null;
-        var saved = SettingsFile.Change(FilePath, root =>
-        {
-            var inFile = root[nameof(Settings.FormulaBar)] is { } section ? section.Deserialize<FormulaBarSettings>(Json) : null;
-            result = change(SessionOnly || inFile is null ? ours : inFile);
-            root[nameof(Settings.FormulaBar)] = JsonSerializer.SerializeToNode(result, Json);
-        });
-        result = saved ? result! : change(ours);
+        var settings = Settings.Current;
+        var inFile = settings.ReadAgain(nameof(Settings.FormulaBar), FilePath)?.FormulaBar;
+        var result = change((SessionOnly ? null : inFile) ?? settings.FormulaBar ?? new FormulaBarSettings());
+        settings.FormulaBar = result;
+        var saved = settings.Save(FilePath);
         SessionOnly = !saved;
-        Settings.Current.FormulaBar = result;
         Logger.Info($"FormulaBar: options now {result.Preset}" + string.Concat(result.Changed.Select(c => $", {c.Key}={c.Value}"))
                     + (saved ? "" : " (not saved)"));
         Changed?.Invoke();
     }
 
-    private static readonly JsonSerializerOptions Json = new() { Converters = { new FormulaBarSettingsConverter() } };
-
-    /// <summary>Takes the formula bar out of the Labs switches that are on. False when the file couldn't be changed.</summary>
+    /// <summary>Takes the formula bar out of the Labs switches that are on. False when the file couldn't be written.</summary>
     public static bool TurnOff()
     {
-        var saved = SettingsFile.Change(FilePath, root =>
-        {
-            if (root[nameof(Settings.LabsSwitchesOn)] is not JsonArray on)
-                return;
-            foreach (var id in on.Where(n => string.Equals(n?.ToString(), Labs.FormulaBar.Id, StringComparison.OrdinalIgnoreCase)).ToList())
-                on.Remove(id);
-        });
-        Settings.Current.LabsSwitchesOn = new HashSet<string>(
-            Settings.Current.LabsSwitchesOn.Where(id => !string.Equals(id, Labs.FormulaBar.Id, StringComparison.OrdinalIgnoreCase)),
+        var settings = Settings.Current;
+        var on = settings.ReadAgain(nameof(Settings.LabsSwitchesOn), FilePath)?.LabsSwitchesOn ?? settings.LabsSwitchesOn;
+        settings.LabsSwitchesOn = new HashSet<string>(
+            on.Where(id => !string.Equals(id, Labs.FormulaBar.Id, StringComparison.OrdinalIgnoreCase)),
             StringComparer.OrdinalIgnoreCase);
-        return saved;
+        return settings.Save(FilePath);
     }
 }
