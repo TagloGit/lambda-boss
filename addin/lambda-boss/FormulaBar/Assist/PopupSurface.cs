@@ -14,7 +14,7 @@ namespace LambdaBoss.FormulaBar.Assist;
 /// <summary>
 ///     Places the argument tip and the completion list by the caret's line: the tip straight under it,
 ///     the list under the tip, or both above the line when the screen ends first. So neither covers
-///     the line being typed, nor the other. Neither takes the keyboard. Window thread.
+///     the line being typed, nor the other, nor the message under the text. Neither takes the keyboard. Window thread.
 /// </summary>
 internal sealed class PopupSurface
 {
@@ -24,8 +24,11 @@ internal sealed class PopupSurface
 
     public PopupSurface(TextArea area) => _area = area;
 
-    /// <summary>Shows them: the tip from the start of its call, the list from the start of its word.</summary>
-    public void Place(FloatingPanel? tip, int tipOffset, FloatingPanel? list, int listOffset)
+    /// <summary>
+    ///     Shows them: the tip from the start of its call, the list from the start of its word. False, and
+    ///     nothing shown, when they would cover <paramref name="message" /> (in screen pixels).
+    /// </summary>
+    public bool Place(FloatingPanel? tip, int tipOffset, FloatingPanel? list, int listOffset, PixelRect? message)
     {
         var view = _area.TextView;
         var caret = _area.Caret.Position;
@@ -33,17 +36,18 @@ internal sealed class PopupSurface
         var bottom = view.GetVisualPosition(caret, VisualYPosition.LineBottom).Y - view.ScrollOffset.Y;
         // A line scrolled half out of view: stay at the view's edge.
         bottom = Math.Max(0, Math.Min(bottom, view.ActualHeight));
-        var tipHeight = tip is null ? 0 : tip.Measure().Height + Gap;
-        var listHeight = list is null ? 0 : list.Measure().Height;
         if (PresentationSource.FromVisual(view) is not HwndSource source)
-            return;
+            return true;
 
-        Point Screen(double x, double y) => view.PointToScreen(new Point(x, y));
-        var below = Screen(0, bottom + tipHeight + listHeight).Y <= FormulaBarNative.WorkAreaBottom(source.Handle)
-                    || Screen(0, top - tipHeight - listHeight).Y < FormulaBarNative.WorkArea(source.Handle).Top;
         var scale = source.CompositionTarget.TransformToDevice.M22;
-        tip?.ShowAt(Screen(X(tipOffset), below ? bottom + Gap : top - tipHeight), scale);
-        list?.ShowAt(Screen(X(listOffset), below ? bottom + Gap + tipHeight : top - tipHeight - listHeight - Gap), scale);
+        int Height(FloatingPanel? panel) => panel is null ? 0 : (int)Math.Ceiling(panel.Measure().Height * scale);
+        Point Screen(double x, double y) => view.PointToScreen(new Point(x, y));
+        if (OverlayGeometry.ByLine((int)Math.Round(Screen(0, top).Y), (int)Math.Round(Screen(0, bottom).Y), Height(tip), Height(list),
+                (int)Math.Round(Gap * scale), message, FormulaBarNative.WorkArea(source.Handle)) is not { } at)
+            return false;
+        tip?.ShowAt(new Point(Screen(X(tipOffset), 0).X, at.Tip), scale);
+        list?.ShowAt(new Point(Screen(X(listOffset), 0).X, at.List), scale);
+        return true;
     }
 
     /// <summary>Where a character is, when it's on the caret's line and in view; else the nearest edge of the view.</summary>

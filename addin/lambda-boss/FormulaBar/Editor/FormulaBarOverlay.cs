@@ -242,6 +242,11 @@ internal sealed class FormulaBarOverlay : Window
             .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.StatusForeground))
             .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
 
+        // After the layout, so that what is placed by the message finds it where it is now.
+        void Moved() => Dispatcher.BeginInvoke(new Action(() => MessageMoved?.Invoke()), DispatcherPriority.Loaded);
+        _status.IsVisibleChanged += (_, _) => Moved();
+        _status.SizeChanged += (_, _) => Moved();
+
         ExtrasPanel = new StackPanel();
         SidePanel = new DockPanel { LastChildFill = false };
 
@@ -421,6 +426,22 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The message in the strip under the editor, or empty.</summary>
     public string Status { get; private set; } = "";
+
+    /// <summary>The message came, went or changed its size.</summary>
+    public event Action? MessageMoved;
+
+    /// <summary>Where the message is, in screen pixels; null when there is none.</summary>
+    public PixelRect? MessageRect
+    {
+        get
+        {
+            if (!_status.IsVisible || _status.ActualHeight <= 0)
+                return null;
+            var from = _status.PointToScreen(new Point(0, 0));
+            var to = _status.PointToScreen(new Point(_status.ActualWidth, _status.ActualHeight));
+            return new PixelRect((int)from.X, (int)from.Y, (int)Math.Ceiling(to.X - from.X), (int)Math.Ceiling(to.Y - from.Y));
+        }
+    }
 
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
