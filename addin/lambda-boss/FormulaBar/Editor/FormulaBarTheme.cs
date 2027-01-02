@@ -83,6 +83,9 @@ internal static class FormulaBarTheme
     public static Brush StepperOff => Get<Brush>();
     public static Brush RenameBorder => Get<Brush>();
 
+    /// <summary>A text box draws its selection over the text, this strongly.</summary>
+    public static double BoxSelection => Get<double>();
+
     // ---- results and the debugger
     public static double SmallFontSize => Get<double>();
     public static double MetaFontSize => Get<double>();

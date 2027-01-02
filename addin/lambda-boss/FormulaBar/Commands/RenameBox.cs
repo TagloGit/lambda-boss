@@ -53,6 +53,7 @@ internal sealed class RenameBox : Adorner
             BorderThickness = new Thickness(1),
             Child = _box
         };
+        _box.Paint(System.Windows.Controls.Primitives.TextBoxBase.SelectionOpacityProperty, nameof(FormulaBarTheme.BoxSelection));
         _frame.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.RenameBorder)).Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background));
         FormulaBarTheme.Attach(_frame, controls: true);
         AddVisualChild(_frame);
