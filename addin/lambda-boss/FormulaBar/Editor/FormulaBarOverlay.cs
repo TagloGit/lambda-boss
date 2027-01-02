@@ -730,7 +730,11 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>Enters the formula, then makes the move that asked for it.</summary>
-    internal void CommitThenMove() => Commit(FinishKey.Pointed);
+    internal void CommitThenMove()
+    {
+        if (!KeyGate.KeepsMove())
+            Commit(FinishKey.Pointed);
+    }
 
     /// <summary>
     ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut

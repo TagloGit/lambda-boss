@@ -93,7 +93,7 @@ internal static class KeyGate
             _excelHook = _overlayHook = _messageHook = IntPtr.Zero;
             StopTimer();
             Keeper.GiveUp("stopping");
-            Keeper.EndDropping();
+            Keeper.Forget();
         }
     }
 
@@ -497,9 +497,18 @@ internal static class KeyGate
 
         public bool IsSettled => !FormulaBarOverlay.OpeningAnyThread && !ExcelEditCommit.IsRunning;
 
+        // Excel's own mode only on its thread, and only what may be asked at any time.
+        public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
+
         public int ExcelFreeAt => _excelFree;
 
         public int OverlayFreeAt => _overlayFree;
+
+        public void Kept(int missing)
+        {
+            MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again.");
+        }
 
         public void Log(string message) => KeyGate.Log(message);
     }
@@ -514,6 +523,13 @@ internal static class KeyGate
             return;
         using (Gate.Enter())
             Keeper.NoteClick();
+    }
+
+    /// <summary>See <see cref="GateKeeper.KeepsMove" />. The overlay's thread.</summary>
+    public static bool KeepsMove()
+    {
+        using (Gate.Enter())
+            return Keeper.KeepsMove();
     }
 
     private const int FreeMs = 100;
@@ -539,10 +555,9 @@ internal static class KeyGate
         else
             _overlayFree = Environment.TickCount;
         if (!Keeper.IsDropping)
-        {
             _beeped = false;
+        if (!Keeper.IsLosing)
             return;
-        }
 
         using (Gate.Enter())
             Keeper.LookForPause();

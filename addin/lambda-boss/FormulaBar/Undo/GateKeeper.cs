@@ -49,6 +49,9 @@ internal interface IKeyWorld
     /// <summary>The overlay isn't opening, and no commit is running.</summary>
     bool IsSettled { get; }
 
+    /// <summary>A cell is being edited, in the overlay (or about to be) or, asked on its thread, by Excel itself.</summary>
+    bool IsEntryOpen { get; }
+
     /// <summary>When Excel's thread last came round with no key and no click waiting.</summary>
     int ExcelFreeAt { get; }
 
@@ -57,6 +60,9 @@ internal interface IKeyWorld
 
     /// <summary>So many keys are gone in all, for the user to know; or all were typed after the Enter of a refused formula.</summary>
     void Lost(int keys, bool afterEnter);
+
+    /// <summary>An Enter was kept: so many keys of its entry are gone.</summary>
+    void Kept(int missing);
 
     void Log(string message);
 }
@@ -202,17 +208,27 @@ internal sealed class GateKeeper
     public bool IsIdle => _mode == Mode.Open;
 
     /// <summary>A key needs no look at all. Any thread.</summary>
-    public bool IgnoresKeys => IsIdle && _upsUnheard.Count == 0 && !_isDropping;
+    public bool IgnoresKeys => IsIdle && _upsUnheard.Count == 0 && !_isDropping && _missing == 0;
 
     /// <summary>Typed keys were lost, and the user hasn't paused since: see <see cref="Lose" />.</summary>
     private volatile bool _isDropping;
     private int _lost;
     private bool _lostAfterEnter;
     private int _lastPress;
+
+    /// <summary>
+    ///     Keys lost from the entry now open. It stays so after the pause, whatever is typed, until the
+    ///     entry ends or an Enter was kept for it: the user may not have seen the message.
+    /// </summary>
+    private volatile int _missing;
+    private int _escapes;
     private const int PauseMs = 500;
 
     /// <summary>Lost keys are being cleared up. Any thread.</summary>
     public bool IsDropping => _isDropping;
+
+    /// <summary>The same, or the open entry misses some: <see cref="LookForPause" /> is needed. Any thread.</summary>
+    public bool IsLosing => _isDropping || _missing > 0;
 
     /// <summary>The batch's keys have all reached Excel.</summary>
     public bool BatchDelivered => Volatile.Read(ref _batchLeft) <= 0;
@@ -286,6 +302,7 @@ internal sealed class GateKeeper
             _downAtFirst = new HashSet<ushort>(CommitKeys.Modifiers.Where(m => _world.WasDown(m) && !_upsUnheard.Contains(m)));
             _evened = false;
             _upLooks = 0;
+            _isAway = _isBack = _isClicked = false;
         }
 
         _since = _world.Now;
@@ -562,6 +579,7 @@ internal sealed class GateKeeper
             else
             {
                 _world.Log("FormulaBar: a key played back went through with a modifier it wasn't typed with");
+                _missing = Math.Max(1, _missing); // its Enter is kept once
             }
         }
 
@@ -629,10 +647,12 @@ internal sealed class GateKeeper
     /// <summary>It goes the way of the lost keys it was typed with: see <see cref="Lose" />.</summary>
     private bool IsTypedOn(KeyStroke key, bool ours)
     {
-        if (!_isDropping || key.Up)
+        if (!_isDropping) // behind a click or other keys it waits first, and is looked at when played back
+            return (_mode == Mode.Open || (ours && _mode == Mode.PlayingBack)) && IsKept(key);
+        if (key.Up)
             return false;
         NotePress();
-        if (!IsLetter(key.Vk))
+        if (!IsLetter(key.Vk) || (key.Vk == CommitKeys.VkEscape && ++_escapes > 1)) // pressed again, Esc is meant
             return false;
         _world.Dropped(new[] { key }, TypedOn);
         Lose(ours && _mode == Mode.Open ? 0 : 1, TypedOn); // 0: counted when the play-back was given up
@@ -655,7 +675,10 @@ internal sealed class GateKeeper
         if (_turn != 0 && !_turnGoes)
         {
             kept.Insert(0, CommitKeys.Click);
+            var noRelease = HoldNumber == _turnHold || _releasedInTurn;
             EndTurn();
+            if (noRelease && _mode == Mode.Holding)
+                Wait(5); // the turn's end would have opened the gate
         }
 
         _clicks.Clear();
@@ -673,14 +696,61 @@ internal sealed class GateKeeper
         {
             _lost = 0;
             _lostAfterEnter = true;
-            _lastPress = _world.Now;
-            _isDropping = true;
+            StartDropping();
         }
 
         _lostAfterEnter &= why is Refused or TypedOn;
         _lost += letters;
+        if (!_lostAfterEnter)
+            _missing = _lost;
         if (_lost > 0)
             _world.Lost(_lost, _lostAfterEnter);
+    }
+
+    private void StartDropping()
+    {
+        _escapes = 0;
+        _lastPress = _world.Now;
+        _isDropping = true;
+    }
+
+    /// <summary>The first key that would enter an entry with a hole in it: kept, and what is typed on with it.</summary>
+    private bool IsKept(KeyStroke key)
+    {
+        if (_missing == 0 || key.Up || !IsLetter(key.Vk))
+            return false;
+        if (_world.OnExcelThread && !_world.IsEntryOpen)
+        {
+            _missing = 0;
+            return false;
+        }
+
+        // With the arrows and their neighbours Excel enters a number or text typed in the cell.
+        if (key.Vk is not (CommitKeys.VkReturn or CommitKeys.VkTab) && !(_world.OnExcelThread && key.Vk is >= 0x21 and <= 0x28))
+            return false;
+        _world.Dropped(new[] { key }, TypedOn);
+        KeepEntry();
+        return true;
+    }
+
+    /// <summary>An arrow or a click is about to enter the formula. True: it has a hole in it, and that is kept as its Enter would be.</summary>
+    public bool KeepsMove()
+    {
+        if (_missing == 0)
+            return false;
+        KeepEntry();
+        return true;
+    }
+
+    private void KeepEntry()
+    {
+        var missing = _missing;
+        _missing = _lost = 0;
+        _lostAfterEnter = true;
+        StartDropping();
+        Lose(0, TypedOn); // what is kept was typed or clicked after it
+        _world.Log($"FormulaBar: entry kept: {missing} key(s) or click(s) made for this cell are gone");
+        _world.Kept(missing);
     }
 
     /// <summary>
@@ -689,6 +759,8 @@ internal sealed class GateKeeper
     /// </summary>
     public void LookForPause()
     {
+        if (_missing > 0 && _world.OnExcelThread && !_world.IsEntryOpen)
+            _missing = 0; // entered or discarded
         if (!_isDropping || !_world.IsSettled)
             return;
         if (AreFreeSince(_lastPress + PauseMs) || _world.ExcelFreeAt - _lastPress >= ForgottenMs)
@@ -698,11 +770,19 @@ internal sealed class GateKeeper
     /// <summary>A key or a mouse button was pressed: no pause yet.</summary>
     public void NotePress() => _lastPress = _world.Now;
 
-    /// <summary>The next key is an ordinary one.</summary>
-    public void EndDropping()
+    /// <summary>The bar is switched off.</summary>
+    public void Forget()
     {
-        if (_isDropping && _lost > 0)
+        EndDropping();
+        _missing = 0;
+    }
+
+    /// <summary>The next key is an ordinary one.</summary>
+    private void EndDropping()
+    {
+        if (_lost > 0)
             _world.Lost(_lost, _lostAfterEnter); // said before the overlay was open, nobody saw it
+        _lost = 0;
         _isDropping = false;
     }
 
@@ -712,6 +792,7 @@ internal sealed class GateKeeper
         _mode = Mode.Open;
         Lose(_comingLetters, "a fault");
         EndTurn();
+        _missing = Math.Max(1, _missing); // the key it came with still goes through
         _playBackLeft = 0;
         _isAway = _isBack = _releaseAsked = false;
         _dropWhy = null;
