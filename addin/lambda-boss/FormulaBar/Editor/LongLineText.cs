@@ -26,7 +26,7 @@ internal sealed class LongLineText : FrameworkElement
     private readonly FormulaColorizer _colorizer;
     private GlyphTypeface? _glyphs;
     private FontFamily? _glyphsOf;
-    private (ITextSourceVersion? Version, int Line, bool Takes) _asked = (null, -1, false);
+    private (ITextSourceVersion? Version, int Start, int End, bool Takes) _asked = (null, -1, -1, false);
 
     private LongLineText(TextEditor editor, FormulaColorizer colorizer)
     {
@@ -49,13 +49,14 @@ internal sealed class LongLineText : FrameworkElement
     /// <summary>This layer draws the line.</summary>
     public bool Takes(VisualLine line)
     {
-        var first = line.FirstDocumentLine;
-        if (first.Length <= LongLine || _view.Document is not { } document)
+        // As shown: a fold can join several lines of the text, or make a long one short.
+        if (line.VisualLength <= LongLine || _view.Document is not { } document)
             return false;
-        if (_asked.Version is not null && ReferenceEquals(_asked.Version, document.Version) && _asked.Line == first.LineNumber)
+        var (start, end) = (line.FirstDocumentLine.Offset, line.LastDocumentLine.EndOffset);
+        if (_asked.Version is not null && ReferenceEquals(_asked.Version, document.Version) && _asked.Start == start && _asked.End == end)
             return _asked.Takes;
-        var takes = Glyphs() is { } glyphs && HasAll(glyphs.CharacterToGlyphMap, document.GetText(first.Offset, first.Length));
-        _asked = (document.Version, first.LineNumber, takes);
+        var takes = Glyphs() is { } glyphs && HasAll(glyphs.CharacterToGlyphMap, document.GetText(start, end - start));
+        _asked = (document.Version, start, end, takes);
         return takes;
     }
 
@@ -78,7 +79,7 @@ internal sealed class LongLineText : FrameworkElement
                 continue;
             var spans = _colorizer.SpansOf(document);
             var start = line.FirstDocumentLine.Offset;
-            var text = document.GetText(start, line.FirstDocumentLine.Length);
+            var text = document.GetText(start, line.LastDocumentLine.EndOffset - start);
             var y = line.VisualTop - _view.VerticalOffset;
             var column = 0;
             foreach (var row in line.TextLines)
@@ -150,7 +151,7 @@ internal sealed class LongLineText : FrameworkElement
     private static bool HasAll(IDictionary<int, ushort> map, string text)
     {
         foreach (var c in text)
-            if (c < ' ' || !map.ContainsKey(c))
+            if (c is not ('\r' or '\n') && (c < ' ' || !map.ContainsKey(c))) // line ends are inside a fold
                 return false;
         return true;
     }
