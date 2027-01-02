@@ -56,6 +56,49 @@ internal static class FormulaBarMouseHook
     /// </summary>
     public static void LoseSecondPress() => _isFirstLost = true;
 
+    private static int? _lateAt;
+    private static bool _swallowsRelease;
+
+    /// <summary>
+    ///     Whether a press on the sheet made no later than <paramref name="time" /> still waits for this
+    ///     thread. It is then swallowed when it comes. On the same tick of Windows' clock it counts as before.
+    /// </summary>
+    public static bool LosePressBefore(int time)
+    {
+        foreach (var press in new[] { WmLButtonDown, WmLButtonDblClk })
+        {
+            if (!PeekMessage(out var m, IntPtr.Zero, (uint)press, (uint)press, PmNoRemove)
+                || m.Time - time > 0
+                || FormulaBarNative.ClassOf(m.Hwnd) != FormulaBarNative.SheetGridClass)
+                continue;
+            Logger.Info($"FormulaBar/mouse: a click {time - m.Time} ms before the finishing key was still waiting: lost");
+            _lateAt = m.Time;
+            return true;
+        }
+
+        return false;
+    }
+
+    private const uint PmNoRemove = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WaitingMessage
+    {
+        public IntPtr Hwnd;
+        public uint Message;
+        public IntPtr WParam;
+        public IntPtr LParam;
+        public int Time;
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
+    private static extern bool PeekMessage(out WaitingMessage message, IntPtr hwnd, uint first, uint last, uint remove);
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
+
     /// <summary>
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
     ///     with the phase, the screen point and the grid window under it. For a press it returns whether
@@ -93,6 +136,19 @@ internal static class FormulaBarMouseHook
                 KeyGate.NoteMouse();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown)
                 _isFirstLost = false;
+            if (code == 0 && _lateAt is { } late && wParam.ToInt64() is WmLButtonDown or WmLButtonDblClk && GetMessageTime() == late)
+            {
+                _lateAt = null;
+                _isFirstLost = _swallowsRelease = true;
+                return new IntPtr(1);
+            }
+
+            if (code == 0 && _swallowsRelease && wParam.ToInt64() is WmLButtonUp)
+            {
+                _swallowsRelease = false;
+                return new IntPtr(1);
+            }
+
             if (code == 0 && _isFirstLost && wParam.ToInt64() is WmLButtonDblClk)
             {
                 _isFirstLost = false;
