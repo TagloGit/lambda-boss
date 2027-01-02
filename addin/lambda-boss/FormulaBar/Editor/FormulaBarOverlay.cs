@@ -662,7 +662,6 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing || _committing)
             return;
         SetExcelWindow(xlMain);
-        KeyGate.NoteArrived();
         FinishPointing();
     }
 

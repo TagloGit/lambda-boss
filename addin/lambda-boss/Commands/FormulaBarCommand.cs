@@ -494,7 +494,6 @@ internal static partial class FormulaBarCommand
             if (stay)
                 return;
             var hwnd = new IntPtr(_app.Hwnd);
-            KeyGate.NoteArrived();
             if (FormulaBarOverlay.EditingAnyThread)
             {
                 Post(o => o.FollowMidEdit(hwnd));

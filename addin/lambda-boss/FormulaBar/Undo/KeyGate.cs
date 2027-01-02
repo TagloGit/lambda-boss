@@ -174,21 +174,6 @@ internal static class KeyGate
         }
     }
 
-    /// <summary>
-    ///     Excel says another of its windows is active. With no key waiting, what this thread takes from now on was
-    ///     typed there: the timer that says so else comes only every 100 ms. Each of the two threads.
-    /// </summary>
-    public static void NoteArrived()
-    {
-        var since = NoteWindow().Since;
-        if (IsKeyWaiting)
-            return;
-        if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
-            _excelFree = Math.Max(Environment.TickCount, since + 1);
-        else
-            _overlayFree = Math.Max(Environment.TickCount, since + 1);
-    }
-
     /// <summary>See <see cref="GateKeeper.EditWindow" />. Excel's thread.</summary>
     public static void EditIn(IntPtr window)
     {
@@ -797,7 +782,8 @@ internal static class KeyGate
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
-            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
+            // A window of our own with no workbook behind it (a list, say) is not another workbook.
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window && FormulaBarNative.GetWindowThreadProcessId(now, out _) == _excelThread)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
             return (_window, _windowSince, _windowBefore);
         }
