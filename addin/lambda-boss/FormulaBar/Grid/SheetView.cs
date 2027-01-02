@@ -59,7 +59,7 @@ internal sealed class SheetView : ISheetView, IDisposable
     }
 
     // Excel's own page: what its scroll makes of it. At the sheet's edge it scrolls less than a
-    // page, so there the pane's full rows or columns count.
+    // page, so there the pane's full rows or columns count, unless it went further (hidden rows).
     public int PageRows(int direction)
     {
         var full = Math.Max(1, Visible(ScrollPane()).Rows - 1);
@@ -71,7 +71,8 @@ internal sealed class SheetView : ISheetView, IDisposable
         var after = (int)_window.ScrollRow;
         if (direction < 0 && after == before && (bool)_window.FreezePanes)
             return 0; // nothing to scroll to: with frozen panes Excel then stays where it is
-        return direction > 0 || after > FirstFree.Row ? Math.Max(1, Math.Abs(after - before)) : full;
+        var scrolled = Math.Max(1, Math.Abs(after - before));
+        return direction > 0 || after > FirstFree.Row ? scrolled : Math.Max(full, scrolled);
     }
 
     public int PageColumns(int direction)
@@ -85,7 +86,8 @@ internal sealed class SheetView : ISheetView, IDisposable
         var after = (int)_window.ScrollColumn;
         if (direction < 0 && after == before && (bool)_window.FreezePanes)
             return 0;
-        return direction > 0 || after > FirstFree.Column ? Math.Max(1, Math.Abs(after - before)) : full;
+        var scrolled = Math.Max(1, Math.Abs(after - before));
+        return direction > 0 || after > FirstFree.Column ? scrolled : Math.Max(full, scrolled);
     }
 
     public (int Row, int Column) FirstFree
@@ -103,9 +105,15 @@ internal sealed class SheetView : ISheetView, IDisposable
     {
         get
         {
-            // Not SpecialCells' last cell: that leaves out hidden rows, which Ctrl+End counts.
+            // Not SpecialCells' last cell: that leaves out columns used only in hidden rows. A hidden
+            // last row or column gives the one before it.
             var used = BoxOf((object)Keep((object)_sheet.UsedRange));
-            return (used.Bottom, used.Right);
+            var (row, column) = (used.Bottom, used.Right);
+            while (row > used.Top && row > used.Bottom - EnterSteps.MaxSkip && RowHidden(row))
+                row--;
+            while (column > used.Left && column > used.Right - EnterSteps.MaxSkip && ColumnHidden(column))
+                column--;
+            return (row, column);
         }
     }
 
