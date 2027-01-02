@@ -251,6 +251,7 @@ internal sealed class FormulaBarOverlay : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
+        DpiChanged += (_, _) => _lastRect = null; // WPF resized it: back over the bar
 
         _settle = new DispatcherTimer(DispatcherPriority.Normal) { Interval = SettleDelay };
         _settle.Tick += (_, _) =>

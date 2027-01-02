@@ -30,6 +30,7 @@ internal sealed class FloatingPanel
     private const uint SwpShowWindow = 0x40;
 
     private HwndSource? _source;
+    private IntPtr _owner;
     private (int X, int Y) _away;
     private (int X, int Y, int Width, int Height) _at;
 
@@ -47,6 +48,7 @@ internal sealed class FloatingPanel
     {
         if (_source is not null)
             return;
+        _owner = owner;
         var (screen, all) = FormulaBarNative.Screens(owner);
         _away = OverlayGeometry.Waiting(screen, all, MostWidth, MostHeight) ?? (-32000, -32000);
         _at = (_away.X, _away.Y, 0, 0);
@@ -83,13 +85,19 @@ internal sealed class FloatingPanel
         return Child.DesiredSize;
     }
 
-    /// <summary>Shows it with its top left at <paramref name="corner" />, in screen pixels, once its content is drawn.</summary>
+    /// <summary>
+    ///     Shows it with its top left at <paramref name="corner" />, in screen pixels, once its content is
+    ///     drawn; moved as far as it takes to lie wholly on its owner's screen.
+    /// </summary>
     public void ShowAt(Point corner, double scale)
     {
         if (_source is null)
             return;
         var size = Child.DesiredSize;
-        var at = ((int)Math.Round(corner.X), (int)Math.Round(corner.Y), (int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
+        var place = OverlayGeometry.Inside(
+            new PixelRect((int)Math.Round(corner.X), (int)Math.Round(corner.Y), (int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale)),
+            FormulaBarNative.WorkArea(_owner));
+        var at = (place.Left, place.Top, place.Width, place.Height);
         if (IsOpen)
         {
             Move(at);

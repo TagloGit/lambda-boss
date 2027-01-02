@@ -251,6 +251,29 @@ public class FormulaBarGeometryTests
         Assert.Null(OverlayGeometry.Waiting(Main, screens, 1600, 1200));
     }
 
+    // The list opens where the word starts, but never over the edge of the overlay's screen.
+    [Theory]
+    [InlineData(500, 120, 500, 120)] // room enough: where it was asked for
+    [InlineData(2400, 120, 2060, 120)] // near the right edge
+    [InlineData(2900, 120, 2060, 120)] // the window across both screens, the word on the other one
+    [InlineData(-300, 120, 0, 120)] // the same, with the other screen to the left
+    [InlineData(500, 1300, 500, 1140)] // near the bottom
+    public void An_open_panel_stays_on_the_overlays_screen(int left, int top, int expectedLeft, int expectedTop)
+    {
+        var at = OverlayGeometry.Inside(new PixelRect(left, top, 500, 300), Main);
+        Assert.Equal(new PixelRect(expectedLeft, expectedTop, 500, 300), at);
+    }
+
+    [Theory]
+    [InlineData(-200, -500)] // near its right edge, where the main screen begins
+    [InlineData(100, -500)] // across both, the word on the main screen
+    [InlineData(-4000, -3840)] // out at its left
+    public void An_open_panel_stays_on_a_screen_to_the_left(int left, int expectedLeft)
+    {
+        var at = OverlayGeometry.Inside(new PixelRect(left, 0, 500, 300), new PixelRect(-3840, -400, 3840, 2160));
+        Assert.Equal(new PixelRect(expectedLeft, 0, 500, 300), at);
+    }
+
     /// <summary>The squared distance between two rects; 0 when they touch or overlap.</summary>
     private static long Gap(PixelRect a, PixelRect b)
     {
