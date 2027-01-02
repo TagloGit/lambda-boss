@@ -394,8 +394,9 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   two new calls, then come the commit's own methods. They only read properties, from a plain timer and not
   a macro, so the copy border, the clipboard, the undo list and the "changed" mark stay as they are.
   Not warmed, since it would touch something: the clipboard, Excel's own edit, and our undo's offer.
-- **Where the time goes:** one log line per edit from F2 or `=` to the first key drawn, and one per commit
-  from the finishing key on, step by step (`StepTimes.cs`).
+- **Where the time goes:** one log line per commit from the finishing key on, step by step (`StepTimes.cs`).
+  The same from F2 or `=` until the editor is open, or the first key kept meanwhile is drawn, but only if that
+  took over 500 ms. It counts from when the key was pressed: a busy Excel takes it late.
   "Excel says changed" is the value going in.
 - **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
   its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.

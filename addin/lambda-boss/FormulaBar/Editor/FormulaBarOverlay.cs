@@ -266,6 +266,12 @@ internal sealed class FormulaBarOverlay : Window
         _keySheet = new KeySheetPopup(Editor);
         PreviewKeyDown += (_, e) =>
         {
+            if (_waitsForKey && !_firstKeyCame && e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl))
+            {
+                _firstKeyCame = true;
+                StepTimes.Opening.Step("first key came");
+            }
+
             // Ctrl+Shift+D anywhere in the window, also when the editor isn't focused.
             if (IsFloatKey(e))
             {
@@ -784,6 +790,7 @@ internal sealed class FormulaBarOverlay : Window
         RequestLayout();
         StepTimes.Opening.Step("open");
         _waitsForKey = starting;
+        _firstKeyCame = false;
         return true;
     }
 
@@ -869,6 +876,7 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The edit is open, and nothing has been typed in it yet.</summary>
     private bool _waitsForKey;
+    private bool _firstKeyCame;
 
     private void NoteFirstKey()
     {
@@ -880,8 +888,8 @@ internal sealed class FormulaBarOverlay : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             StepTimes.Opening.Step("drawn");
-            if (StepTimes.Opening.End("first key drawn") is { } times)
-                Logger.Info($"FormulaBar: {times}");
+            if (StepTimes.Opening.End("first key drawn", over: StepTimes.SlowMs) is { } times)
+                KeyGate.Log($"FormulaBar: slow to open: {times}");
         }), DispatcherPriority.Loaded);
     }
 

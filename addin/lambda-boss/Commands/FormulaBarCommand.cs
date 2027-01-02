@@ -692,8 +692,9 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
-        StepTimes.Opening.Start();
+        StepTimes.Opening.Start(StepTimes.MessageAge);
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
+        StepTimes.Opening.Step("cell read");
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
         if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
@@ -743,12 +744,15 @@ internal static partial class FormulaBarCommand
                     StepTimes.Opening.Step("keys let go");
                     release();
                     StepTimes.Opening.Step("played back");
+                    if (KeyGate.IsIdle) // no key was kept: from here on it's the user who takes the time
+                        LogIfSlow("open");
                 });
                 return;
             }
 
             // All Excel's then, as if there were no overlay: its grid, the key itself, and the rest.
             Logger.Info($"FormulaBar: the overlay didn't open for {key}: left to Excel");
+            LogIfSlow("given up");
             KeyGate.TurnBack();
             if (KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
                 ExcelEditCommit.FocusGrid(excelWindow);
@@ -772,6 +776,12 @@ internal static partial class FormulaBarCommand
         }
 
         return true;
+    }
+
+    private static void LogIfSlow(string how)
+    {
+        if (StepTimes.Opening.End(how, over: StepTimes.SlowMs) is { } times)
+            KeyGate.Log($"FormulaBar: slow to open: {times}");
     }
 
     /// <summary>An editing key reached the grid mid-edit: the hook swallowed it; the overlay applies it.</summary>

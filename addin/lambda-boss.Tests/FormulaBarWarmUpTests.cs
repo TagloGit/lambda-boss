@@ -67,6 +67,23 @@ public class FormulaBarWarmUpTests
         Assert.Null(times.End("written"));
     }
 
+    [Theory]
+    [InlineData(0, 499, null)]
+    [InlineData(0, 501, "open 501.0 ms after the key: cell read 1.0, shown 500.0")]
+    [InlineData(300, 250, "open 550.0 ms after the key: waited for Excel 300.0, cell read 1.0, shown 249.0")] // most of it before we had the key
+    public void StepTimes_OfAnOpeningAreToldOnlyWhenItWasSlow(double waited, double took, string? line)
+    {
+        var clock = 1000.0;
+        var times = new StepTimes(() => clock);
+        times.Start(waited);
+        clock = 1001;
+        times.Step("cell read");
+        clock = 1000 + took;
+        times.Step("shown");
+        Assert.Equal(line, times.End("open", over: StepTimes.SlowMs));
+        Assert.Null(times.End("open")); // over, also when it wasn't told
+    }
+
     [Fact]
     public void StepTimes_ForgetAKeyThatCameToNothing_AndStepsOutsideACommit()
     {
