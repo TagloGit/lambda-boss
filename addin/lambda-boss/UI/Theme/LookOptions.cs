@@ -69,7 +69,7 @@ internal sealed record LookOptions(
 
     public static readonly IReadOnlyList<(string Id, string Label)> StateEnters = new[]
     {
-        ("save", "Saves"), ("next", "Goes to the next name; on an empty one, saves")
+        ("save", "Saves"), ("next", "Next name; saves on an empty one")
     };
 
     public static readonly IReadOnlyList<(string Id, string Label)> LoadPrefixes = new[]

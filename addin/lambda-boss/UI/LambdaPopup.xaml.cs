@@ -835,11 +835,7 @@ public partial class LambdaPopup
         new SlashCommand(
             "LET to LAMBDA",
             "Convert the active =LET(...) cell into a named LAMBDA",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => ConvertLetToLambdaCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, ConvertLetToLambdaCommand.Run)),
         new SlashCommand(
             "Edit Lambda",
             "Expand the active LAMBDA call back to =LET(...)",
@@ -862,35 +858,19 @@ public partial class LambdaPopup
         new SlashCommand(
             "Gather",
             "Roll up the active cell's precedents into a single =LET(...)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => GatherCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, GatherCommand.Run)),
         new SlashCommand(
             "Refactor",
             "Rewrite the active cell's formula as a tidy =LET(...) with one binding per ref",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RefactorCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RefactorCommand.Run)),
         new SlashCommand(
             "Unnest",
             "Explode the active cell's nested formula into a =LET(...) with one named step per call",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => UnnestCommand.Run());
-            }),
+            () => ShowLambdaPopupCommand.RunFromPopup(this, UnnestCommand.Run)),
         new SlashCommand(
             "State",
             "State engine on the active cell: add, rename or remove a variable; fold or unfold; inline or named. An empty cell gets a new one",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => StateStepCommand.Run());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, StateStepCommand.Run),
             () => Labs.IsOn(Labs.State)),
         new SlashCommand(
             PopupCommands.Debug,
@@ -913,29 +893,17 @@ public partial class LambdaPopup
         new SlashCommand(
             PopupCommands.Name,
             "Name the selection: a spill as =A1#, a Table column as =Table[Column] (Ctrl+Shift+N)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => NamesCommand.NameTheSelection());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, NamesCommand.NameTheSelection),
             () => Labs.IsOn(Labs.Names), "Ctrl+Shift+N"),
         new SlashCommand(
             PopupCommands.Rename,
             "Rename the name at hand: a name covering the cell, its LET names, the names it reads (Ctrl+Shift+R)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.RenameAtHand());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RenameCommand.RenameAtHand),
             () => Labs.IsOn(Labs.Names), "Ctrl+Shift+R"),
         new SlashCommand(
             PopupCommands.Names,
             "Every name in a list: type to filter, Enter renames, Alt+N opens Excel's Name Manager (Ctrl+F3)",
-            () =>
-            {
-                Hide();
-                ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.ShowNames());
-            },
+            () => ShowLambdaPopupCommand.RunFromPopup(this, RenameCommand.ShowNames),
             () => Labs.IsOn(Labs.Names), "Ctrl+F3"),
         new SlashCommand(
             PopupCommands.NamesUndo,

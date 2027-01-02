@@ -14,7 +14,8 @@ internal static class RowKeys
 {
     /// <param name="rows">The list.</param>
     /// <param name="above">A box over the list: Down goes from it to the first name, and Up back.</param>
-    public static void Attach(ItemsControl rows, TextBox? above = null)
+    /// <param name="nameLast">The name is the last box in a row, where it is else the first.</param>
+    public static void Attach(ItemsControl rows, TextBox? above = null, bool nameLast = false)
     {
         rows.PreviewKeyDown += (_, e) =>
         {
@@ -26,13 +27,13 @@ internal static class RowKeys
             if (at < 0)
                 return;
             e.Handled = true;
-            if (!Go(rows, at + (down ? 1 : -1), down ? 1 : -1) && !down && above is { IsVisible: true })
+            if (!Go(rows, at + (down ? 1 : -1), down ? 1 : -1, nameLast) && !down && above is { IsVisible: true })
                 above.Focus();
         };
         if (above != null)
             above.PreviewKeyDown += (_, e) =>
             {
-                if (Theme.Options.On && e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.None && Go(rows, 0, 1))
+                if (Theme.Options.On && e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.None && Go(rows, 0, 1, nameLast))
                     e.Handled = true;
             };
     }
@@ -73,10 +74,10 @@ internal static class RowKeys
     internal static bool WasDown(IntPtr keyMessage) => (keyMessage.ToInt64() & (1L << 30)) != 0;
 
     // The next row from there that has a name to edit.
-    private static bool Go(ItemsControl rows, int at, int step)
+    private static bool Go(ItemsControl rows, int at, int step, bool last = false)
     {
         for (; at >= 0 && at < rows.Items.Count; at += step)
-            if (rows.ItemContainerGenerator.ContainerFromIndex(at) is { } row && NameIn(row) is { } box)
+            if (rows.ItemContainerGenerator.ContainerFromIndex(at) is { } row && NameIn(row, last) is { } box)
             {
                 box.Focus();
                 box.BringIntoView();
@@ -86,14 +87,15 @@ internal static class RowKeys
         return false;
     }
 
-    private static TextBox? NameIn(DependencyObject under)
+    private static TextBox? NameIn(DependencyObject under, bool last)
     {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(under); i++)
+        var count = VisualTreeHelper.GetChildrenCount(under);
+        for (var i = 0; i < count; i++)
         {
-            var child = VisualTreeHelper.GetChild(under, i);
+            var child = VisualTreeHelper.GetChild(under, last ? count - 1 - i : i);
             if (child is TextBox { IsVisible: true, IsEnabled: true, IsReadOnly: false } box)
                 return box;
-            if (NameIn(child) is { } inside)
+            if (NameIn(child, last) is { } inside)
                 return inside;
         }
 
