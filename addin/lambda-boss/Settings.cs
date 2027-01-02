@@ -441,10 +441,13 @@ public sealed class Settings
         var text = File.ReadAllText(filePath);
         try
         {
-            // Counting its settings finds one that is there twice.
             if (JsonSerializer.Deserialize<Settings>(text, JsonOptions) is { Repos: not null, LocalSources: not null, LabsSwitchesOn: not null }
-                && JsonNode.Parse(text) is JsonObject { Count: >= 0 } file)
+                && JsonNode.Parse(text) is JsonObject file)
+            {
+                // Looking one up is what finds a setting that is there twice: it throws.
+                _ = file.ContainsKey(nameof(Repos));
                 return file;
+            }
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
