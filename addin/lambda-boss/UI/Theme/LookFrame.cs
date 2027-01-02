@@ -99,6 +99,9 @@ internal sealed class LookFrame
         window.SourceInitialized += (_, _) =>
         {
             window.Width *= Grow;
+            // These looks' text and gaps are larger: the last line, how to close it, has to fit too.
+            if (!Options.Look.IsClassic && !double.IsInfinity(window.MaxHeight))
+                window.MaxHeight = Math.Min(window.MaxHeight * 1.15 * Grow, SystemParameters.WorkArea.Height * 0.94);
             if (!Options.Look.IsClassic && window.WindowStyle == WindowStyle.ToolWindow)
             {
                 window.WindowStyle = WindowStyle.SingleBorderWindow;
@@ -138,7 +141,16 @@ internal sealed class LookFrame
     private static double Grow => 1 + (Options.TextScale - 1) * 0.8;
 
     private static LookOptions Options => Theme.Options;
-    private LookLayout Layout => Options.Look.Layout;
+
+    /// <summary>
+    ///     The look's layout, with one exception: a dialog in two panes would hide most of a narrow
+    ///     screen, so there, or when Tim asks for it, the formula goes below the list.
+    /// </summary>
+    private LookLayout Layout =>
+        _fits && Options.Look.Layout == LookLayout.Panes && (Options.PreviewBelow || SystemParameters.WorkArea.Width < 1280)
+            ? LookLayout.Form
+            : Options.Look.Layout;
+
     private string Key => Options.Look.Id + ":" + _id;
 
     private double[]? Remembered =>

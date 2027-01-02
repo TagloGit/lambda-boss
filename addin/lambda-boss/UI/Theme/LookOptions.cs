@@ -53,7 +53,8 @@ internal sealed record LookOptions(
     double DensityScale,
     string CodeFont,
     LookPlace? Place,
-    bool On)
+    bool On,
+    bool PreviewBelow = false)
 {
     public static readonly IReadOnlyList<(string Id, string Label, double Scale)> TextSizes = new[]
     {
@@ -75,6 +76,11 @@ internal sealed record LookOptions(
         ("own", "The look's own place"), ("centre", "Centre of Excel"), ("cell", "Beside the active cell"),
         ("side", "The side away from the active cell"),
         ("right", "Right-hand side of the sheet"), ("left", "Where I last left it")
+    };
+
+    public static readonly IReadOnlyList<(string Id, string Label)> Previews = new[]
+    {
+        ("own", "The look's own place"), ("below", "Always below the list")
     };
 
     public const string DefaultCodeFont = "Consolas";
@@ -107,7 +113,8 @@ internal sealed record LookOptions(
         };
         return new LookOptions(look, dark,
             ScaleOf(TextSizes, settings.TextSize), ScaleOf(Densities, settings.Density),
-            string.IsNullOrWhiteSpace(settings.CodeFont) ? DefaultCodeFont : settings.CodeFont.Trim(), place, true);
+            string.IsNullOrWhiteSpace(settings.CodeFont) ? DefaultCodeFont : settings.CodeFont.Trim(), place, true,
+            settings.FormulaPreview == "below");
     }
 
     private static double ScaleOf(IReadOnlyList<(string Id, string Label, double Scale)> options, string? id)

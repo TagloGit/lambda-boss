@@ -243,6 +243,10 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string Look { get; set; } = "classic";
 
+    /// <summary>"own" (where the look puts it) or "below" (always under the list, in a narrower window).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string FormulaPreview { get; set; } = "own";
+
     /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string LookColours { get; set; } = "own";

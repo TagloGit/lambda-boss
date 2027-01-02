@@ -142,6 +142,9 @@ public class ThemeTests
         Assert.Equal(0.6, LookOptions.From(On(s => s.Density = "compact")).DensityScale);
         Assert.Equal("Courier New", LookOptions.From(On(s => s.CodeFont = "Courier New")).CodeFont);
         Assert.Equal(LookPlace.Cell, LookOptions.From(On(s => s.WindowPlace = "cell")).Place);
+        Assert.Equal(LookPlace.Side, LookOptions.From(On(s => s.WindowPlace = "side")).Place);
+        Assert.True(LookOptions.From(On(s => s.FormulaPreview = "below")).PreviewBelow);
+        Assert.False(LookOptions.From(On(_ => { })).PreviewBelow);
 
         // Names from a newer version, or a hand-edited file, read as the defaults.
         Assert.Same(Looks.Classic, LookOptions.From(On(s => s.Look = "no such look")).Look);

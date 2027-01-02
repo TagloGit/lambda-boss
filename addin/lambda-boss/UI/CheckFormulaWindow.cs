@@ -403,6 +403,9 @@ internal sealed class CheckFormulaWindow : Window
             Margin = new Thickness(0, 0, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Left
         };
+        // It sits on a coloured panel, where a look's quiet button would pass for text.
+        if (Theme.Options.On && !Theme.Options.Look.IsClassic)
+            b.SetResourceReference(BorderBrushProperty, ThemeKeys.Muted);
         b.Click += (_, _) =>
         {
             try

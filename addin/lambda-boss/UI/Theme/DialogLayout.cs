@@ -60,6 +60,7 @@ internal sealed class DialogLayout
     private readonly List<RowDefinition> _rows;
     private readonly List<(FrameworkElement Element, int Row)> _children;
     private readonly List<(FrameworkElement Element, double Max)> _caps;
+    private readonly List<(FrameworkElement Element, double Max)> _contextCaps;
     private readonly List<Grid> _made = new();
     private LookLayout _layout;
 
@@ -68,6 +69,7 @@ internal sealed class DialogLayout
         _parts = parts;
         _rows = parts.Root.RowDefinitions.ToList();
         _children = parts.Root.Children.Cast<FrameworkElement>().Select(e => (e, Grid.GetRow(e))).ToList();
+        _contextCaps = parts.Context.Select(c => (c.Value, c.Value.MaxHeight)).ToList();
         _caps = parts.Capped.Select(e => (e, e.MaxHeight)).ToList();
         parts.Root.Loaded += (_, _) =>
         {
@@ -138,7 +140,7 @@ internal sealed class DialogLayout
                 root.Children.Add(element);
             }
 
-            foreach (var (element, max) in _caps)
+            foreach (var (element, max) in _caps.Concat(_contextCaps))
                 element.MaxHeight = max;
             return;
         }
@@ -146,16 +148,20 @@ internal sealed class DialogLayout
         foreach (var (element, _) in _caps)
             element.MaxHeight = double.PositiveInfinity;
 
+        // A long formula shows a few lines more than the classic window had room for.
+        foreach (var (element, max) in _contextCaps)
+            element.MaxHeight = max * 1.6;
+
         switch (layout)
         {
-            case LookLayout.Form or LookLayout.Side:
-                Form(root);
+            case LookLayout.Form or LookLayout.Side or LookLayout.Minimal:
+                Form(root, minimal: layout == LookLayout.Minimal);
                 break;
             case LookLayout.Panes when _parts.Result != null:
                 Panes(root);
                 break;
             default:
-                Column(root, minimal: layout == LookLayout.Minimal);
+                Column(root);
                 break;
         }
 
@@ -163,15 +169,25 @@ internal sealed class DialogLayout
             Balance();
     }
 
-    private void Form(Grid root)
+    private void Form(Grid root, bool minimal)
     {
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = Star(1) });
+        if (minimal)
+        {
+            var title = new TextBlock { Text = _parts.Title, Margin = new Thickness(0, 0, 0, 8) };
+            title.SetResourceReference(TextBlock.ForegroundProperty, ThemeKeys.Muted);
+            title.SetResourceReference(TextBlock.FontSizeProperty, ThemeKeys.SizeNote);
+            Add(root, title, GridLength.Auto, 3);
+        }
+
         foreach (var e in _parts.Lead)
             Add(root, e, GridLength.Auto, 3);
-        foreach (var (label, value, _) in _parts.Context)
+        foreach (var (label, value, keep) in _parts.Context)
         {
+            if (minimal && !keep)
+                continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
             beside.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") { Source = label });
@@ -205,7 +221,7 @@ internal sealed class DialogLayout
         foreach (var e in _parts.Lead)
             Add(left, e, GridLength.Auto);
         Add(left, _parts.EditLabel, GridLength.Auto);
-        Add(left, _parts.Edit, Star(1), min: 120);
+        Add(left, _parts.Edit, Star(1), min: _parts.Grows ? 250 * Theme.Options.TextScale : 120);
         foreach (var e in _parts.Extras)
             Add(left, e, GridLength.Auto);
 
@@ -226,24 +242,13 @@ internal sealed class DialogLayout
         root.Children.Add(_parts.Footer);
     }
 
-    private void Column(Grid root, bool minimal)
+    private void Column(Grid root)
     {
-        if (minimal)
-        {
-            var title = new TextBlock { Text = _parts.Title, Margin = new Thickness(0, 0, 0, 8) };
-            title.SetResourceReference(TextBlock.ForegroundProperty, ThemeKeys.Muted);
-            title.SetResourceReference(TextBlock.FontSizeProperty, ThemeKeys.SizeNote);
-            Add(root, title, GridLength.Auto);
-        }
-
         foreach (var e in _parts.Lead)
             Add(root, e, GridLength.Auto);
-        foreach (var (label, value, keep) in _parts.Context)
+        foreach (var (label, value, _) in _parts.Context)
         {
-            if (minimal && !keep)
-                continue;
-            if (!minimal)
-                Add(root, label, GridLength.Auto);
+            Add(root, label, GridLength.Auto);
             Add(root, value, GridLength.Auto);
         }
 
