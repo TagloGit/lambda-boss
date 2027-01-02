@@ -63,6 +63,7 @@ public partial class RefactorToLetWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
         RowKeys.Attach(InputsList);
         RowKeys.StartIn(this, InputsList);

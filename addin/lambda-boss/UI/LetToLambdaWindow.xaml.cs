@@ -170,6 +170,7 @@ public partial class LetToLambdaWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible);
         Ui.SetKey(CancelButton, "Esc");
         var layout = new DialogLayout(new DialogParts
