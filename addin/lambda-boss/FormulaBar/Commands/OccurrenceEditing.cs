@@ -5,6 +5,8 @@ using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Rendering;
 
+using LambdaBoss.FormulaBar.Editor;
+
 namespace LambdaBoss.FormulaBar.Commands;
 
 /// <summary>
@@ -17,9 +19,6 @@ namespace LambdaBoss.FormulaBar.Commands;
 /// </summary>
 internal sealed class OccurrenceEditing : IBackgroundRenderer
 {
-    private static readonly Brush Fill = Frozen(Color.FromArgb(0x40, 0xF0, 0xB0, 0x20));
-    private static readonly Pen Edge = FrozenPen(Color.FromArgb(0xC0, 0xD0, 0x90, 0x10));
-
     private readonly TextEditor _editor;
     private readonly Action<string?> _status;
     private List<TextSpan> _spans = new();
@@ -280,21 +279,7 @@ internal sealed class OccurrenceEditing : IBackgroundRenderer
             var builder = new BackgroundGeometryBuilder { CornerRadius = 2, AlignToWholePixels = true };
             builder.AddSegment(textView, new TextSegment { StartOffset = s.Start, Length = Math.Max(1, s.Length) });
             if (builder.CreateGeometry() is { } g)
-                drawingContext.DrawGeometry(Fill, Edge, g);
+                drawingContext.DrawGeometry(FormulaBarTheme.Occurrence, FormulaBarTheme.OccurrenceEdge, g);
         }
-    }
-
-    private static Brush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
-
-    private static Pen FrozenPen(Color c)
-    {
-        var p = new Pen(Frozen(c), 1);
-        p.Freeze();
-        return p;
     }
 }

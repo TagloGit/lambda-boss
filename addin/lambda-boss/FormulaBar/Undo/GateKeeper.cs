@@ -73,8 +73,8 @@ internal interface IKeyWorld
     /// <summary>So many keys are gone in all, for the user to know; or all were typed after the Enter of a refused formula.</summary>
     void Lost(int keys, bool afterEnter);
 
-    /// <summary>An Enter was kept: so many keys of its entry are gone.</summary>
-    void Kept(int missing);
+    /// <summary>An Enter was kept: so many keys of its entry are gone, and so many typed on after it were dropped.</summary>
+    void Kept(int missing, int typedOn, bool again);
 
     void Log(string message);
 }
@@ -245,6 +245,9 @@ internal sealed class GateKeeper
     /// </summary>
     private volatile int _missing;
     private int _escapes;
+
+    /// <summary>The dropping began with an Enter kept for so many missing keys; 0: it didn't.</summary>
+    private int _keptFor;
     private const int PauseMs = 500;
 
     /// <summary>Lost keys are being cleared up. Any thread.</summary>
@@ -266,6 +269,13 @@ internal sealed class GateKeeper
     /// </summary>
     public IReadOnlyList<KeyStroke> BatchRest { get; private set; } = Array.Empty<KeyStroke>();
 
+    /// <summary>
+    ///     Excel took a key of the last batch after another of its windows had come in front: that key and
+    ///     those after it were kept from it, or a formula would go into the other workbook.
+    /// </summary>
+    public bool IsBatchElsewhere { get; private set; }
+
+    private long _batchWindow;
     private IReadOnlyList<KeyStroke> _batch = Array.Empty<KeyStroke>();
 
     /// <summary>The modifiers of the batch itself that Excel has as down.</summary>
@@ -527,6 +537,8 @@ internal sealed class GateKeeper
         _batch = keys;
         _batchDown.Clear();
         BatchRest = Array.Empty<KeyStroke>();
+        IsBatchElsewhere = false;
+        _batchWindow = _world.Window;
         Volatile.Write(ref _batchLeft, keys.Count);
         return _world.Send(keys, playBack: false) == keys.Count;
     }
@@ -535,7 +547,8 @@ internal sealed class GateKeeper
     /// <param name="key">Which.</param>
     /// <param name="withAlt">See <see cref="Takes" />.</param>
     /// <param name="refused">Excel isn't on the cell it is for.</param>
-    public bool TakesBatchKey(KeyStroke key, bool withAlt, bool refused = false)
+    /// <param name="elsewhere">Another of Excel's windows has the keyboard.</param>
+    public bool TakesBatchKey(KeyStroke key, bool withAlt, bool refused = false, bool elsewhere = false)
     {
         var at = _batch.Count - Interlocked.Decrement(ref _batchLeft) - 1;
         var kind = CommitKeys.KindOf(key.Vk);
@@ -543,6 +556,12 @@ internal sealed class GateKeeper
             return !_batchDown.Remove(kind) && BatchRest.Count > 0; // one Excel saw pressed, it sees let go too
         if (BatchRest.Count > 0)
             return true;
+        if (kind == 0 && !key.Up && (elsewhere || (_world.Front == FrontWindow.Ours && _world.Window != _batchWindow)))
+        {
+            IsBatchElsewhere = refused = true;
+            _world.Log("FormulaBar: another workbook came in front before a commit's keys were taken: kept from it");
+        }
+
         if (kind != 0)
             _batchDown.Add(kind);
         else if (!key.Up && (refused || !HasModifiers(_batchDown, withAlt) || IsPressedSince(key.Vk)) && at >= 0 && at < _batch.Count)
@@ -594,6 +613,8 @@ internal sealed class GateKeeper
             Rescue();
         if (IsTypedOn(key, ours))
         {
+            if (ours && _comingLetters > 0)
+                _comingLetters--; // it has come: kept, not lost
             if (ours && --_playBackLeft <= 0 && _mode == Mode.PlayingBack)
                 PlayBack();
             return true;
@@ -787,14 +808,25 @@ internal sealed class GateKeeper
         _lostAfterEnter &= why is Refused or TypedOn;
         _lost += letters;
         if (!_lostAfterEnter)
+        {
             _missing = _lost;
-        if (_lost > 0)
+            _keptFor = 0;
+        }
+
+        Tell();
+    }
+
+    private void Tell(bool again = false)
+    {
+        if (_keptFor > 0)
+            _world.Kept(_keptFor, _lost, again);
+        else if (_lost > 0)
             _world.Lost(_lost, _lostAfterEnter);
     }
 
     private void StartDropping()
     {
-        _escapes = 0;
+        _escapes = _keptFor = 0;
         _lastPress = _world.Now;
         _isDropping = true;
     }
@@ -829,13 +861,13 @@ internal sealed class GateKeeper
 
     private void KeepEntry()
     {
-        var missing = _missing;
+        StartDropping();
+        _keptFor = _missing;
         _missing = _lost = 0;
         _lostAfterEnter = true;
-        StartDropping();
+        _world.Log($"FormulaBar: entry kept: {_keptFor} key(s) or click(s) made for this cell are gone");
+        Tell();
         Lose(0, TypedOn); // what is kept was typed or clicked after it
-        _world.Log($"FormulaBar: entry kept: {missing} key(s) or click(s) made for this cell are gone");
-        _world.Kept(missing);
     }
 
     /// <summary>
@@ -865,9 +897,8 @@ internal sealed class GateKeeper
     /// <summary>The next key is an ordinary one.</summary>
     private void EndDropping()
     {
-        if (_lost > 0)
-            _world.Lost(_lost, _lostAfterEnter); // said before the overlay was open, nobody saw it
-        _lost = 0;
+        Tell(again: true); // said before the overlay was open, nobody saw it
+        _lost = _keptFor = 0;
         _isDropping = false;
     }
 

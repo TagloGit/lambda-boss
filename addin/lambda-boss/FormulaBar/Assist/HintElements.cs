@@ -6,31 +6,29 @@ using System.Windows.Media.TextFormatting;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Rendering;
 
+using LambdaBoss.FormulaBar.Editor;
+
 namespace LambdaBoss.FormulaBar.Assist;
 
 /// <summary>How a hint is drawn.</summary>
 internal sealed class HintStyle
 {
-    public static readonly HintStyle Ghost = new(Frozen(0x9A, 0x9A, 0x9A), null, italic: true);
-    public static readonly HintStyle Problem = new(Frozen(0xC0, 0x00, 0x00), Frozen(0xFD, 0xE2, 0xE2), italic: false);
+    public static readonly HintStyle Ghost = new(() => FormulaBarTheme.Ghost, null, italic: true);
+    public static readonly HintStyle Problem = new(() => FormulaBarTheme.Problem, () => FormulaBarTheme.ProblemBackground, italic: false);
 
-    private HintStyle(Brush foreground, Brush? background, bool italic)
+    private readonly Func<Brush> _foreground;
+    private readonly Func<Brush>? _background;
+
+    private HintStyle(Func<Brush> foreground, Func<Brush>? background, bool italic)
     {
-        Foreground = foreground;
-        Background = background;
+        _foreground = foreground;
+        _background = background;
         Italic = italic;
     }
 
-    public Brush Foreground { get; }
-    public Brush? Background { get; }
+    public Brush Foreground => _foreground();
+    public Brush? Background => _background?.Invoke();
     public bool Italic { get; }
-
-    private static SolidColorBrush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
 }
 
 /// <summary>

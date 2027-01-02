@@ -128,6 +128,8 @@ public sealed class Settings
     internal static readonly string SettingsPath =
         Path.Combine(SettingsDir, "settings.json");
 
+    internal static string FilePath => SettingsPath;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -384,9 +386,10 @@ public sealed class Settings
     /// <summary>
     ///     Saves to disk what has changed since these settings were read or last saved. The rest of the
     ///     file stays as it is: another Excel may have saved since, and a newer version may have
-    ///     settings this one doesn't know.
+    ///     settings this one doesn't know. False when the file couldn't be written: what has changed
+    ///     goes with the next save.
     /// </summary>
-    public void Save(string? path = null)
+    public bool Save(string? path = null)
     {
         var filePath = path ?? SettingsPath;
         string? temporary = null;
@@ -417,6 +420,7 @@ public sealed class Settings
             else
                 File.Move(temporary, filePath);
             _asRead = parts;
+            return true;
         }
         catch (Exception ex)
         {
@@ -436,6 +440,32 @@ public sealed class Settings
             {
                 // Left behind, it does no harm.
             }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     Reads the file again before one setting is changed, for a setting that holds several choices:
+    ///     <see cref="Save" /> writes it whole, and would put back what another Excel has changed in it. From
+    ///     here that setting counts as read now, so take its value from the result. Null when there is no
+    ///     readable file.
+    /// </summary>
+    internal Settings? ReadAgain(string setting, string? path = null)
+    {
+        try
+        {
+            var filePath = path ?? SettingsPath;
+            if (!File.Exists(filePath) || JsonSerializer.Deserialize<Settings>(File.ReadAllText(filePath), JsonOptions) is not { } now)
+                return null;
+            if (_asRead != null)
+                _asRead[setting] = now.Parts()[setting];
+            return now;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Settings.ReadAgain", ex);
+            return null;
         }
     }
 

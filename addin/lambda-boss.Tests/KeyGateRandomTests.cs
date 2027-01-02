@@ -26,19 +26,23 @@ public class KeyGateRandomTests
     [Fact]
     public void KeysPressedJustAsOursAreSent_DontChangeThem() => AllGoRight(gaps: true);
 
+    /// <summary>The user goes to another workbook of this Excel between a commit's F2, paste and Enter.</summary>
+    [Fact]
+    public void AnotherWorkbookInFront_GetsNoneOfACommitsKeys() => AllGoRight(gaps: false, books: true);
+
     /// <summary>
     ///     Known to go wrong now and then, and counted here so that it doesn't grow: to the other workbook and
     ///     back, typing in both, before the keys of the first have been played; and typing on right after a
     ///     click that led to the other workbook.
     /// </summary>
     [Fact]
-    public void ThereAndBackBetweenWorkbooks_SeldomGoesWrong() => AllGoRight(gaps: false, allowed: KnownFaults, thereAndBack: true);
+    public void ThereAndBackBetweenWorkbooks_SeldomGoesWrong() => AllGoRight(gaps: false, thereAndBack: true, allowed: KnownFaults);
 
     private const int KnownFaults = 3; // of 6000; 39 of 60,000
 
-    private static void AllGoRight(bool gaps, int allowed = 0, bool thereAndBack = false)
+    private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0)
     {
-        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, thereAndBack: thereAndBack).Run())).Where(r => r.fault is not null).ToList();
+        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books, thereAndBack: thereAndBack).Run())).Where(r => r.fault is not null).ToList();
 
         Assert.True(faults.Count <= allowed, $"{faults.Count} of 6000 typings went wrong, {allowed} known, first:\n"
                                              + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
@@ -153,7 +157,8 @@ public class KeyGateRandomTests
         public int ExcelRunsSince => 0;
         public bool IsKeyWaiting => false;
         public bool IsDown(ushort vk) => false;
-        public bool WasDown(ushort vk) => false;
+        public bool ShiftWasDown { get; set; }
+        public bool WasDown(ushort vk) => ShiftWasDown && vk == CommitKeys.VkLShift;
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack)
         {
             Sent.AddRange(keys);
@@ -173,7 +178,7 @@ public class KeyGateRandomTests
         public int OverlayFreeAt => Now;
         public int LostKeys { get; private set; }
         public int KeptFor { get; private set; }
-        public void Kept(int missing) => KeptFor = missing;
+        public void Kept(int missing, int typedOn, bool again) => (KeptFor, ShiftWasDown) = (missing, false);
         public bool IsEntryOpen => true;
         public bool IsOverlayOpen { get; set; }
         public bool AfterEnter { get; private set; }
@@ -221,6 +226,34 @@ public class KeyGateRandomTests
         gate.LookForPause();
         Assert.True(gate.IgnoresKeys, "the next Enter enters");
         Assert.True(world.KeptFor == 3, $"{world.KeptFor} lost");
+    }
+
+    /// <summary>The Enter kept is the last key of a play-back: it has come, and isn't one more that is lost.</summary>
+    [Fact]
+    public void AnEnterKeptAtTheEndOfAPlayBack_IsKeptOnce()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false);
+        gate.Release(gate.HoldNumber);
+        // Shift doesn't come up: after ten tries the A goes through with it, which marks the entry.
+        world.ShiftWasDown = true;
+        for (var tries = 0; world.KeptFor == 0 && tries < 20; tries++)
+        {
+            var sent = world.Sent.ToList();
+            world.Sent.Clear();
+            foreach (var k in sent)
+                gate.Takes(k, ours: true);
+            if (world.KeptFor == 0)
+                gate.LookAgain();
+        }
+
+        Assert.True(world.KeptFor == 1, "the Enter was kept");
+        world.Now += 500;
+        gate.LookForPause();
+        Assert.True(gate.IgnoresKeys, "the next Enter enters");
     }
 
     /// <summary>One typing. The user's keys go to the window in front; two threads take them, in turns.</summary>
@@ -356,9 +389,11 @@ public class KeyGateRandomTests
 
         /// <param name="swallows">Kept keys are swallowed, not emptied (<see cref="KeyGate.Swallow" />): goes wrong.</param>
         /// <param name="gaps">The user does something just as our keys are sent.</param>
+        /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
         /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_SeldomGoesWrong" />.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false, bool thereAndBack = false)
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false)
         {
+            _books = books;
             _thereAndBack = thereAndBack;
             _gaps = gaps;
             _swallows = swallows;
@@ -468,10 +503,11 @@ public class KeyGateRandomTests
             _elsewhere.Clear();
         }
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn, bool again)
         {
-            Note($"Enter kept for {missing}");
-            _keptAt = _typed.Count - 1;
+            Note($"Enter kept for {missing}, {typedOn} typed on");
+            if (typedOn == 0)
+                _keptAt = _typed.Count - 1;
         }
 
         /// <summary>How many were typed when an Enter of this entry was kept for its missing keys; -1: none since the last loss.</summary>
@@ -1037,12 +1073,22 @@ public class KeyGateRandomTests
             var key = new KeyStroke(e.Vk, e.Up);
             if (e.From == From.Batch)
             {
-                if (_gate.TakesBatchKey(key, e.Alt))
+                if (_books && _book == _editIn && _front != Who.Other && !e.Up && _random.Next(8) == 0)
+                {
+                    BookInFront(3 - _editIn);
+                    _bookBackAt = Now + 1 + _random.Next(600);
+                    Note("another workbook in front");
+                }
+
+                // An F2 that comes when its commit is over opens nothing (ExcelEditCommit.MayOpen).
+                if (_gate.TakesBatchKey(key, e.Alt, refused: key is { Vk: CommitKeys.VkF2, Up: false } && _watch is null))
                 {
                     Note($"  Excel isn't given {Show(key)}");
                     return;
                 }
 
+                if (_book != _editIn && !e.Up && !CommitKeys.IsModifier(e.Vk))
+                    _wrongKeys ??= $"{Show(key)} of a commit went to the other workbook";
                 if (_meant.TryGetValue(e.Number, out var meant))
                 {
                     if (e.Alt || !meant.SetEquals(_state.Select(CommitKeys.KindOf).Where(k => k != 0)))
@@ -1106,6 +1152,11 @@ public class KeyGateRandomTests
                 _onSheet ??= Show(typed) + $" came to {_running}, its formula is in {_expected}, and";
             Act(typed);
         }
+
+        private readonly bool _books;
+
+        /// <summary>The user went to the other workbook during a commit, and is back in the formula's before typing on; 0: no.</summary>
+        private int _bookBackAt;
 
         private string? _unheard;
 
@@ -1259,7 +1310,7 @@ public class KeyGateRandomTests
         private bool Batch(Func<List<ushort>, List<KeyStroke>> keys)
         {
             var modifiers = Modifiers();
-            if (Front != FrontWindow.Ours || CommitKeys.Switching.Any(IsDown))
+            if (Front != FrontWindow.Ours || _book != _editIn || CommitKeys.Switching.Any(IsDown))
                 return false;
             return _gate.SendBatch(keys(modifiers.Concat(_gate.UpsHeldBack()).Concat(new[] { Enter }.Where(IsDown)).Distinct().ToList()), modifiers);
         }
@@ -1275,14 +1326,18 @@ public class KeyGateRandomTests
                 return;
             }
 
-            var filled = false;
+            var filled = false; // the text has been sent
             var looks = 0;
+            var steps = new Queue<Func<List<ushort>, List<KeyStroke>>>(new Func<List<ushort>, List<KeyStroke>>[]
+            {
+                m => CommitKeys.Fill(m, CommitKeys.Content.Paste), m => CommitKeys.Finish(m, FinishKey.Enter)
+            });
             var refuse = _random.Next(6) == 0;
             var away = false;
             var switching = -1;
             _watch = () =>
             {
-                if (Front == FrontWindow.Other && !away)
+                if ((Front == FrontWindow.Other || _book != _editIn || _gate.IsBatchElsewhere) && !away)
                 {
                     away = true;
                     _awayInCommit = true;
@@ -1292,13 +1347,23 @@ public class KeyGateRandomTests
                 if (Front == FrontWindow.Other)
                     _gate.HoldOn(); // what comes after Enter is dropped with the refusal
 
-                if (away && Front != FrontWindow.Ours)
+                // In its edit Excel can only be got out of it once the user is back.
+                if (away && Front != FrontWindow.Ours && (_excelEdits || (!_gate.BatchDelivered && looks++ < 50)))
                     return;
                 if (away)
                 {
                     _excelEdits = false;
                     _watch = null;
-                    Refused();
+                    if (refuse)
+                    {
+                        Refused();
+                        return;
+                    }
+
+                    // The cell is written directly.
+                    Written();
+                    _overtakes[_overtakes.Count - 1] = (_overtakes[_overtakes.Count - 1].Away, _typed.Count);
+                    _awayInCommit = false;
                     return;
                 }
 
@@ -1340,10 +1405,15 @@ public class KeyGateRandomTests
                     return;
                 }
 
-                if (!filled)
+                if (steps.Count > 0)
                 {
                     _gate.HoldOn();
-                    filled = Batch(m => CommitKeys.Fill(m, CommitKeys.Content.Paste, FinishKey.Enter));
+                    if (Batch(steps.Peek()))
+                    {
+                        steps.Dequeue();
+                        filled = true;
+                    }
+
                     return;
                 }
 
@@ -1429,7 +1499,13 @@ public class KeyGateRandomTests
         {
             Now += _random.Next(3);
             _switchedKeeping &= AreKeysWaiting;
-            if (_script.Count > 0 && Now >= _nextKeyAt && _random.Next(2) == 0)
+            if (_bookBackAt != 0 && Now >= _bookBackAt)
+            {
+                _bookBackAt = 0;
+                BookInFront(_editIn);
+            }
+
+            if (_script.Count > 0 && _bookBackAt == 0 && Now >= _nextKeyAt && _random.Next(2) == 0)
             {
                 _script.Dequeue().Do();
                 if (_script.Count > 0)

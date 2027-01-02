@@ -44,6 +44,7 @@ internal static partial class FormulaBarCommand
     private static volatile Action<object>? _afterPointedCommit;
 
     private static string? _lastPointed;
+    private static bool _isComingBack;
 
     /// <summary>Forgets the last edit's pointing when a new edit has begun.</summary>
     private static void FreshPointing()
@@ -360,6 +361,26 @@ internal static partial class FormulaBarCommand
     {
         try
         {
+            // The click that brings the user back from another program only does that. During a commit it's
+            // for the sheet, after the formula is in.
+            if (phase == PointerPhase.Down)
+            {
+                EndDrag();
+                _keptDown = null;
+                _isComingBack = KeyGate.IsJustBack && FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread;
+            }
+
+            if (_isComingBack && phase != PointerPhase.RightDown)
+            {
+                if (phase == PointerPhase.Up)
+                {
+                    _isComingBack = false;
+                    Post(o => o.FinishPointing());
+                }
+
+                return true;
+            }
+
             switch (phase)
             {
                 case PointerPhase.Up when _keptDown is { } kept:
