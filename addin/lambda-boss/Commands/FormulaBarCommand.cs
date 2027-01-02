@@ -393,7 +393,6 @@ internal static class FormulaBarCommand
     {
         SourceCell? source = null;
         var text = "";
-        string? error = null;
         // Released here: read on every selection change, they'd pile up for the finalizer.
         object? cellObject = null;
         object? wsObject = null;
@@ -410,8 +409,6 @@ internal static class FormulaBarCommand
                 bookObject = (object)ws.Parent;
                 source = new SourceCell((string)((dynamic)bookObject).Name, (string)ws.Name, (string)cell.Address(false, false));
                 text = CellText(cell);
-                if ((bool)cell.HasFormula)
-                    error = ErrorOf((object?)cell.Value2);
             }
         }
         catch (Exception ex)
@@ -432,11 +429,7 @@ internal static class FormulaBarCommand
             WarmUpReads(source);
         }
 
-        Post(o =>
-        {
-            o.ShowCell(source, text);
-            Results?.SetCellError(source, error);
-        });
+        Post(o => o.ShowCell(source, text));
     }
 
     private static bool _namesWarmed;
@@ -461,9 +454,6 @@ internal static class FormulaBarCommand
                 Logger.Info($"FormulaBar: reading ahead failed ({ex.Message})");
             }
         });
-
-    /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
-    internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
     internal static string CellText(dynamic cell)
