@@ -833,10 +833,13 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitFailed(string message, bool isNotSaved = false)
     {
         _committing = false;
-        _keysLater = null; // the refusal tells of them
+        var keys = _keysLater;
+        _keysLater = null;
         _isNotSaved = isNotSaved;
         UpdateFlags();
         SetStatus(message);
+        if (keys is not null)
+            TellOfKeys(keys);
         Activate();
         Keyboard.Focus(Editor.TextArea);
     }

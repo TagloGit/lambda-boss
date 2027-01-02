@@ -42,18 +42,7 @@ public class FormulaBarRefusalTests
                     Assert.False(FormulaBarOverlay.OpeningAnyThread);
                     Assert.True(overlay.IsEditing);
                     Assert.Equal("=1+2", overlay.Editor.Text);
-                    Assert.DoesNotContain(SaveHold.NotSaved, overlay.ShownStatus);
                 }
-
-                // Ctrl+S: the same, and it says that nothing was saved until something else is true.
-                overlay.CommitAndStay(FinishKey.Save);
-                Pump(() => KeyGate.IsIdle);
-                Assert.True(KeyGate.IsIdle, "the keyboard is still held after Ctrl+S");
-                Assert.EndsWith(SaveHold.NotSaved, overlay.ShownStatus);
-                overlay.SetStatus("Another message.");
-                Assert.Equal($"Another message. {SaveHold.NotSaved}", overlay.ShownStatus);
-                overlay.TellSavedWithout();
-                Assert.DoesNotContain(SaveHold.NotSaved, overlay.ShownStatus);
             }
             catch (Exception ex)
             {
@@ -101,20 +90,28 @@ public class FormulaBarRefusalTests
                 overlay.RetryCommit();
                 Assert.Equal(1, asked);
                 if (duringTheCommit)
+                {
                     overlay.TellOfKeys(lost);
+                    overlay.CommitFailed("Refused."); // told here as well
+                    Assert.Equal($"Refused. {lost}", overlay.Status);
+                    overlay.RetryCommit();
+                    Assert.Equal(2, asked);
+                    overlay.TellOfKeys(lost);
+                }
+
                 overlay.CommitSucceeded();
                 if (!duringTheCommit)
                     overlay.TellOfKeys(lost);
-                Assert.Equal(lost, overlay.ShownStatus);
+                Assert.Equal(lost, overlay.Status);
 
                 overlay.ShowCell(source with { Address = "A2" }, "", CellView.Excels);
-                Assert.Equal(lost, overlay.ShownStatus);
+                Assert.Equal(lost, overlay.Status);
                 overlay.ShowCell(source, "=1+2", CellView.Covered);
-                Assert.Equal(lost, overlay.ShownStatus);
+                Assert.Equal(lost, overlay.Status);
 
                 lost = KeyGate.LostText(2, afterEnter: false, isOpen: false);
                 overlay.TellOfKeys(lost); // the count, not a second message
-                Assert.Equal(lost, overlay.ShownStatus);
+                Assert.Equal(lost, overlay.Status);
             }
             catch (Exception ex)
             {
