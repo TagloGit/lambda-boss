@@ -241,12 +241,29 @@ internal sealed class ResultCard : Border
     /// <summary>A clickable "⚠ find error" style link.</summary>
     public static TextBlock Link(string text, string tip, string automationName, Action onClick)
     {
-        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink, ToolTip = tip };
-        AutomationProperties.SetName(link, automationName);
-        link.Click += (_, _) => onClick();
-        var block = new TextBlock(link) { FontSize = FormulaBarTheme.SmallFontSize, Margin = new Thickness(6, 1, 6, 1) };
+        var block = new TextBlock(LinkText(text, tip, automationName, onClick)) { FontSize = FormulaBarTheme.SmallFontSize, Margin = new Thickness(6, 1, 6, 1) };
         AutomationProperties.SetName(block, automationName);
         return block;
+    }
+
+    /// <summary>The link alone, to go in a line of text. It never takes the keyboard.</summary>
+    public static Hyperlink LinkText(string text, string? tip, string automationName, Action onClick)
+    {
+        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink, ToolTip = tip, Focusable = false };
+        AutomationProperties.SetName(link, automationName);
+        link.Click += (_, _) => onClick();
+        return link;
+    }
+
+    /// <summary>The link that says yes to the undo question outside an edit, where F9 is Excel's.</summary>
+    public static Hyperlink GoAheadLink(Action goAhead) => LinkText("Click to go ahead.", null, "Go ahead", goAhead);
+
+    /// <summary>Shows the undo question with that link, in place of the value.</summary>
+    public void ShowQuestion(Action goAhead)
+    {
+        var note = Note(FormulaEvaluator.AskQuestion);
+        note.Inlines.Add(GoAheadLink(goAhead));
+        _body.Content = note;
     }
 
     private static TextBlock Note(string text) => new()

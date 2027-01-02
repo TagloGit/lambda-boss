@@ -183,7 +183,7 @@ internal sealed class DebuggerPanel : Border
     {
         var (text, link) =
             !_owner.IsLive ? ("", "Debug this cell (Ctrl+Shift+G)")
-            : IsAsking ? ("Stepping writes to a hidden sheet, which clears Excel's undo list. ", "Go ahead (F9)")
+            : IsAsking ? ("Stepping writes to a hidden sheet, which clears Excel's undo list. ", _owner.Overlay.IsEditing ? "Go ahead (F9)" : "Go ahead")
             : _owner.Gate.IsSlow && !_owner.IsSettled ? ("Not read again: the last evaluation was slow. ", "Read now")
             : ("", "");
         _bannerAsks = _owner.IsLive && IsAsking;
@@ -354,7 +354,10 @@ internal sealed class DebuggerPanel : Border
         e.Handled = true;
         if (e.Key == Key.Enter)
             act();
-        Keyboard.Focus(_owner.Overlay.Editor.TextArea);
+        if (_owner.Overlay.IsEditing)
+            Keyboard.Focus(_owner.Overlay.Editor.TextArea);
+        else
+            _owner.Overlay.ReturnFocusToExcel();
     };
 
     private async void RefreshSteps()

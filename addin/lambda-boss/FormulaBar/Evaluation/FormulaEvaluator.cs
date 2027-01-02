@@ -20,7 +20,10 @@ internal static class FormulaEvaluator
     public const string BusyRefusal =
         "Excel didn't answer within 10 s (a cell or dialog is being edited, or a calculation is still running).";
 
-    public const string AskSentence = "This would clear Excel's undo list. F9 to go ahead.";
+    public const string AskQuestion = "This would clear Excel's undo list. ";
+
+    /// <summary>The question while editing. Outside an edit F9 is Excel's: <see cref="AskQuestion" /> and a link.</summary>
+    public const string AskSentence = AskQuestion + "F9 to go ahead.";
 
     public const string NeverSentence = "Not shown: it would clear Excel's undo list (see the option for that).";
 

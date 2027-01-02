@@ -75,7 +75,6 @@ internal sealed class FormulaBarResults
     // What F9 does while the card shown asks about the undo list; null when it doesn't.
     private Action? _yes;
     private bool _askedByStep;
-    private bool _tookKeyboard;
 
     public FormulaBarResults(FormulaBarOverlay overlay)
     {
@@ -129,6 +128,8 @@ internal sealed class FormulaBarResults
         overlay.EditStarted += (_, _) =>
         {
             Gate.Forget();
+            if (IsAsking)
+                ClearUnpinned(); // it said to click; in the edit F9 is the yes
             Relayout();
         };
         overlay.EditEnded += (_, _) =>
@@ -225,23 +226,26 @@ internal sealed class FormulaBarResults
         var yes = _yes;
         _yes = null;
         yes?.Invoke();
-        if (_tookKeyboard)
-            _overlay.ReturnFocusToExcel();
-        _tookKeyboard = false;
     }
 
-    /// <summary>The card just shown asks about the undo list: <paramref name="yes" /> is what F9 then does.</summary>
+    private void GoAheadByClick()
+    {
+        GoAhead();
+        AfterButton();
+    }
+
+    /// <summary>The card just shown asks about the undo list: <paramref name="yes" /> is what F9 (or a click) then does.</summary>
     private void Ask(Action yes, bool byStep = false)
     {
         _yes = yes;
         _askedByStep = byStep;
-        _tookKeyboard = false;
-        if (_overlay.IsEditing || _overlay.IsActive)
+        if (_overlay.IsEditing)
             return;
-        // Asked with the mouse in the read-only view: Excel has the keyboard, and would take the F9.
-        _tookKeyboard = true;
-        _overlay.Activate();
-        Keyboard.Focus(_overlay.Editor.TextArea);
+        // Outside an edit the keyboard, and so F9, is Excel's: the answer is a click.
+        _current?.Card.ShowQuestion(GoAheadByClick);
+        _line.Text = FormulaEvaluator.AskQuestion;
+        _line.Inlines.Add(ResultCard.GoAheadLink(GoAheadByClick));
+        Relayout();
     }
 
     // ------------------------------------------------------------ gestures
@@ -767,6 +771,8 @@ internal sealed class FormulaBarResults
             else if (result.Refusal is { } why && pin.Card.Shown is not null
                 && (result.NeedsConfirm || why == FormulaEvaluator.NeverSentence))
                 pin.Card.MarkOld("not read again: it would clear undo");
+            else if (result.NeedsConfirm)
+                pin.Card.ShowStale("Not read: it would clear Excel's undo list.");
             else
                 pin.Card.ShowResult(pin.Expression, result, dates, step);
             Relayout();

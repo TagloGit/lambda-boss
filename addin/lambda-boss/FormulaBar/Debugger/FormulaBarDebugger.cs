@@ -92,6 +92,7 @@ internal sealed class FormulaBarDebugger
         {
             // The sheet's data may have changed since the counts: count again, using them meanwhile.
             State.MarkStale();
+            ForgetCountQuestion(); // it said to click; in the edit F9 is the yes
             if (_reopenOnEdit)
             {
                 // Closed when the last edit ended (docked): back on the cell now being edited.
@@ -490,7 +491,10 @@ internal sealed class FormulaBarDebugger
                 if (NeedsConfirm is not null)
                 {
                     _askedCount = move;
-                    _overlay.SetStatus(FormulaEvaluator.AskSentence);
+                    if (_overlay.IsEditing)
+                        _overlay.SetStatus(FormulaEvaluator.AskSentence);
+                    else
+                        _overlay.SetStatus(FormulaEvaluator.AskQuestion, ResultCard.GoAheadLink(() => AnswerQuestion(held: false)));
                     return;
                 }
 
@@ -517,7 +521,7 @@ internal sealed class FormulaBarDebugger
 
     /// <summary>The status line shows the question about counting.</summary>
     private bool IsAskingToCount =>
-        _askedCount is not null && NeedsConfirm is not null && _overlay.Status == FormulaEvaluator.AskSentence;
+        _askedCount is not null && NeedsConfirm is not null && _overlay.Status.StartsWith(FormulaEvaluator.AskQuestion, StringComparison.Ordinal);
 
     private void ForgetCountQuestion()
     {
