@@ -71,6 +71,7 @@ internal sealed class FormulaBarOverlay : Window
 
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
+    private static volatile bool _openingFlag;
     private static volatile bool _canTakeKeysFlag;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
@@ -315,8 +316,14 @@ internal sealed class FormulaBarOverlay : Window
 
     // ------------------------------------------------------------ any thread (for Excel's thread)
 
-    /// <summary>Any thread: the overlay is editing.</summary>
-    public static bool EditingAnyThread => _editingFlag;
+    /// <summary>Any thread: the overlay is editing, or about to (<see cref="Opening" />).</summary>
+    public static bool EditingAnyThread => _editingFlag || _openingFlag;
+
+    /// <summary>
+    ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. Keys typed
+    ///     until it has run are the overlay's already; else a fast typist's second key starts Excel's own edit.
+    /// </summary>
+    public static void Opening() => _openingFlag = true;
 
     /// <summary>Any thread: the cell being edited (pointing qualifies references against it).</summary>
     public static SourceCell? EditSourceAnyThread => _editSourceFlag;
@@ -348,6 +355,7 @@ internal sealed class FormulaBarOverlay : Window
         _keySheet.Close();
         _poll.Stop();
         _editingFlag = false;
+        _openingFlag = false;
         _canTakeKeysFlag = false;
         _editSourceFlag = null;
         Interlocked.Exchange(ref _handleFlag, 0);
@@ -404,7 +412,11 @@ internal sealed class FormulaBarOverlay : Window
     public bool BeginEdit(string? initialText, bool caretAtEnd)
     {
         if (Source is null)
+        {
+            _openingFlag = false;
             return false;
+        }
+
         if (!IsEditing)
         {
             IsEditing = true;
@@ -419,8 +431,13 @@ internal sealed class FormulaBarOverlay : Window
             EditStarted?.Invoke(this, EventArgs.Empty);
         }
 
+        _openingFlag = false;
         if (initialText is not null)
+        {
             Editor.Document.Text = initialText;
+            Editor.Document.UndoStack.ClearAll(); // Ctrl+Z mustn't bring the old formula back
+        }
+
         if (!IsVisible)
             ShowOverlay();
         Activate();
@@ -495,7 +512,7 @@ internal sealed class FormulaBarOverlay : Window
         switch (key)
         {
             case ForwardedKey.Text when !string.IsNullOrEmpty(text):
-                Editor.TextArea.Selection.ReplaceSelectionWithText(text!);
+                Editor.TextArea.PerformTextInput(text!);
                 break;
             case ForwardedKey.Backspace:
                 System.Windows.Documents.EditingCommands.Backspace.Execute(null, Editor.TextArea);

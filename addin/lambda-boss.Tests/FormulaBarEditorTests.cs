@@ -126,6 +126,15 @@ public class FormulaBarBracketTests
     {
         Assert.Null(BracketMatcher.At("=A1+B1", 3));
     }
+
+    [Fact]
+    public void Brackets_HaveTheirDepth_AlsoUnfinished()
+    {
+        int[] Depths(string f) => FormulaColoring.Classify(f).Where(x => x.Kind == FormulaSpanKind.Bracket).Select(x => x.Depth).ToArray();
+        Assert.Equal(new[] { 0, 1, 1, 1, 2, 2, 1, 0 }, Depths("=IF(AND(1),SUM((2)),3)"));
+        Assert.Equal(new[] { 0, 1 }, Depths("=IF(SUM(2"));
+        Assert.Equal(new[] { 0, 0, -1 }, Depths("=SUM(2))"));
+    }
 }
 
 public class FormulaBarPointingTests
