@@ -633,7 +633,7 @@ public static class UnnestEngine
                 var left = Operand(b.Left, s => s < LeftNeeds(b.Operator) || (b.Operator == "^" && s == Sign));
                 var right = Operand(b.Right, s => s < RightNeeds(b.Operator) || (b.Operator == "^" && s == Sign));
                 if (b.Operator == ":")
-                    return left + ":" + right;       // range — no spaces
+                    return left + b.OperatorToken!.Text + right; // range, trim dots included — no spaces
                 if (b.Operator == " ")
                     return left + " " + right;       // intersection — the space is the operator
                 return left + " " + b.Operator + " " + right;

@@ -437,7 +437,7 @@ public static class LetToLambdaBuilder
 
             var next = tokens[i + 1];
             var isCall = next.Type == FormulaTokenType.LParen && next.Lead.Length == 0;
-            var endsSheetRange = previous is { Type: FormulaTokenType.Operator, Text: ":" }
+            var endsSheetRange = previous is { IsRange: true }
                 && i >= 2 && tokens[i - 2].Type == FormulaTokenType.Name && tokens[i - 2].Text.Contains('!');
             var isOptionalParam = token.Text.StartsWith("[", StringComparison.Ordinal)
                 && token.Text.EndsWith("]", StringComparison.Ordinal)
