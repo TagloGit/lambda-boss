@@ -252,7 +252,7 @@ public partial class LambdaPopup
 
     private static Size PopupSize(LookLayout layout) => layout switch
     {
-        LookLayout.Form => new Size(680, 470),
+        LookLayout.Form or LookLayout.Script => new Size(680, 470),
         LookLayout.Panes => new Size(600, 600),
         LookLayout.Side => new Size(460, 700),
         _ => new Size(640, 480)
@@ -265,7 +265,7 @@ public partial class LambdaPopup
         foreach (var list in _classicRows.Keys)
             list.ItemTemplate = classic
                 ? _classicRows[list]
-                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + layout
+                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + (layout == LookLayout.Script ? LookLayout.Form : layout)
                     : (ReferenceEquals(list, LibraryList) ? "Lb.Library" : "Lb.Lambda")
                       + (layout is LookLayout.Minimal or LookLayout.Side ? ".Name" : ""));
 

@@ -18,7 +18,10 @@ public enum LookLayout
     Minimal,
 
     /// <summary>A tall panel down Excel's right-hand side, clear of the sheet.</summary>
-    Side
+    Side,
+
+    /// <summary>The formula is the form: its names are edited where they stand in it.</summary>
+    Script
 }
 
 /// <summary>Where a window opens.</summary>
@@ -55,8 +58,19 @@ internal sealed record LookOptions(
     LookPlace? Place,
     bool On,
     bool PreviewBelow = false,
-    Palette? Colouring = null)
+    Palette? Colouring = null,
+    string Preview = "own",
+    bool ShowValues = true)
 {
+    /// <summary>A dialog that can, shows the formula itself with its names as boxes, and no separate preview.</summary>
+    public bool InFormula => On && !Look.IsClassic
+        && (Preview == "formula" || (Preview != "below" && Look.Layout is LookLayout.Script or LookLayout.Side));
+
+    public static readonly IReadOnlyList<(string Id, string Label)> InputRows = new[]
+    {
+        ("value", "The value it holds now"), ("reference", "Its address, as in the formula")
+    };
+
     public static readonly IReadOnlyList<(string Id, string Label, double Scale)> TextSizes = new[]
     {
         ("small", "Small", 0.9), ("normal", "Normal", 1.0), ("large", "Large", 1.15), ("larger", "Larger", 1.3)
@@ -81,7 +95,8 @@ internal sealed record LookOptions(
 
     public static readonly IReadOnlyList<(string Id, string Label)> Previews = new[]
     {
-        ("own", "The look's own place"), ("below", "Always below the list")
+        ("own", "As the look has it"), ("below", "Below the list"),
+        ("formula", "No preview: names are edited in the formula")
     };
 
     public const string DefaultCodeFont = "Consolas";
@@ -116,7 +131,8 @@ internal sealed record LookOptions(
         return new LookOptions(look, dark,
             ScaleOf(TextSizes, settings.TextSize), ScaleOf(Densities, settings.Density),
             string.IsNullOrWhiteSpace(settings.CodeFont) ? DefaultCodeFont : settings.CodeFont.Trim(), place, true,
-            settings.FormulaPreview == "below", extra);
+            settings.FormulaPreview == "below", extra, settings.FormulaPreview,
+            settings.InputRows != "reference");
     }
 
     private static double ScaleOf(IReadOnlyList<(string Id, string Label, double Scale)> options, string? id)

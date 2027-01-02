@@ -243,9 +243,13 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string Look { get; set; } = "classic";
 
-    /// <summary>"own" (where the look puts it) or "below" (always under the list, in a narrower window).</summary>
+    /// <summary>"own" (where the look puts it), "below" (always under the list, in a narrower window) or "formula" (none: names are edited in the formula).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string FormulaPreview { get; set; } = "own";
+
+    /// <summary>What a gathered input shows beside its name: "value" (what the cell holds) or "reference".</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string InputRows { get; set; } = "value";
 
     /// <summary>The popup's commands before typing: "listed" (always the same), "recent" or "used" (most used first).</summary>
     [JsonConverter(typeof(LooseTextConverter))]

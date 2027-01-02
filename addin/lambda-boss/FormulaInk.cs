@@ -30,7 +30,8 @@ internal static class FormulaInk
     private static readonly Regex Reference = new(
         @"!|\[|^\$?[A-Za-z]{1,3}\$?[0-9]{1,7}$|^\$[A-Za-z]{1,3}$", RegexOptions.CultureInvariant);
 
-    public static IReadOnlyList<(string Text, InkKind Kind)> Split(string text)
+    /// <param name="names">Names given by the rest of the formula, when <paramref name="text" /> is a part of one.</param>
+    public static IReadOnlyList<(string Text, InkKind Kind)> Split(string text, IEnumerable<string>? names = null)
     {
         IReadOnlyList<FormulaToken> tokens;
         try
@@ -43,6 +44,8 @@ internal static class FormulaInk
         }
 
         var own = OwnNames(tokens);
+        if (names != null)
+            own.UnionWith(names);
         var pieces = new List<(string, InkKind)>();
         for (var i = 0; i < tokens.Count; i++)
         {

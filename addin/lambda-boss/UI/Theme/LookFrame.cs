@@ -119,6 +119,7 @@ internal sealed class LookFrame
         LookLayout.Form => new Size(720, 0),
         LookLayout.Panes => new Size(hasResult ? 1060 : 680, 0),
         LookLayout.Side => new Size(560, 0),
+        LookLayout.Script => new Size(640, 0),
         _ => new Size(680, 0)
     };
 
@@ -149,7 +150,7 @@ internal sealed class LookFrame
     private LookLayout Layout => LayoutOf(_fits);
 
     private static LookLayout LayoutOf(bool fits) =>
-        fits && Options.Look.Layout == LookLayout.Panes && (Options.PreviewBelow || SystemParameters.WorkArea.Width < 1280)
+        fits && Options.Look.Layout == LookLayout.Panes && (Options.PreviewBelow || Options.InFormula || SystemParameters.WorkArea.Width < 1280)
             ? LookLayout.Form
             : Options.Look.Layout;
 

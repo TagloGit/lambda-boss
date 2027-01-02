@@ -28,6 +28,7 @@ internal sealed record Look(
     {
         LookLayout.Minimal => LookPlace.Top,
         LookLayout.Side => LookPlace.Side,
+        LookLayout.Script => LookPlace.Cell,
         _ => LookPlace.Centre
     };
 }
@@ -108,6 +109,17 @@ internal static class Looks
             name: "#FFFFFF", hint: "#8FE3FF", selection: "#3A3400", hover: "#1E1E1E", edge: "#FFD60A"),
         new LookMetrics(Fluent, 13, 14, 16, 18, 22, 14, 20, 16, 14, 6, 10, 6, 10, 9, 22, 3, 0, true));
 
+    public static readonly Look Script = new(
+        "script", "Script", "The formula is the form: you edit its names where they stand, each with what its cell holds. Opens beside the cell.",
+        LookLayout.Script, "light",
+        Make(false, window: "#FBF8F1", surface: "#FFFDF8", field: "#FFFDF8", border: "#E4DCCB", fieldBorder: "#A89B80",
+            text: "#2B2620", muted: "#675D4D", accent: "#A33B1F", onAccent: "#FFFFFF", heading: "#675D4D",
+            name: "#7A3E9D", hint: "#5A6030", selection: "#F3E6D2", hover: "#F7F1E4", edge: "#A89B80"),
+        Make(true, window: "#1D1B18", surface: "#23211D", field: "#23211D", border: "#3B3730", fieldBorder: "#7D7462",
+            text: "#F0EBE1", muted: "#BDB4A3", accent: "#FF9F73", onAccent: "#2A1208", heading: "#BDB4A3",
+            name: "#D9B8FF", hint: "#C3CC94", selection: "#3D362B", hover: "#2B2823", edge: "#7D7462"),
+        new LookMetrics(Fluent, 12, 13, 14, 15, 18, 12, 16, 16, 12, 4, 8, 4, 6, 6, 18, 3, 3, false));
+
     /// <summary>More sets of colours, for any look but the classic one.</summary>
     public static readonly IReadOnlyList<(string Id, string Label, Palette Palette)> Extra = new[]
     {
@@ -131,7 +143,7 @@ internal static class Looks
             name: "#FFD9A0", hint: "#A6C8FF", selection: "#313C66", hover: "#242B47", edge: "#4D5A8A"))
     };
 
-    public static readonly IReadOnlyList<Look> All = new[] { Classic, Excel, Soft, Palette, Arena };
+    public static readonly IReadOnlyList<Look> All = new[] { Classic, Excel, Soft, Palette, Arena, Script };
 
     public static Look Find(string? id) =>
         All.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Classic;

@@ -56,6 +56,7 @@ internal sealed class LookSettings : StackPanel
         Choice(grid, "Code font", "look-code-font", CodeFonts.Where(installed.Contains).Select(f => (f, f)),
             s => s.CodeFont.Length == 0 ? LookOptions.DefaultCodeFont : s.CodeFont, (s, v) => s.CodeFont = v);
         Choice(grid, "Formula preview", "look-preview", LookOptions.Previews, s => s.FormulaPreview, (s, v) => s.FormulaPreview = v);
+        Choice(grid, "Gather's inputs show", "look-inputs", LookOptions.InputRows, s => s.InputRows, (s, v) => s.InputRows = v);
         Choice(grid, "Windows open", "look-place", LookOptions.Places, s => s.WindowPlace, (s, v) => s.WindowPlace = v);
 
         Choice(grid, "Popup commands", "look-command-order", CommandOrder.Choices, s => s.CommandOrder, (s, v) => s.CommandOrder = v);

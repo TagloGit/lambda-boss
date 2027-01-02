@@ -38,6 +38,11 @@ internal sealed class DialogParts
 
     public double ResultRoom(double usual) => Grows ? Math.Max(usual, 210 * Theme.Options.TextScale) : usual;
 
+    /// <summary>The list can show the formula itself, which leaves nothing for the result or the original to add.</summary>
+    public bool CanShowFormula { get; init; }
+
+    public bool InFormula => CanShowFormula && Theme.Options.InFormula;
+
     public FrameworkElement Footer { get; init; } = null!;
 
     /// <summary>The boxes round lists, which <see cref="LookLayout.Minimal" /> does without.</summary>
@@ -96,7 +101,7 @@ internal sealed class DialogLayout
     /// </summary>
     private void Balance()
     {
-        if (_stack == null || _parts.Result == null)
+        if (_stack == null || _parts.Result == null || _parts.InFormula)
             return;
         var width = Math.Max(100, _parts.Root.ActualWidth);
         double Needs(FrameworkElement e)
@@ -121,7 +126,7 @@ internal sealed class DialogLayout
         if (_layout == LookLayout.Classic || _parts.Edit.Parent is not Grid holder || holder == _parts.Root)
             return;
         holder.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = _stack == null ? 120 : 56;
-        if (_stack != null && _parts.Result != null)
+        if (_stack != null && _parts.Result != null && !_parts.InFormula)
             _stack.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
     }
 
@@ -165,7 +170,7 @@ internal sealed class DialogLayout
 
         switch (layout)
         {
-            case LookLayout.Form or LookLayout.Side or LookLayout.Minimal:
+            case LookLayout.Form or LookLayout.Side or LookLayout.Minimal or LookLayout.Script:
                 Form(root, minimal: layout == LookLayout.Minimal);
                 break;
             case LookLayout.Panes when _parts.Result != null:
@@ -217,7 +222,7 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto, 3);
         foreach (var (label, value, keep) in _parts.Context)
         {
-            if (minimal && !keep)
+            if ((minimal || _parts.InFormula) && !keep)
                 continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
@@ -230,11 +235,12 @@ internal sealed class DialogLayout
             root.Children.Add(value);
         }
 
-        Add(root, _parts.EditLabel, GridLength.Auto, 3);
+        if (!_parts.InFormula)
+            Add(root, _parts.EditLabel, GridLength.Auto, 3);
         Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)
             Add(root, e, GridLength.Auto, 3);
-        if (_parts.Result != null)
+        if (_parts.Result != null && !_parts.InFormula)
             Add(root, _parts.Result, Star(2), 3, _parts.ResultRoom(80));
     }
 

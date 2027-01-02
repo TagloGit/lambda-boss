@@ -115,7 +115,7 @@ internal sealed class FormulaView
     }
 
     /// <summary>Coloured pieces of <paramref name="text" />; a line that isn't a formula is a quiet note.</summary>
-    internal static IEnumerable<Inline> Runs(string text)
+    internal static IEnumerable<Inline> Runs(string text, IEnumerable<string>? names = null)
     {
         var pieces = new List<(string Text, InkKind Kind)>();
         // A note and a second formula can follow the first after a blank line: "Writes to D5: =FARE(B5)".
@@ -132,7 +132,7 @@ internal sealed class FormulaView
 
             if (formula > 0)
                 pieces.Add((part.Substring(0, formula), InkKind.Plain));
-            pieces.AddRange(FormulaInk.Split(part.Substring(formula)));
+            pieces.AddRange(FormulaInk.Split(part.Substring(formula), names));
         }
 
         foreach (var (words, kind) in pieces)

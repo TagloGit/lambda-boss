@@ -1,6 +1,7 @@
 <Window x:Class="LambdaBoss.UI.GatherWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:t="clr-namespace:LambdaBoss.UI.Theming"
         Title="Lambda Boss — Gather"
         Width="640" Height="540"
         WindowStyle="ToolWindow"
@@ -9,6 +10,59 @@
         ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <!-- A row as the line of the formula it is (the Script look, or chosen in Settings). The tick, the
+             kind and the name come in the same order as in the table, so the keys are the same. -->
+        <DataTemplate x:Key="FormulaRow">
+            <StackPanel>
+                <TextBlock x:Name="Lead" t:CodeLine.Of="{Binding Lead}" Margin="36,2,8,2" FontFamily="{DynamicResource Lb.CodeFont}"
+                           FontSize="{DynamicResource Lb.Size.Body}" />
+                <DockPanel x:Name="Line" Margin="8,0,8,0">
+                    <CheckBox DockPanel.Dock="Left" Width="28"
+                              IsChecked="{Binding Include, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              Visibility="{Binding IncludeCheckboxVisibility}"
+                              VerticalAlignment="Top" Margin="0,5,0,0" Cursor="Hand"
+                              ToolTip="Keep this name in the formula" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,4,0,0">
+                        <TextBlock Text="{Binding CellNote}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Note}"
+                                   Foreground="{Binding AddressBrush}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Margin="0,0,10,0" />
+                        <TextBlock Text="&#x26A0;" FontSize="{DynamicResource Lb.Size.Note}" Foreground="{DynamicResource Lb.Warning}"
+                                   VerticalAlignment="Center" Margin="0,0,8,0" Visibility="{Binding StraddleWarningVisibility}"
+                                   ToolTip="{Binding StraddleWarningText}" />
+                        <Grid Width="52">
+                            <ToggleButton Content="{Binding Role}" IsChecked="{Binding IsStep, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          Visibility="{Binding RoleToggleVisibility}" Padding="6,1" FontSize="{DynamicResource Lb.Size.Small}"
+                                          Background="Transparent" Foreground="{Binding RoleBrush}" BorderBrush="{DynamicResource Lb.Border}"
+                                          BorderThickness="1" Cursor="Hand" ToolTip="{Binding RoleToolTip}" />
+                            <TextBlock Text="{Binding Role}" FontSize="{DynamicResource Lb.Size.Small}" Foreground="{Binding RoleBrush}"
+                                       Visibility="{Binding RoleStaticVisibility}" TextAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                    <TextBox DockPanel.Dock="Left" Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{Binding IsNameReadOnly}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
+                             FontWeight="{DynamicResource Lb.Weight.Name}"
+                             Foreground="{Binding NameBrush}" Background="Transparent" BorderBrush="{Binding NameBorderBrush}"
+                             BorderThickness="0,0,0,1" Padding="3,3,3,2" Margin="{Binding NameIndent}" MinWidth="34" MaxWidth="260"
+                             VerticalAlignment="Top"
+                             GotFocus="NameTextBox_GotFocus" LostFocus="NameTextBox_LostFocus"
+                             PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
+                    <TextBlock t:CodeLine.Of="{Binding Code}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
+                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="130" VerticalAlignment="Top" Margin="0,3,0,3"
+                               ToolTip="{Binding Rhs}" />
+                </DockPanel>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Lead}" Value="{x:Null}">
+                    <Setter TargetName="Lead" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Include}" Value="False">
+                    <Setter TargetName="Line" Property="Opacity" Value="0.55" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
 
     <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
@@ -154,6 +208,7 @@
                     BorderThickness="1"
                     MaxHeight="200">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
                     <ItemsControl x:Name="BindingsList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -230,7 +285,7 @@
                                              LostFocus="NameTextBox_LostFocus"
                                              PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
                                     <TextBlock Grid.Column="4"
-                                               Text="{Binding RhsLine}"
+                                               Text="{Binding RhsShown}"
                                                FontFamily="{DynamicResource Lb.CodeFont}"
                                                FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding RhsBrush}"
@@ -254,6 +309,9 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <TextBlock x:Name="FormulaTail" Visibility="Collapsed" Margin="36,3,8,6" TextWrapping="Wrap"
+                               FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}" />
+                    </StackPanel>
                 </ScrollViewer>
             </Border>
         </DockPanel>
