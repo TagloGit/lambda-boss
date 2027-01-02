@@ -447,6 +447,8 @@ internal static class FormulaBarCommand
     {
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        if (!CellsSelected())
+            return false; // a shape or chart: F2 and = are about it
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         Post(o =>
@@ -645,9 +647,15 @@ internal static class FormulaBarCommand
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
         SelectIfMoved(cell, source);
-        // Excel answers F2 on a locked cell with a dialog: say it here instead.
-        if (!request.Unchanged && (bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
+        // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
+        if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
+            if (request.Unchanged)
+            {
+                WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving");
+                return;
+            }
+
             Post(o => o.CommitFailed($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard."));
             return;
         }
@@ -1076,6 +1084,11 @@ internal static class FormulaBarCommand
             dynamic app = _app!;
             selection = (object?)app.Selection;
             return selection is not null && IsRange(selection);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/selected", ex);
+            return true;
         }
         finally
         {
