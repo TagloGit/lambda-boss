@@ -156,7 +156,8 @@ internal sealed class DialogLayout
         if (_layout != LookLayout.Side || !_parts.InFormula)
             return;
         _parts.Root.UpdateLayout();
-        double width = _parts.Root.ActualWidth, most = SystemParameters.WorkArea.Height * 0.55;
+        // Less a scrollbar: one that shows for a moment would break a line that only just fits, and then stay.
+        double width = _parts.Root.ActualWidth - SystemParameters.VerticalScrollBarWidth - 4, most = SystemParameters.WorkArea.Height * 0.55;
         double Height(double size)
         {
             edit.LayoutTransform = new System.Windows.Media.ScaleTransform(size, size);
