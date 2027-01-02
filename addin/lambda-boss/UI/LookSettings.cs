@@ -127,6 +127,13 @@ internal sealed class LookSettings : StackPanel
         e.Handled = true;
     }
 
+    // The window's new frame can take the keyboard off the box that was changed, and Esc then does nothing.
+    private void KeepKeyboard(ComboBox box) => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+    {
+        if (Window.GetWindow(this) is { IsVisible: true, IsKeyboardFocusWithin: false })
+            box.Focus();
+    }));
+
     private void Change(Action<Settings> change)
     {
         if (_showing)
@@ -159,7 +166,12 @@ internal sealed class LookSettings : StackPanel
         box.SelectionChanged += (_, _) =>
         {
             if (box.SelectedIndex >= 0)
+            {
+                var had = !_showing && box.IsKeyboardFocusWithin;
                 Change(s => set(s, items[box.SelectedIndex].Id));
+                if (had)
+                    KeepKeyboard(box);
+            }
         };
         Grid.SetRow(box, row);
         Grid.SetColumn(box, 1);
