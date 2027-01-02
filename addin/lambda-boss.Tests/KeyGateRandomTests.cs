@@ -130,6 +130,9 @@ public class KeyGateRandomTests
         private bool _editing;
         private bool _committing;
         private bool _opening;
+
+        /// <summary>The overlay is editing for this one, and isn't done opening.</summary>
+        private Opening? _begun;
         private bool _leaveNext;
         private string? _onSheet;
         private bool _last;
@@ -435,6 +438,14 @@ public class KeyGateRandomTests
                 return;
             }
 
+            // The formula bar's own hook: with the overlay editing, a key in the grid goes there. It counts
+            // once it is in the formula; an overlay that no longer edits ignores it.
+            if (_running == Who.Excel && (_opening || _begun?.IsGivenUp == false))
+            {
+                Note($"  Excel sent {Show(key)} on to the overlay");
+                return;
+            }
+
             bool Is(ICollection<ushort> view, ushort a, ushort b) => view.Contains(a) || view.Contains(b);
             var typed = new Typed(e.Vk, Is(_state, LShift, RShift), Is(_state, LCtrl, RCtrl), _state.Contains(AltGr), _capsTaken);
             Note($"  {_running} got {Show(typed)}");
@@ -452,6 +463,13 @@ public class KeyGateRandomTests
 
         private void Act(Typed key)
         {
+            void ToExcel(Action release)
+            {
+                _leaveNext = true;
+                _gate.PutBack(Equal);
+                release();
+            }
+
             if (_editing && !_committing)
             {
                 if (key.Vk == Enter)
@@ -488,6 +506,7 @@ public class KeyGateRandomTests
                 if (_random.Next(8) == 0)
                     _overlayBusyUntil = Now + _random.Next(1500);
                 var opens = _random.Next(12) != 0;
+                var fails = _random.Next(25) == 0; // after it took the keyboard
                 var opening = new Opening(() => Now);
                 _expected = Who.Overlay;
                 _arrived.RemoveAt(_arrived.Count - 1); // counted once it's in one of the two
@@ -501,22 +520,53 @@ public class KeyGateRandomTests
                     }
 
                     Note("the overlay didn't open");
-                    _leaveNext = true;
+                    _gate.TurnBack();
                     Focus(Who.Excel);
-                    _gate.PutBack(Equal);
-                    release();
+                    if (!opening.TookKeyboard)
+                    {
+                        ToExcel(release);
+                        return;
+                    }
+
+                    var taken = false;
+                    _background.Enqueue(() => taken = true);
+                    _release = (() => taken && (!IsKeyWaiting || _looks >= 50), ToExcel, _gate.HoldNumber, null);
+                    _looks = 0;
                 }, _gate.HoldNumber, null);
                 _looks = 0;
                 _posts.Enqueue(() =>
                 {
                     if (!opening.Start())
                         return;
-                    if (!opening.Finish(opens))
-                        return;
-                    _arrived.Add(key);
-                    _editing = true;
-                    _committing = false;
-                    Focus(Who.Overlay);
+                    _begun = opening;
+                    Stuck();
+                    _posts.Enqueue(() =>
+                    {
+                        var focused = opens && opening.TakeKeyboard();
+                        if (focused)
+                            Focus(Who.Overlay);
+                        Stuck();
+                        _posts.Enqueue(() =>
+                        {
+                            _begun = null;
+                            if (focused && !fails)
+                            {
+                                opening.Opened();
+                                _arrived.Add(key);
+                                _editing = true;
+                                _committing = false;
+                                return;
+                            }
+
+                            opening.Fail();
+                        });
+                    });
+
+                    void Stuck()
+                    {
+                        if (_random.Next(40) == 0)
+                            _overlayBusyUntil = Now + _random.Next(6500);
+                    }
                 });
             }
             else if (!_editing && !key.Ctrl && key.Vk is not (Enter or Esc) && _arrived.Count >= _loose && _dropped.Count == 0 && !_last && !_awayInCommit)
@@ -702,10 +752,12 @@ public class KeyGateRandomTests
 
         private void Settle()
         {
-            while (Now < _busyUntil || Now < _overlayBusyUntil)
-                Step();
             for (var i = 0; i < (_lostAlt ? 30000 : 2000); i++)
+            {
                 Step();
+                if (Now < _busyUntil || Now < _overlayBusyUntil || _posts.Count > 0 || _begun is not null)
+                    i = 0; // not at rest yet
+            }
         }
 
         public string? Run()

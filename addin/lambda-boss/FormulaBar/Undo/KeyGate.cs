@@ -89,6 +89,13 @@ internal static class KeyGate
             Keeper.Hold();
     }
 
+    /// <summary>The same hold goes on, but the keyboard goes back from the overlay to Excel. Before it does.</summary>
+    public static void TurnBack()
+    {
+        using (Gate.Enter())
+            Keeper.TurnBack();
+    }
+
     /// <summary>The key that began this hold is to be played back too, before all others. Any thread.</summary>
     public static void PutBack(ushort vk)
     {

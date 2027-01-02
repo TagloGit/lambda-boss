@@ -161,6 +161,19 @@ internal sealed class GateKeeper
         HoldOn();
     }
 
+    /// <summary>
+    ///     The same hold goes on, but the keyboard goes back from the overlay to Excel: what Excel takes
+    ///     from now on was typed after what the overlay has taken.
+    /// </summary>
+    public void TurnBack()
+    {
+        if (_mode != Mode.Holding)
+            return;
+        _fromExcel = false;
+        _heldAgain.HandOver();
+        _held.HandOver();
+    }
+
     /// <summary>The key that began this hold is to be played back too, before all others.</summary>
     public void PutBack(ushort vk)
     {
@@ -210,7 +223,9 @@ internal sealed class GateKeeper
             return;
         if (_dropWhy is { } why)
             Drop(why);
-        else if (_releaseAsked && !IsPlayBackComing)
+        else if (_releaseAsked && IsPlayBackComing)
+            _world.LookAgainIn(SwitchLookMs);
+        else if (_releaseAsked)
             PlayBack();
     }
 

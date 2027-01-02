@@ -341,18 +341,28 @@ public class SheetEvaluatorTests
 
 public class OpeningTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void TheOverlaySaysWhetherItOpened(bool opens)
+    [Fact]
+    public void Opens()
     {
         var opening = new Opening(() => 0);
         Assert.False(opening.IsSettled);
         Assert.True(opening.Start());
+        Assert.True(opening.TakeKeyboard());
         Assert.False(opening.IsSettled);
-        Assert.Equal(opens, opening.Finish(opens));
+        opening.Opened();
         Assert.True(opening.IsSettled);
-        Assert.Equal(opens, opening.IsOpen);
+        Assert.True(opening.IsOpen);
+    }
+
+    [Fact]
+    public void Fails()
+    {
+        var opening = new Opening(() => 0);
+        Assert.True(opening.Start());
+        opening.Fail();
+        Assert.True(opening.IsSettled);
+        Assert.True(opening.IsGivenUp);
+        Assert.False(opening.IsOpen);
     }
 
     [Fact]
@@ -360,23 +370,52 @@ public class OpeningTests
     {
         var now = 0;
         var opening = new Opening(() => now);
-        now = Opening.StartMs + 1;
-        Assert.True(opening.IsSettled);
+        Look(opening, ref now, Opening.StartMs + 100);
+        Assert.True(opening.IsGivenUp);
         Assert.False(opening.Start());
         Assert.False(opening.IsOpen);
     }
 
     [Fact]
-    public void NotDoneInTime_ItHasToUndoWhatItDid()
+    public void NotReadyInTime_ItMayNotTakeTheKeyboard()
     {
         var now = 0;
         var opening = new Opening(() => now);
         Assert.True(opening.Start());
-        now = Opening.StartMs + 1;
+        Look(opening, ref now, Opening.StartMs + 100);
         Assert.False(opening.IsSettled);
-        now = Opening.FinishMs + 1;
-        Assert.True(opening.IsSettled);
-        Assert.False(opening.Finish(true));
-        Assert.False(opening.IsOpen);
+        Look(opening, ref now, Opening.FocusMs);
+        Assert.True(opening.IsGivenUp);
+        Assert.False(opening.TakeKeyboard());
+    }
+
+    [Fact]
+    public void WithTheKeyboard_ItIsntGivenUp()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        Assert.True(opening.TakeKeyboard());
+        Look(opening, ref now, Opening.FocusMs * 3);
+        Assert.False(opening.IsSettled);
+    }
+
+    [Fact]
+    public void ExcelBusy_DoesntCount()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        Look(opening, ref now, 100);
+        now += 20000;
+        Assert.False(opening.IsSettled);
+        Assert.True(opening.TakeKeyboard());
+    }
+
+    /// <summary>As Excel's timer does.</summary>
+    private static void Look(Opening opening, ref int now, int ms)
+    {
+        for (var i = 0; i < ms; i += 10, now += 10)
+            _ = opening.IsSettled;
     }
 }

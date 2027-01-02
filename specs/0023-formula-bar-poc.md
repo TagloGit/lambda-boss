@@ -254,9 +254,10 @@ taste decides, both ways exist behind an option.
   the test until it is fixed: Excel sometimes takes all waiting presses before the releases between them,
   so a letter typed after Shift came up can get Shift (seen at 5 to 12 ms a key).
   Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
-- **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not done within
-  5 s, or without the keyboard), the grid gets the keyboard, that key and then the rest, and Excel's own
-  edit takes over. An overlay that comes later than that takes nothing.
+- **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
+  for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
+  rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
+  comes later takes nothing (`Opening`).
 - **After a refused formula** the keys typed since Enter are given up only once both threads have
   taken theirs, so that a late one can't end in the formula that is still open.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
