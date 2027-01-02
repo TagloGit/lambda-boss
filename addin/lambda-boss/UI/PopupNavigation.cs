@@ -69,14 +69,15 @@ internal sealed class PopupNavigation
     public string Hint => !CommandsFirst
         ? LibrariesHint
         : Mode == PopupMode.Commands
-            ? CommandsHint
+            ? Theming.Theme.Options.On ? CommandsPinHint : CommandsHint
             : LibraryViewHint;
 
     public const string LibrariesHint = "↑↓ navigate · Enter load · Tab switch · Esc close";
     public const string CommandsHint = "Type to filter · ↑↓ navigate · Enter run · Esc close";
+    public const string CommandsPinHint = "Type to filter · ↑↓ navigate · Enter run · Ctrl+P pin · Esc close";
     public const string LibraryViewHint = "↑↓ navigate · Enter load · Tab switch · Esc commands";
 
     /// <summary>True when the status line shows one of the hints, not a note worth keeping.</summary>
     public static bool IsHint(string? text) =>
-        string.IsNullOrEmpty(text) || text == LibrariesHint || text == CommandsHint || text == LibraryViewHint;
+        string.IsNullOrEmpty(text) || text == LibrariesHint || text == CommandsHint || text == CommandsPinHint || text == LibraryViewHint;
 }

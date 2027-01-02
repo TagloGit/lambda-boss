@@ -6,6 +6,7 @@ using System.Windows.Input;
 using ExcelDna.Integration;
 
 using LambdaBoss.Commands;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.UI;
 
@@ -25,8 +26,17 @@ public partial class LambdaPopup
 
     public LambdaPopup()
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewTextInput += OnPreviewTextInput;
+        foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
+        {
+            _classicRows[list] = list.ItemTemplate;
+            list.SelectionChanged += (_, _) => ShowDetail();
+        }
+
+        LookFrame.Attach(this, "popup", PopupSize, Arrange);
         _allCommands = PopupCommands.InOrder(BuildCommandRegistry());
         CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, "");
     }
@@ -228,6 +238,109 @@ public partial class LambdaPopup
         StatusText.Text = note ?? _nav.Hint;
     }
 
+    // The mode bar and the library marks take their brushes from code, so they are set again.
+    private void OnThemeChanged()
+    {
+        ArrangeModeLabels();
+        ShowActiveLabel();
+        LibraryList.Items.Refresh();
+    }
+
+    // ------------------------------------------------------------ the looks (#584)
+
+    private readonly Dictionary<ListBox, DataTemplate> _classicRows = new();
+
+    private static Size PopupSize(LookLayout layout) => layout switch
+    {
+        LookLayout.Form or LookLayout.Script => new Size(680, 470),
+        LookLayout.Panes => new Size(600, 600),
+        LookLayout.Side => new Size(460, 700),
+        _ => new Size(640, 480)
+    };
+
+    /// <summary>The rows, the mode bar and the chosen row's description, as the look has them.</summary>
+    private void Arrange(LookLayout layout)
+    {
+        var classic = layout == LookLayout.Classic;
+        foreach (var list in _classicRows.Keys)
+            list.ItemTemplate = classic
+                ? _classicRows[list]
+                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + (layout == LookLayout.Script ? LookLayout.Form : layout)
+                    : (ReferenceEquals(list, LibraryList) ? "Lb.Library" : "Lb.Lambda")
+                      + (layout is LookLayout.Minimal or LookLayout.Side ? ".Name" : ""));
+
+        // No mode bar where the box itself says what you're looking at.
+        ModeBar.Visibility = layout == LookLayout.Minimal ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var list in _classicRows.Keys)
+            list.BorderThickness = new Thickness(layout is LookLayout.Minimal or LookLayout.Side ? 0 : 1);
+        StatusText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        DetailText.Visibility = layout is LookLayout.Minimal or LookLayout.Side ? Visibility.Visible : Visibility.Collapsed;
+        ShowDetail();
+    }
+
+    private void ShowDetail()
+    {
+        // Two lines kept whatever the text, so the list doesn't change height as you move.
+        DetailText.Height = Math.Ceiling(DetailText.FontSize * DetailText.FontFamily.LineSpacing) * 2 + 4;
+        DetailText.Text = ActiveList.SelectedItem switch
+        {
+            SlashCommand c => c.Description,
+            LibraryDisplayItem l => l.Description,
+            LambdaDisplayItem l => l.Description,
+            _ => ""
+        };
+        var empty = Theme.Options.On && !Theme.Options.Look.IsClassic
+                    && ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0
+                    // Not while the libraries are still loading, nor for a name Enter would still load.
+                    && (_mode == PopupMode.Commands
+                        || (_dataReady && ExactLibraryMatch.Find(_allLibraries, SearchBox.Text) == null));
+        EmptyText.Text = empty ? $"Nothing matches \u201c{SearchBox.Text}\u201d" : "";
+        EmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void NextLook()
+    {
+        var settings = Settings.Current;
+        settings.Look = Looks.After(Looks.Find(settings.Look)).Id;
+        settings.Save();
+        Theme.Refresh();
+        StatusText.Text = $"{Theme.Options.Look.Name}: {Theme.Options.Look.Purpose}";
+        // The window's new frame can take the keyboard with it.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => SearchBox.Focus()));
+    }
+
+    /// <summary>
+    ///     Alt+1 to Alt+9 run that row, with look and feel on. Not the number pad: Alt and its digits
+    ///     type a character by its code.
+    /// </summary>
+    private bool RunRow(KeyEventArgs e)
+    {
+        if (!Theme.Options.On || Keyboard.Modifiers != ModifierKeys.Alt)
+            return false;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : -1;
+        if (row < 0 || row >= ActiveList.Items.Count)
+            return false;
+        ActiveList.SelectedIndex = row;
+        if (_mode == PopupMode.Commands)
+            ExecuteSelectedCommand();
+        else
+            BeginLoad(fromSearchBox: false);
+        return true;
+    }
+
+    /// <summary>Typing after moving into the list goes on filtering, in the looks' popup only.</summary>
+    private void OnPreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (!Theme.Options.On || _prefixPromptActive || SearchBox.IsKeyboardFocused || string.IsNullOrEmpty(e.Text) || char.IsControl(e.Text[0]))
+            return;
+        SearchBox.Focus();
+        SearchBox.CaretIndex = SearchBox.Text.Length;
+        SearchBox.SelectedText = e.Text;
+        SearchBox.CaretIndex = SearchBox.Text.Length;
+        e.Handled = true;
+    }
+
     /// <summary>
     ///     Commands first in the mode bar when the popup opens on them, Libraries first otherwise.
     /// </summary>
@@ -243,8 +356,8 @@ public partial class LambdaPopup
                 ModeBar.Children.Add(new TextBlock
                 {
                     Text = "  ·  ",
-                    FontSize = 12,
-                    Foreground = BrushFromHex("#555555")
+                    FontSize = Theme.Size(ThemeKeys.SizeNote),
+                    Foreground = Theme.Brush(ThemeKeys.Faint)
                 });
             ModeBar.Children.Add(labels[i]);
         }
@@ -262,6 +375,12 @@ public partial class LambdaPopup
         if (_prefixPromptActive)
         {
             HandlePrefixKeyDown(e);
+            return;
+        }
+
+        if (RunRow(e) || TogglePin(e))
+        {
+            e.Handled = true;
             return;
         }
 
@@ -416,9 +535,7 @@ public partial class LambdaPopup
     {
         _nav.Set(newMode);
 
-        SetLabelActive(LibraryModeLabel, _mode == PopupMode.Library);
-        SetLabelActive(SearchModeLabel, _mode == PopupMode.Search);
-        SetLabelActive(CommandsModeLabel, _mode == PopupMode.Commands);
+        ShowActiveLabel();
 
         LibraryList.Visibility = _mode == PopupMode.Library ? Visibility.Visible : Visibility.Collapsed;
         LambdaList.Visibility = _mode == PopupMode.Search ? Visibility.Visible : Visibility.Collapsed;
@@ -432,19 +549,38 @@ public partial class LambdaPopup
         ApplyFilter(SearchBox.Text);
     }
 
+    private void ShowActiveLabel()
+    {
+        SetLabelActive(LibraryModeLabel, _mode == PopupMode.Library);
+        SetLabelActive(SearchModeLabel, _mode == PopupMode.Search);
+        SetLabelActive(CommandsModeLabel, _mode == PopupMode.Commands);
+        Ui.SetPlaceholder(SearchBox, _mode switch
+        {
+            PopupMode.Commands => "Run a command",
+            PopupMode.Library => "Pick a library, or search all LAMBDAs",
+            _ => "Search all LAMBDAs"
+        });
+    }
+
     private static void SetLabelActive(TextBlock label, bool active)
     {
         label.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
-        label.Foreground = BrushFromHex(active ? "#dcdcaa" : "#808080");
+        label.Foreground = Theme.Brush(active ? ThemeKeys.Heading : ThemeKeys.Muted);
     }
 
     private void ApplyFilter(string rawQuery)
     {
         if (_mode == PopupMode.Commands)
         {
-            CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            var found = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            if (Theme.Options.On)
+                found = rawQuery.TrimStart('/').Length > 0
+                    ? CommandOrder.MarkPins(found, Settings.Current.PinnedCommands)
+                    : CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, CommandUse.Read());
+            CommandsList.ItemsSource = found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
+            ShowDetail();
             return;
         }
 
@@ -497,6 +633,8 @@ public partial class LambdaPopup
             if (LambdaList.Items.Count > 0)
                 LambdaList.SelectedIndex = 0;
         }
+
+        ShowDetail();
     }
 
     private ListBox ActiveList => _mode switch
@@ -618,8 +756,37 @@ public partial class LambdaPopup
 
     private void ExecuteSelectedCommand()
     {
-        if (CommandsList.SelectedItem is SlashCommand cmd)
-            cmd.Invoke();
+        if (CommandsList.SelectedItem is not SlashCommand cmd)
+            return;
+        // Next look is pressed over and over to try them, which says nothing about what is used.
+        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
+            CommandUse.Add(cmd.Name);
+
+        cmd.Invoke();
+    }
+
+    /// <summary>Ctrl+P keeps the chosen command at the top of the list, or lets it go.</summary>
+    private bool TogglePin(KeyEventArgs e)
+    {
+        if (!Theme.Options.On || e.Key != Key.P || Keyboard.Modifiers != ModifierKeys.Control
+            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand chosen)
+            return false;
+        Settings.Current.PinnedCommands = CommandOrder.TogglePin(Settings.Current.PinnedCommands, chosen.Name);
+        Settings.Current.Save();
+        var inList = CommandsList.IsKeyboardFocusWithin;
+        ApplyFilter(SearchBox.Text);
+        CommandsList.SelectedItem = CommandsList.Items.OfType<SlashCommand>().FirstOrDefault(c => c.Name == chosen.Name);
+        CommandsList.ScrollIntoView(CommandsList.SelectedItem);
+        if (inList)
+        {
+            CommandsList.UpdateLayout();
+            (CommandsList.ItemContainerGenerator.ContainerFromItem(CommandsList.SelectedItem) as ListBoxItem)?.Focus();
+        }
+
+        StatusText.Text = Settings.Current.PinnedCommands.Split(';').Contains(chosen.Name)
+            ? $"{chosen.Name} is pinned to the top. Ctrl+P lets it go."
+            : $"{chosen.Name} is no longer pinned.";
+        return true;
     }
 
     private IReadOnlyList<SlashCommand> BuildCommandRegistry() => new[]
@@ -710,7 +877,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => NamesCommand.NameTheSelection());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+Shift+N"),
         new SlashCommand(
             PopupCommands.Rename,
             "Rename the name at hand: a name covering the cell, its LET names, the names it reads (Ctrl+Shift+R)",
@@ -719,7 +886,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.RenameAtHand());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+Shift+R"),
         new SlashCommand(
             PopupCommands.Names,
             "Every name in a list: type to filter, Enter renames, Alt+N opens Excel's Name Manager (Ctrl+F3)",
@@ -728,7 +895,7 @@ public partial class LambdaPopup
                 Hide();
                 ExcelAsyncUtil.QueueAsMacro(() => RenameCommand.ShowNames());
             },
-            () => Labs.IsOn(Labs.Names)),
+            () => Labs.IsOn(Labs.Names), "Ctrl+F3"),
         new SlashCommand(
             PopupCommands.NamesUndo,
             "Undo the add-in's last name change (a name defined, re-pointed, renamed or rewritten by the Name Box guard)",
@@ -766,16 +933,15 @@ public partial class LambdaPopup
                 Hide();
                 ShowLambdaPopupCommand.ShowSettings();
             }),
+        new SlashCommand(
+            PopupCommands.NextLook,
+            "Show Lambda Boss in the next look; press Enter again for the one after. Settings lists them all",
+            NextLook,
+            () => Labs.IsOn(Labs.LookAndFeel)),
     };
 
     internal static string MakeLoadedKey(string repoUrl, string libraryName) =>
         $"{repoUrl.TrimEnd('/').ToLowerInvariant()}|{libraryName.ToLowerInvariant()}";
-
-    private static System.Windows.Media.SolidColorBrush BrushFromHex(string hex)
-    {
-        var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
-        return new System.Windows.Media.SolidColorBrush(color);
-    }
 }
 
 /// <summary>
@@ -831,7 +997,7 @@ internal class LibraryDisplayItem
     public int Differ { get; init; }
     public int Total { get; init; }
 
-    public string LoadedBrush => Stale ? "#d7ba7d" : "#608b4e";
+    public System.Windows.Media.Brush LoadedBrush => Theme.Brush(Stale ? ThemeKeys.Warning : ThemeKeys.Success);
     public bool IsLocal => LocalSourceConfig != null;
     public string SourceIcon => IsLocal ? "\U0001F4C1" : "";
 }

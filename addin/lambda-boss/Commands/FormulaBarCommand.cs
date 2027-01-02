@@ -369,11 +369,17 @@ internal static partial class FormulaBarCommand
 
     private static void OnExcelMoved()
     {
-        if (_ownSelection || FormulaBarOverlay.EditingAnyThread)
+        if (_ownSelection || ExcelEditCommit.IsRunning)
             return;
         try
         {
             var hwnd = new IntPtr(_app!.Hwnd);
+            if (FormulaBarOverlay.EditingAnyThread)
+            {
+                Post(o => o.FollowMidEdit(hwnd));
+                return;
+            }
+
             Post(o => o.SetExcelWindow(hwnd));
             ReadActiveCell();
         }

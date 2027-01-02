@@ -38,6 +38,7 @@ internal sealed class FloatingPanel
     {
         if (_source is not null)
             return;
+        _at = (Away, Away, 0, 0);
         _source = new HwndSource(new HwndSourceParameters("LambdaBossHint", 10, 10)
         {
             ParentWindow = owner, // with WS_POPUP: its owner, so it stays above it and goes with it

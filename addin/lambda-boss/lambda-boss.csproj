@@ -13,6 +13,7 @@
   <ItemGroup>
     <Using Include="System.IO" />
     <InternalsVisibleTo Include="lambda-boss.Tests" />
+    <InternalsVisibleTo Include="lambda-boss.Gallery" />
   </ItemGroup>
 
   <ItemGroup>
