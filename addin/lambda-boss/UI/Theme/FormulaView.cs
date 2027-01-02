@@ -36,7 +36,7 @@ internal sealed class FormulaView
     {
         _box = box;
         _sizeKey = sizeKey;
-        _soon = new DebouncedAction(TimeSpan.FromMilliseconds(150), Write);
+        _soon = new DebouncedAction(TimeSpan.FromMilliseconds(80), Write);
         _view = new RichTextBox
         {
             IsReadOnly = true,

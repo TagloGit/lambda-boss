@@ -290,9 +290,24 @@ public class NameDefinitionRulesTests
     }
 
     [Fact]
-    public void Suggest_ANumberAbove_StopsTheSearch_ThenLeft()
+    public void Suggest_ANumberAboveACell_StopsTheSearch_ThenLeft()
     {
-        Assert.Equal("rowLabel", NameDefinitionRules.Suggest(Sel(new CellRect(4, 2, 10, 1), new object?[] { 3.0, "Above" }, "Row label")));
+        Assert.Equal("rowLabel", NameDefinitionRules.Suggest(Sel(new CellRect(4, 2, 1, 1), new object?[] { 3.0, "Above" }, "Row label")));
+    }
+
+    [Fact]
+    public void Suggest_Column_LooksPastAnExampleRow_AndNeverLeft()
+    {
+        Assert.Equal("pays", NameDefinitionRules.Suggest(Sel(new CellRect(8, 2, 20, 1), new object?[] { null, 3.0, null, "Pays" }, "herb")));
+        Assert.Null(NameDefinitionRules.Suggest(Sel(new CellRect(8, 2, 20, 1), new object?[] { null, 3.0 }, "herb")));
+    }
+
+    [Fact]
+    public void Suggest_Column_SelectedWithItsHeading_TakesIt()
+    {
+        var column = Sel(new CellRect(4, 2, 20, 1), new object?[] { "Level 2" }, "herb");
+        Assert.Equal("pays", NameDefinitionRules.Suggest(column with { Inside = new object?[] { "Pays", null, 12.0 } }));
+        Assert.Equal("level_2", NameDefinitionRules.Suggest(column with { Inside = new object?[] { "fern", "moss" } }));
     }
 
     [Fact]

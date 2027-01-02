@@ -51,7 +51,9 @@ internal static class NameDefinitionRules
     /// <summary>
     ///     A name for the selection: the Table column's name; else the label above (a column or a
     ///     single cell) or to the left (a row), the other one next, by Gather's rules (spec 0019:
-    ///     the nearest non-empty cell up to three above, text only; a number stops the search) and
+    ///     the nearest non-empty cell up to three above, text only; a number stops the search). A
+    ///     column of several cells is named by its heading only: the one selected with it, or the one
+    ///     above it past a blank row or an example's numbers; what is to its left is another column. Then
     ///     <see cref="LetNameSanitizer" />. A label that makes an unusable name (<c>Q1</c>, <c>Sum</c>)
     ///     gets a trailing <c>_</c>. Null when there's no label.
     /// </summary>
@@ -68,7 +70,9 @@ internal static class NameDefinitionRules
         if (name is null)
         {
             var rowWise = r.Rows == 1 && r.Columns > 1;
-            name = rowWise ? FromLeft(s) ?? FromAbove(s) : FromAbove(s) ?? FromLeft(s);
+            name = rowWise ? FromLeft(s) ?? FromAbove(s)
+                : r.Rows > 1 && r.Columns == 1 ? FromHeading(s) ?? FromAbove(s, past: true)
+                : FromAbove(s) ?? FromLeft(s);
         }
 
         if (name is null)
@@ -79,17 +83,25 @@ internal static class NameDefinitionRules
         return isUsable(patched) ? patched : null;
     }
 
-    private static string? FromAbove(NameSelection s)
+    /// <param name="past">Look past numbers, and a little further.</param>
+    private static string? FromAbove(NameSelection s, bool past = false)
     {
-        foreach (var v in s.Above.Take(3))
+        foreach (var v in s.Above.Take(past ? 6 : 3))
         {
-            if (v is null || v is string { Length: 0 })
+            if (v is null || v is string { Length: 0 } || (past && v is not string))
                 continue;
             return v is string text ? LetNameSanitizer.Sanitize(text) : null;
         }
 
         return null;
     }
+
+    // Selected with its heading: text on top, and the first value under it isn't text.
+    private static string? FromHeading(NameSelection s) =>
+        s.Inside.FirstOrDefault() is string { Length: > 0 } text
+        && s.Inside.Skip(1).FirstOrDefault(v => v is not (null or "")) is { } next and not string
+            ? LetNameSanitizer.Sanitize(text)
+            : null;
 
     private static string? FromLeft(NameSelection s) =>
         s.Left is string text ? LetNameSanitizer.Sanitize(text) : null;

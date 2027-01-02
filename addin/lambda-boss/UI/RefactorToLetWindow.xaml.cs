@@ -136,8 +136,16 @@ public partial class RefactorToLetWindow
         var rows = Theme.Options.InFormula ? (DataTemplate)Resources["FormulaRow"] : _tableRow;
         if (!ReferenceEquals(InputsList.ItemTemplate, rows))
             InputsList.ItemTemplate = rows;
+        PromotablesBorder.MaxHeight = IsLow ? 92 : 160;
         ShowFormulaRows();
     }
+
+    /// <summary>
+    ///     A low screen, as at 150% on a laptop, in a look that lists one thing under the other: the
+    ///     names and the preview need the room, and the preview has the steps in it.
+    /// </summary>
+    private static bool IsLow => Theme.Options is { On: true, Look.IsClassic: false }
+                                 && SystemParameters.WorkArea.Height < 700 * Theme.Options.TextScale;
 
     /// <summary>
     ///     With names edited in the formula: each input's line in colour, and the rest of the LET under
@@ -153,7 +161,7 @@ public partial class RefactorToLetWindow
         FormulaHead.Visibility = FormulaTail.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         // The steps are lines of the formula then.
         CalcBindingsHeader.Visibility = CalcBindingsBorder.Visibility =
-            !on && _calcRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            !on && !IsLow && _calcRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!on)
             return;
         var kept = _rows.Where(r => r.Include).ToList();

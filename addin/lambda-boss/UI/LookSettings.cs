@@ -127,7 +127,7 @@ internal sealed class LookSettings : StackPanel
     {
         var grid = new Grid { Margin = margin };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "Labels" });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 250 });
         return grid;
     }
 
@@ -204,8 +204,6 @@ internal sealed class LookSettings : StackPanel
         var box = new ComboBox
         {
             ItemsSource = items.Select(i => i.Label).ToList(),
-            MinWidth = 220,
-            HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 3, 0, 3)
         };
         AutomationProperties.SetAutomationId(box, id);

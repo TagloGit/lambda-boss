@@ -134,7 +134,9 @@ below isn't in the name."
 
 **How it's built.** OnKey command (Ready mode only; a selection is a Ready-mode thing). Reads
 `Selection`, `Range.SpillParent` / `SpillingToRange` on the anchor (the probe spec 0010 proved),
-`Range.ListObject` and its `ListColumns(i).DataBodyRange` for Tables. The label comes from
+`Range.ListObject` and its `ListColumns(i).DataBodyRange` for Tables. A column of several cells
+takes its heading, whether selected with it or up to six rows above it past blanks and numbers, and never
+the cell to its left. The label comes from
 Gather's naming ladder (`GatherNameValidator`, `LetNameSanitizer`). Writes with
 `Workbook.Names.Add(Name, RefersTo)` (or `Worksheet.Names.Add` for sheet scope). The box is a
 borderless WPF window on the popup's thread, placed by `WindowPositioner` at the cell.
