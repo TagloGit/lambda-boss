@@ -206,9 +206,10 @@ public partial class GatherWindow
         if (_gatherNext)
         {
             LambdaNamePanel.Visibility = Visibility.Visible;
-            ArrangeHints(Theme.Options.Look.Layout);
             Loaded += (_, _) => LambdaNameBox.Focus();
         }
+
+        ArrangeHints(Theme.Options.Look.Layout);
     }
 
     /// <summary>
