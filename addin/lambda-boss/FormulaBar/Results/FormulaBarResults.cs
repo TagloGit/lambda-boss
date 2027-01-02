@@ -41,7 +41,6 @@ internal sealed record StepAt(FoldContext? Context, string? Label, EvalResult? R
 /// </summary>
 internal sealed class FormulaBarResults
 {
-    private const double ScrollMaxHeight = 300;
     private const int SideKeeps = 8;
     private const string GoneMessage = "Expression no longer in the formula.";
 
@@ -1102,7 +1101,10 @@ internal sealed class FormulaBarResults
                 _window = new ResultWindow(_host);
             else
                 _overlay.ExtrasPanel.Children.Insert(0, _host);
-            _scroll.MaxHeight = place == "side" ? double.PositiveInfinity : ScrollMaxHeight;
+            if (place == "side")
+                _scroll.MaxHeight = double.PositiveInfinity;
+            else
+                _scroll.Paint(FrameworkElement.MaxHeightProperty, nameof(FormulaBarTheme.CardsHeight));
         }
 
         var any = place != "line" && _cards.Children.Count > 0;
