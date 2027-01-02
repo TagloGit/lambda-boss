@@ -38,6 +38,9 @@ internal sealed class KeyTurns
             _turns[_turns.Count - 2] = (last.Excel, last.From, now);
     }
 
+    /// <summary>Later than every turn of ours, now or to come.</summary>
+    private const int Any = int.MaxValue - 1;
+
     public void Loose(int from) => _looseFrom ??= from;
 
     public Typed Of(bool excel, int after, int taken)
@@ -54,14 +57,14 @@ internal sealed class KeyTurns
 
         if (_looseFrom is { } loose && taken - loose >= 0)
         {
-            last = _turns.Count;
+            last = Any;
             if (after - loose > 0)
                 first = last;
         }
 
-        return last < 0 || first > last ? new Typed(excel, 0, _turns.Count, after, taken) : new Typed(excel, first, last, after, taken);
+        return last < 0 || first == int.MaxValue ? new Typed(excel, 0, Any, after, taken) : new Typed(excel, first, last, after, taken);
     }
 
     /// <summary>The first was surely typed before the second.</summary>
-    public static bool IsBefore(Typed a, Typed b) => a.Excel == b.Excel ? a.Taken - b.Taken <= 0 : a.LastTurn < b.FirstTurn || a.Taken - b.After < 0;
+    public static bool IsBefore(Typed a, Typed b) => a.Excel == b.Excel ? a.Taken - b.Taken <= 0 : (a.LastTurn < b.FirstTurn && b.Taken - a.After >= 0) || a.Taken - b.After < 0;
 }

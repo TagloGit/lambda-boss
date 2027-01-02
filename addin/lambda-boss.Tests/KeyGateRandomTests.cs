@@ -67,7 +67,7 @@ public partial class KeyGateRandomTests
     [Fact]
     public void TypingInTheOtherWorkbook_GoesIntoTheOpenFormula()
     {
-        const int known = 159;
+        const int known = 112;
         var faults = Enumerable.Range(1, 6000).Select(seed => new Typing(seed, toGrid: true).Run()).Where(f => f is not null).ToList();
         Assert.DoesNotContain(faults, f => f!.Contains("was left to Excel"));
         Assert.True(faults.Count <= known, $"{faults.Count} of 6000 went wrong, {known} known");
@@ -110,7 +110,7 @@ public partial class KeyGateRandomTests
 
         var pulledBack = faults.RemoveAll(f => f.fault!.Contains(PulledBack));
         Assert.True(pulledBack <= KnownPulledBack, $"{pulledBack} of 6000 times the user was pulled back to the formula's workbook, {KnownPulledBack} known");
-        var untold = faults.RemoveAll(f => f.fault!.Contains(GateKeeper.OrderUnknown) && f.fault.StartsWith("DROPPED"));
+        var untold = faults.RemoveAll(f => f.fault!.Split('\n')[0].Contains(GateKeeper.OrderUnknown));
         Assert.True(untold <= KnownUntold, $"{untold} of 6000 times keys were lost for their order, {KnownUntold} known");
         Assert.True(faults.Count <= allowed, $"{faults.Count} of 6000 typings went wrong, {allowed} known, first:\n"
                                              + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
@@ -416,6 +416,50 @@ public partial class KeyGateRandomTests
             gate.LookAgain();
         Assert.True(world.Sent.Any(k => k.Vk == '7') == (leadsTo == wentTo), $"sent {world.Sent.Count}, lost {world.LostKeys}");
         Assert.True(world.Gone.Count == (leadsTo == wentTo ? 0 : typedIn == 0 ? 2 : 1), $"dropped {world.Gone.Count}");
+    }
+
+    /// <summary>
+    ///     X in the editor, then Y on the sheet: after a change of window it was typed second, though Excel's keys
+    ///     otherwise come first. Lost, not played back as YX.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // to another program and back
+    public void AKeyInTheWrongPlace_IsLost(bool away)
+    {
+        var world = new StillWorld { OnExcelThread = true };
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        var hold = gate.HoldNumber;
+        world.Now = 1100;
+        world.OnExcelThread = false;
+        gate.Takes(new KeyStroke('X', false), ours: false);
+        world.OnExcelThread = true;
+        world.Now = 1200;
+        if (away)
+        {
+            world.Front = FrontWindow.Other;
+            gate.LookAgain();
+            world.Now = 1250;
+            world.Front = FrontWindow.Ours;
+            gate.LookAgain();
+        }
+        else
+        {
+            world.WindowSince = 1200;
+        }
+
+        world.Now = 1300;
+        Assert.True(gate.Takes(new KeyStroke('Y', false), ours: false), "not left to the program");
+        gate.Release(hold);
+        for (var i = 0; i < 20; i++)
+        {
+            world.Now += 50;
+            gate.LookAgain();
+        }
+
+        Assert.DoesNotContain(world.Sent, k => !k.Up);
+        Assert.Equal(2, world.LostKeys);
     }
 
     private sealed class StillWorld : IKeyWorld

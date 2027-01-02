@@ -58,4 +58,17 @@ public class KeyTurnsTests
         turns.Loose(50);
         Assert.True(KeyTurns.IsBefore(turns.Of(excel: true, 0, 200), turns.Of(excel: true, 0, 300)));
     }
+
+    /// <summary>Both from after the user's change of window: our next move says nothing of them.</summary>
+    [Fact]
+    public void AfterAChangeOfWindow_AMoveOfOursOrdersNothing()
+    {
+        var turns = Opening(arrived: true);
+        turns.Loose(200);
+        var excel = turns.Of(excel: true, after: 205, taken: 300);
+        turns.Move(toExcel: true, 400);
+        var overlay = turns.Of(excel: false, after: 210, taken: 500);
+        Assert.False(KeyTurns.IsBefore(excel, overlay));
+        Assert.False(KeyTurns.IsBefore(overlay, excel));
+    }
 }

@@ -1116,7 +1116,7 @@ internal sealed class GateKeeper
         // Kept ones of the other thread: as HeldKeys puts them.
         var isTold = true;
         for (var i = 0; i < _told.Count && isTold; i++)
-            isTold = _told[i].Excel == key.Excel || KeyTurns.IsBefore(_told[i], key) || (isFirst && i >= _toldPlayed && KeyTurns.IsBefore(key, _told[i]));
+            isTold = _told[i].Excel == key.Excel || (isFirst && i >= _toldPlayed ? KeyTurns.IsBefore(key, _told[i]) : KeyTurns.IsBefore(_told[i], key));
         _told.Add(key);
         return isTold;
     }
