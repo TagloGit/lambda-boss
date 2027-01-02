@@ -479,7 +479,7 @@ internal sealed class FormulaBarAssist
         // except the Tab that is completing the word right now.
         if (_tabCompletes)
             _list.Close();
-        else
+        else if (list) // with only the hint it would also stop the pause that a quick Tab completes in
             CloseList();
         if (tip && !_surface.Place(_tip.Panel, _tipCall?.NameStart ?? 0, null, 0, message))
         {
