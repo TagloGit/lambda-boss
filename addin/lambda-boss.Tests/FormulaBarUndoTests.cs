@@ -249,16 +249,16 @@ public class CloseHoldTests
     [InlineData(true, true, true, false)] // Windows is shutting down
     [InlineData(true, false, false, false)] // another workbook's, or nothing on its way
     public void HeldOnlyForTheUsersOwnFormula(bool usersOwn, bool endsSession, bool goingIn, bool held) =>
-        Assert.Equal(held, new CloseHold().Holds(usersOwn, endsSession, goingIn, 0));
+        Assert.Equal(held, new CloseHold().Holds(usersOwn, endsSession, goingIn, 0, 0));
 
     [Fact]
     public void ClosingAgain_IsHeldUntilTheFormulaIsIn()
     {
         var hold = new CloseHold();
-        Assert.True(hold.Holds(true, false, true, 0));
-        Assert.True(hold.Holds(true, false, true, 200));
+        Assert.True(hold.Holds(true, false, true, 0, 0));
+        Assert.True(hold.Holds(true, false, true, 0, 200));
         Assert.True(hold.End());
-        Assert.False(hold.Holds(true, false, false, 300));
+        Assert.False(hold.Holds(true, false, false, 0, 300));
         Assert.False(hold.End());
     }
 
@@ -266,8 +266,8 @@ public class CloseHoldTests
     public void ACommitThatHangs_DoesntKeepExcelOpen()
     {
         var hold = new CloseHold();
-        Assert.True(hold.Holds(true, false, true, int.MaxValue - 100)); // the clock turns over
-        Assert.False(hold.Holds(true, false, true, unchecked(int.MaxValue - 100 + CloseHold.LongestMs)));
+        Assert.True(hold.Holds(true, false, true, int.MaxValue - 200, int.MaxValue - 100)); // the clock turns over
+        Assert.False(hold.Holds(true, false, true, int.MaxValue - 200, unchecked(int.MaxValue - 100 + CloseHold.LongestMs)));
     }
 
     [Theory]
@@ -317,11 +317,21 @@ public class CloseHoldTests
     }
 
     [Fact]
+    public void HeldBeforeThisEnter_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, -5000, 0)); // a first edit that opened slowly, no Enter yet
+        Assert.True(hold.Holds(true, false, true, 8000, 8010));
+        Assert.True(hold.Holds(true, false, true, 8000, 12000));
+        Assert.False(hold.Holds(true, false, true, 8000, 14000));
+    }
+
+    [Fact]
     public void AnOldHold_DoesntCountForTheNextFormula()
     {
         var hold = new CloseHold();
-        Assert.True(hold.Holds(true, false, true, 0));
-        Assert.True(hold.Holds(true, false, true, 60000));
+        Assert.True(hold.Holds(true, false, true, 0, 0));
+        Assert.True(hold.Holds(true, false, true, 0, 60000));
     }
 }
 

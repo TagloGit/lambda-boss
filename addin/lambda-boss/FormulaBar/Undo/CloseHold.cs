@@ -20,12 +20,13 @@ internal sealed class CloseHold
     /// <param name="usersOwn">The user closes it. What a macro or an add-in closes has to close.</param>
     /// <param name="endsSession">Windows is shutting down: nothing may hold that up.</param>
     /// <param name="goingIn">A formula of this workbook was entered, and isn't in its cell yet.</param>
-    public bool Holds(bool usersOwn, bool endsSession, bool goingIn, int now)
+    /// <param name="enteredAt">When Enter was last pressed: a close called off before that was about something else.</param>
+    public bool Holds(bool usersOwn, bool endsSession, bool goingIn, int enteredAt, int now)
     {
         if (!usersOwn || endsSession || !goingIn)
             return false;
-        if (_since is not { } since || unchecked(now - since) > 3 * LongestMs)
-            _since = since = now; // the one before came to nothing
+        if (_since is not { } since || unchecked(enteredAt - since) > 0 || unchecked(now - since) > 3 * LongestMs)
+            _since = since = now;
         return unchecked(now - since) < LongestMs;
     }
 

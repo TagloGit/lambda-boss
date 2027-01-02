@@ -83,7 +83,7 @@ internal static class FormulaBarMouseHook
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
                 KeyGate.NoteClick();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmNcLButtonDown or WmNcLButtonUp)
-                KeyGate.NoteUserActs();
+                KeyGate.NoteMouse();
             if (code == 0 && _handler is { } handler)
             {
                 var keeping = KeyGate.IsKeeping;

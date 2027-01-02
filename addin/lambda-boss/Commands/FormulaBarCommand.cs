@@ -421,11 +421,12 @@ internal static partial class FormulaBarCommand
         try
         {
             var goingIn = FormulaBarOverlay.GoingInAnyThread || KeyGate.IsTypingOnItsWay;
-            var typed = FormulaBarOverlay.HasTypedAnyThread && !FormulaBarOverlay.CommittingAnyThread;
+            var typed = !FormulaBarOverlay.CommittingAnyThread
+                        && (FormulaBarOverlay.HasTypedAnyThread || (FormulaBarOverlay.EditingAnyThread && KeyGate.IsOverlayAtKey));
             if (!goingIn && !typed)
                 return false;
-            // No edit yet: the keys kept are for the cell in front.
-            var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? ActiveSource()?.Workbook;
+            // No edit yet: the keys kept are for the cell in front. Never ask for it while Excel is editing.
+            var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? (FormulaBarKeyHook.IsExcelReady() ? ActiveSource()?.Workbook : null);
             if (book != wb.Name)
                 return false;
             var (usersOwn, endsSession, now) = (KeyGate.CanUserHaveClosedSince(FormulaBarOverlay.BeganAtAnyThread), FormulaBarNative.IsSessionEnding, Environment.TickCount);
@@ -438,7 +439,8 @@ internal static partial class FormulaBarCommand
                 return true;
             }
 
-            if (!CloseHold.Holds(usersOwn, endsSession, goingIn, now))
+            var (entered, enter) = (FormulaBarOverlay.EnteredAtAnyThread, KeyGate.EnterAt);
+            if (!CloseHold.Holds(usersOwn, endsSession, goingIn, unchecked(enter - entered) > 0 ? enter : entered, now))
                 return false;
             Logger.Info("FormulaBar: the workbook was closed before the formula was in: it stays open");
             Post(o => o.Tell("What you typed isn't in its cell yet, so the workbook stays open. Close it again once it is."));

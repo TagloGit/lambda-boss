@@ -110,6 +110,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _typedFlag;
     private static volatile int _typedAt;
     private static volatile int _beganAt;
+    private static volatile int _enteredAt;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -522,6 +523,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: when the last edit began, with the key that asked for it.</summary>
     public static int BeganAtAnyThread => _beganAt;
+
+    /// <summary>Any thread: when a formula was last on its way to the cell.</summary>
+    public static int EnteredAtAnyThread => _enteredAt;
 
     /// <summary>Any thread: when it last changed.</summary>
     public static int TypedAtAnyThread => _typedAt;
@@ -968,6 +972,7 @@ internal sealed class FormulaBarOverlay : Window
             text = filtered.Replace("\r\n", "\n").Replace('\r', '\n');
         }
 
+        _enteredAt = Environment.TickCount;
         _isInFlag = false;
         _committing = true;
         _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
@@ -1192,13 +1197,19 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>An option, or Lambda Boss's look (raised on any thread, which doesn't wait).</summary>
     private void OnOptionsChanged() => Dispatcher.BeginInvoke(new Action(ApplyOptions));
 
-    /// <summary>Alt+F4 in the bar is for Excel. Before, it closed the overlay alone, and the text with it.</summary>
+    /// <summary>
+    ///     Alt+F4 in the bar is for Excel, and the floating bar's own X docks it again. Before, both closed the
+    ///     overlay for good, and the text with it.
+    /// </summary>
     private IntPtr OnSystemClose(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (message == FormulaBarNative.WmSysCommand && (wParam.ToInt64() & 0xFFF0) == FormulaBarNative.ScClose)
         {
             handled = true;
-            FormulaBarNative.PostMessage(_xlMain, message, wParam, IntPtr.Zero);
+            if (IsFloating && !KeyGate.IsDown(CommitKeys.VkMenu))
+                ToggleFloating();
+            else if (_xlMain != IntPtr.Zero && FormulaBarNative.IsWindowEnabled(_xlMain)) // not past a dialog
+                FormulaBarNative.PostMessage(_xlMain, message, wParam, IntPtr.Zero);
         }
 
         return IntPtr.Zero;
@@ -1356,7 +1367,7 @@ internal sealed class FormulaBarOverlay : Window
         Editor.TextArea.TextView.InvalidateLayer(_brackets.Layer);
     }
 
-    private void NoteTyped() => _typedFlag = IsEditing && Editor.Text is var text && text != _shownText && text.Trim() is not ("" or "=");
+    private void NoteTyped() => _typedFlag = IsEditing && Editor.Text is var text && text != _shownText && text.Trim() != "=";
 
     private void UpdateFlags()
     {

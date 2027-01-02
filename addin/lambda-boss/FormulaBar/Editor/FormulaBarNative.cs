@@ -136,6 +136,9 @@ internal static class FormulaBarNative
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowEnabled(IntPtr hwnd);
+
     public const int SwHide = 0;
     private const int GwlpHwndParent = -8;
 
