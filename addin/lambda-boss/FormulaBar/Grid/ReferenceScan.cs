@@ -243,6 +243,25 @@ internal static class CellNames
         return (int.Parse(digits), ColumnNumber(letters));
     }
 
+    /// <summary>The cells of an A1 reference (not a spill or a name).</summary>
+    public static CellBox Box(SheetRef r)
+    {
+        var ends = r.Address.Replace(".", "").Split(':'); // A1:.B9 is drawn as all of A1:B9
+        var (first, last) = (ends[0], ends[^1]);
+        switch (r.Kind)
+        {
+            case SheetRefKind.Columns:
+                var (a, b) = (ColumnNumber(first.Replace("$", "")), ColumnNumber(last.Replace("$", "")));
+                return new CellBox(1, Math.Min(a, b), EnterSteps.SheetRows, Math.Max(a, b));
+            case SheetRefKind.Rows:
+                var (c, d) = (int.Parse(first.Replace("$", "")), int.Parse(last.Replace("$", "")));
+                return new CellBox(Math.Min(c, d), 1, Math.Max(c, d), EnterSteps.SheetColumns);
+            default:
+                var (from, to) = (Parse(first), Parse(last));
+                return new CellBox(Math.Min(from.Row, to.Row), Math.Min(from.Column, to.Column), Math.Max(from.Row, to.Row), Math.Max(from.Column, to.Column));
+        }
+    }
+
     /// <summary>A block as Excel writes it: <c>B2</c>, <c>B2:C5</c>, whole columns <c>B:C</c>, whole rows <c>2:5</c>.</summary>
     public static string Address(CellBox box, bool absolute)
     {

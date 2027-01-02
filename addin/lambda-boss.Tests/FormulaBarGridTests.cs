@@ -159,6 +159,68 @@ public class HeaderStripTests
         Assert.Equal(outline, HeaderStrip.IsOutline(before, from, lastRow, unit));
 }
 
+public class RangeSpanTests
+{
+    // Plain text shows as no span: "-" is a span without a range's colour.
+    [Theory]
+    [InlineData("=SUM(A1:B2,Sheet2!C3,A1:B2)", "- - - 0 - - 0 -")]
+    [InlineData("=D4#+x", "- 0 - -")]
+    public void Puts_the_ranges_colours_over_the_syntax(string text, string expected)
+    {
+        var ranges = RangeColours.Assign(text, r => r.Prefix.Length == 0 && r.Kind != SheetRefKind.Named, 7);
+        var spans = RangeColours.Over(FormulaColoring.Classify(text), ranges);
+        Assert.Equal(expected, string.Join(" ", spans.Select(s => s.Range < 0 ? "-" : s.Range.ToString())));
+        Assert.Equal(spans.OrderBy(s => s.Start), spans);
+    }
+}
+
+public class OutlineGeometryTests
+{
+    private static PixelRect Place(int pane, CellBox b) => new(b.Left * 10, b.Top * 10, b.Columns * 10, b.Rows * 10);
+
+    [Fact]
+    public void Cuts_a_whole_column_off_where_the_pane_ends()
+    {
+        var panes = new[] { new PaneView(new CellBox(5, 1, 9, 8), new PixelRect(10, 50, 80, 45)) };
+        var piece = Assert.Single(OutlineGeometry.Pieces(new CellBox(1, 2, 1048576, 2), panes, Place));
+        Assert.Equal(new RangePiece(new PixelRect(20, 50, 10, 45), true, false, true, false), piece);
+    }
+
+    [Fact]
+    public void A_range_over_frozen_panes_has_no_line_between_them()
+    {
+        var panes = OutlineGeometry.Panes(new[] { (new CellBox(1, 1, 3, 9), 10, 10), (new CellBox(4, 1, 9, 9), 10, 40) }, 100, 100);
+        var pieces = OutlineGeometry.Pieces(new CellBox(2, 2, 5, 2), panes, Place);
+        Assert.Equal(new[] { (true, false), (false, true) }, pieces.Select(p => (p.Top, p.Bottom)));
+        Assert.Equal(40, panes[0].Area.Bottom);
+    }
+
+    [Fact]
+    public void A_range_out_of_view_has_no_pieces() =>
+        Assert.Empty(OutlineGeometry.Pieces(new CellBox(50, 1, 60, 1), new[] { new PaneView(new CellBox(1, 1, 9, 9), new PixelRect(0, 0, 100, 100)) }, Place));
+}
+
+public class PrefixTests
+{
+    [Theory]
+    [InlineData("", null, null)]
+    [InlineData("Sheet2!", null, "Sheet2")]
+    [InlineData("'Bob''s Sheet'!", null, "Bob's Sheet")]
+    [InlineData("'[Book 1.xlsx]My Sheet'!", "Book 1.xlsx", "My Sheet")]
+    public void Names_the_sheet(string prefix, string? book, string? sheet) =>
+        Assert.Equal((book, sheet), RangeColours.SheetOf(prefix));
+
+    [Theory]
+    [InlineData("Tbl[@Qty]", "Tbl[Qty]", true)]
+    [InlineData("[@[Unit Price]]", "[[Unit Price]]", true)]
+    [InlineData("Tbl[@]", "Tbl", true)]
+    [InlineData("Tbl[[#This Row],[Qty]]", "Tbl[[Qty]]", true)]
+    [InlineData("Tbl[@", "Tbl[@", false)]
+    [InlineData("Tbl[Qty]", "Tbl[Qty]", false)]
+    public void Takes_the_row_out(string reference, string text, bool row) =>
+        Assert.Equal((text, row), TableReference.WithoutRow(reference));
+}
+
 public class SelectionEdgeTests
 {
     // Cells of 64 by 20; the selection is from (100,200) to (292,260). The cell under the point is at (left,top).

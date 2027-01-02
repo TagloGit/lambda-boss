@@ -72,4 +72,21 @@ internal static class TableReference
 
     private static string Escape(string name) =>
         string.Concat(name.Select(c => c is '[' or ']' or '#' or '\'' or '@' ? "'" + c : c.ToString()));
+
+    /// <summary>
+    ///     A reference to the formula's own row of a table, without the row: <c>Tbl[@Qty]</c> is
+    ///     <c>Tbl[Qty]</c> in this row. Any other reference as it is.
+    /// </summary>
+    public static (string Text, bool ThisRow) WithoutRow(string reference)
+    {
+        const string ThisRowItem = "[#This Row],";
+        var at = reference.IndexOf(ThisRowItem, StringComparison.OrdinalIgnoreCase);
+        if (at >= 0)
+            return (reference.Remove(at, ThisRowItem.Length), true);
+        var open = reference.IndexOf("[@", StringComparison.Ordinal);
+        if (open < 0 || reference[^1] != ']')
+            return (reference, false);
+        var inside = reference.Substring(open + 2, reference.Length - open - 3);
+        return (reference.Substring(0, open) + (inside.Length == 0 ? "" : $"[{inside}]"), true);
+    }
 }

@@ -25,6 +25,9 @@ internal readonly record struct FormulaSpan(int Start, int Length, FormulaSpanKi
 
     /// <summary>A bracket's depth: 0 for the outermost pair, -1 for one without a partner (and for other spans).</summary>
     public int Depth { get; init; } = -1;
+
+    /// <summary>The colour of the range on the sheet that a reference is, by number; -1 for other spans.</summary>
+    public int Range { get; init; } = -1;
 }
 
 /// <summary>

@@ -19,28 +19,61 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     private bool _colours;
 
     /// <summary>Off: everything in the editor's own colour.</summary>
-    public bool Enabled { get; set; } = true;
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled != value)
+                Forget();
+            _enabled = value;
+        }
+    }
 
-    private IReadOnlyList<FormulaSpan> _spans = Array.Empty<FormulaSpan>();
+    private bool _enabled = true;
+
+    private IReadOnlyList<FormulaSpan> _syntax = Array.Empty<FormulaSpan>();
+    private IReadOnlyList<FormulaSpan>? _spans;
 
     /// <summary>Draws the long lines instead, when set.</summary>
     public LongLineText? LongLines { get; set; }
 
-    /// <summary>The colours of <paramref name="document" />'s text as it is now, worked out once per version.</summary>
-    public IReadOnlyList<FormulaSpan> SpansOf(TextDocument document)
+    /// <summary>The references coloured as their ranges on the sheet, or null when they aren't.</summary>
+    public Func<IReadOnlyList<OnSheet.ColouredReference>?>? Ranges { get; set; }
+
+    /// <summary>The syntax of <paramref name="document" />'s text as it is now, worked out once per version.</summary>
+    public IReadOnlyList<FormulaSpan> SyntaxOf(TextDocument document)
     {
         var version = document.Version;
-        var colours = Enabled && Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
-        if (!ReferenceEquals(document, _document) || version is null || !ReferenceEquals(version, _version) || colours != _colours)
+        if (!ReferenceEquals(document, _document) || version is null || !ReferenceEquals(version, _version))
         {
             _document = document;
             _version = version;
+            _spans = null;
+            _syntax = FormulaColoring.Classify(document.Text);
+        }
+
+        return _syntax;
+    }
+
+    /// <summary>The colours of the same text.</summary>
+    public IReadOnlyList<FormulaSpan> SpansOf(TextDocument document)
+    {
+        var syntax = SyntaxOf(document);
+        var colours = Enabled && Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
+        if (_spans is null || colours != _colours)
+        {
             _colours = colours;
-            _spans = colours ? FormulaColoring.Classify(document.Text) : Array.Empty<FormulaSpan>();
+            _spans = colours ? syntax : Array.Empty<FormulaSpan>();
+            if (Enabled && Ranges?.Invoke() is { } ranges)
+                _spans = OnSheet.RangeColours.Over(_spans, ranges);
         }
 
         return _spans;
     }
+
+    /// <summary>The ranges have other colours now.</summary>
+    public void Forget() => _spans = null;
 
     public void Transform(ITextRunConstructionContext context, IList<VisualLineElement> elements)
     {
@@ -50,12 +83,12 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
             return;
         }
 
-        SpansOf(context.Document);
+        var spans = SpansOf(context.Document);
         var lineStart = context.VisualLine.FirstDocumentLine.Offset;
         var e = 0;
-        for (var s = FirstEndingAfter(_spans, lineStart); s < _spans.Count && e < elements.Count; s++)
+        for (var s = FirstEndingAfter(spans, lineStart); s < spans.Count && e < elements.Count; s++)
         {
-            var span = _spans[s];
+            var span = spans[s];
             if (FormulaBarTheme.BrushFor(span) is not { } brush)
                 continue;
             var start = span.Start - lineStart;
