@@ -874,6 +874,9 @@ internal static partial class FormulaBarCommand
     private static CommitEnd Commit(CommitRequest request, bool again)
     {
         var source = request.Source;
+        // Excel was busy, and the keys after the click came through without it: the formula lacks its reference.
+        if (!again && request.PressedAt is { } pressed && FormulaBarMouseHook.LosePressBefore(pressed))
+            return new CommitEnd.Refused("Not entered: Excel was busy, and your click before it was lost. Check the formula, click again if need be, then Enter.");
         if (_wrongCell == source)
             return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
 

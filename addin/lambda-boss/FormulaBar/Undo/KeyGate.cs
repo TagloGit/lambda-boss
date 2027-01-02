@@ -434,6 +434,9 @@ internal static class KeyGate
         return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
 
+    /// <summary>The editor's last Enter or Tab came from us: its time isn't when the user pressed it. The editor's thread.</summary>
+    public static bool WasEnterPlayedBack { get; private set; }
+
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
         using var quiet = QuietWaits.Begin();
@@ -472,7 +475,7 @@ internal static class KeyGate
                 if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread && !IsPlayBackScan(scan))
                     _excelActed = Environment.TickCount;
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
-                    _enterAt = Environment.TickCount;
+                    (_enterAt, WasEnterPlayedBack) = (Environment.TickCount, IsPlayBackScan(scan));
 
                 if (!IsPlayBackScan(scan) && FormulaBarNative.GetCurrentThreadId() == _excelThread && ExcelEditCommit.IsTheirDialogUp)
                 {

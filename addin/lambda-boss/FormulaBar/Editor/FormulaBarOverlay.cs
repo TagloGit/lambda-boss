@@ -29,6 +29,9 @@ internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey F
     /// <summary>The cells Ctrl+Enter fills (an Excel Range), noted as the commit begins: another workbook can come in front.</summary>
     public object? Fill { get; init; }
 
+    /// <summary>When the user pressed the finishing key, by Windows' clock; null: not known.</summary>
+    public int? PressedAt { get; init; }
+
     /// <summary>It goes into all the cells selected, so there is something to write even when the text is unchanged.</summary>
     public bool Fills => Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
 }
@@ -1037,6 +1040,9 @@ internal sealed class FormulaBarOverlay : Window
             Commit(_finish);
     }
 
+    /// <summary>The time of the key the editor is handling.</summary>
+    private int? _keyAt;
+
     private void Commit(FinishKey finish)
     {
         if (_committing || Source is null || Pointing?.KeepsWaiting(finish) == true)
@@ -1061,7 +1067,7 @@ internal sealed class FormulaBarOverlay : Window
         KeyGate.Hold();
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
-        CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
+        CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged) { PressedAt = KeyGate.WasEnterPlayedBack ? null : _keyAt });
     }
 
     /// <summary>The reference an Enter waited for is in: commit now.</summary>
@@ -1130,6 +1136,19 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     private void OnEditorKeyDown(object sender, KeyEventArgs e)
+    {
+        _keyAt = e.Timestamp;
+        try
+        {
+            HandleEditorKey(e);
+        }
+        finally
+        {
+            _keyAt = null;
+        }
+    }
+
+    private void HandleEditorKey(KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var mods = Keyboard.Modifiers;
