@@ -276,6 +276,9 @@ internal static class KeyGate
     /// <summary>For this thread.</summary>
     public static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
+    /// <summary>A key or a click waits for this thread to take it.</summary>
+    public static bool IsInputWaiting => GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0;
+
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
     ///     or another program in front. Any thread.
@@ -838,7 +841,7 @@ internal static class KeyGate
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
                     hung: Environment.TickCount - _overlayRan > 500);
-        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+        if (IsInputWaiting)
             return;
         if (onExcel)
             _excelFree = Environment.TickCount;
