@@ -801,43 +801,82 @@ internal static class FormulaBarCommand
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
     private static void OnCommitRequested(CommitRequest request) =>
-        ExcelAsyncUtil.QueueAsMacro(() =>
+        ExcelAsyncUtil.QueueAsMacro(() => WriteCell(request));
+
+    /// <summary>A commit, from the request on. Macro context.</summary>
+    internal static void WriteCell(CommitRequest request) => EndCommit(() => Commit(request));
+
+    /// <summary>
+    ///     How a step of a commit came out. From the finishing key on the keyboard is held, and only
+    ///     <see cref="EndCommit" /> gives it back: each step has to return one of these, so none can end
+    ///     without.
+    /// </summary>
+    private abstract record CommitEnd
+    {
+        /// <param name="Window">Excel's, with the keyboard.</param>
+        /// <param name="Last">Done after everything else.</param>
+        public sealed record Written(IntPtr Window, Action? Last = null) : CommitEnd;
+
+        public sealed record Refused(string Message) : CommitEnd;
+
+        /// <summary>Another step is on its way, and will end it.</summary>
+        public sealed record Later : CommitEnd;
+
+        public sealed record ExcelCloses : CommitEnd;
+    }
+
+    /// <summary>Runs a step of a commit, and tells the overlay and the key gate how it came out. Excel's thread.</summary>
+    private static void EndCommit(Func<CommitEnd> step)
+    {
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
         {
-            if (!ExcelGate.Allows("a commit"))
-                return;
-            _ownSelection = true;
+            CommitEnd end;
             try
             {
-                Commit(request);
+                end = ExcelGate.Allows("a commit") ? step() : new CommitEnd.ExcelCloses();
             }
             catch (Exception ex)
             {
                 Logger.Error("FormulaBar/commit", ex);
-                var message = $"The formula couldn't be written: {ex.Message}";
-                Refuse(message);
+                end = new CommitEnd.Refused($"The formula couldn't be written: {ex.Message}");
             }
-            finally
+
+            switch (end)
             {
-                _ownSelection = false;
+                case CommitEnd.Written written:
+                    AfterCommit(written.Window);
+                    written.Last?.Invoke();
+                    break;
+                case CommitEnd.Refused refused:
+                    Refuse(refused.Message);
+                    break;
+                case CommitEnd.ExcelCloses:
+                    KeyGate.Drop("Excel is closing");
+                    break;
             }
-        });
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/after a commit", ex);
+        }
+        finally
+        {
+            _ownSelection = own;
+        }
+    }
 
     /// <summary>Writes the cell through Excel's own edit, or directly where that can't be. Macro context.</summary>
-    private static void Commit(CommitRequest request)
+    private static CommitEnd Commit(CommitRequest request)
     {
         var source = request.Source;
         if (_wrongCell == source)
-        {
-            Post(o => o.CommitFailed($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again."));
-            return;
-        }
+            return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
 
         var cell = Resolve(source);
         if (cell is null)
-        {
-            Refuse($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
-            return;
-        }
+            return new CommitEnd.Refused($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
 
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
@@ -845,14 +884,9 @@ internal static class FormulaBarCommand
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
         if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
-            if (request.Unchanged)
-            {
-                WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving");
-                return;
-            }
-
-            Refuse($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard.");
-            return;
+            return request.Unchanged
+                ? WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving")
+                : new CommitEnd.Refused($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard.");
         }
 
         var window = new IntPtr((int)app.Hwnd);
@@ -863,55 +897,31 @@ internal static class FormulaBarCommand
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
                 IsWritten: () => CellText((dynamic)cellObject) is var now && (now != before || now == request.Text),
-                Succeeded: () => AfterCommit(window),
-                Failed: dialog =>
+                Succeeded: () => EndCommit(() => new CommitEnd.Written(window)),
+                Failed: dialog => EndCommit(() =>
                 {
                     Logger.Info($"FormulaBar: Excel refused the formula for {source}");
-                    var message = RejectionMessage(request.Text, dialog);
-                    Refuse(message);
-                },
-                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
+                    return new CommitEnd.Refused(RejectionMessage(request.Text, dialog));
+                }),
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() =>
+                    EndCommit(() => WriteInstead(request, window, "F2 didn't open Excel's edit")))));
             if (started)
-                return;
+                return new CommitEnd.Later();
             why = "Excel's edit wasn't available";
         }
 
-        WriteInstead(request, window, why);
+        return WriteInstead(request, window, why);
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
-    private static void WriteInstead(CommitRequest request, IntPtr window, string why)
+    private static CommitEnd WriteInstead(CommitRequest request, IntPtr window, string why)
     {
         var source = request.Source;
-        var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
+        var cell = Resolve(source);
         if (cell is null)
-        {
-            Refuse("The cell can't be reached any more.");
-            return;
-        }
+            return new CommitEnd.Refused("The cell can't be reached any more.");
 
         Logger.Info($"FormulaBar: {source} written directly: {why}");
-        var own = _ownSelection;
-        _ownSelection = true;
-        try
-        {
-            WriteInstead(cell, request, window);
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/direct commit", ex);
-            var message = $"The formula couldn't be written: {ex.Message}";
-            Refuse(message);
-        }
-        finally
-        {
-            _ownSelection = own;
-        }
-    }
-
-    private static void WriteInstead(dynamic cell, CommitRequest request, IntPtr window)
-    {
-        var source = request.Source;
         IReadOnlyList<CellEdit>? undo = null;
         if (!request.Unchanged)
         {
@@ -922,39 +932,45 @@ internal static class FormulaBarCommand
             catch (COMException ex)
             {
                 Logger.Info($"FormulaBar: Excel refused the formula for {source} ({ex.Message})");
-                var message = RejectionMessage(request.Text);
-                Refuse(message);
-                return;
+                return new CommitEnd.Refused(RejectionMessage(request.Text));
             }
         }
 
         MoveAfterEnter(cell, request.Finish);
         ExcelEditCommit.FocusGrid(window);
-        AfterCommit(window);
-        if (undo is not null)
-            DirectUndo.Add(undo); // last: any change after it would clear it
-        else if (!request.Unchanged)
-            DirectUndo.Forget();
+        return new CommitEnd.Written(window, () =>
+        {
+            if (undo is not null)
+                DirectUndo.Add(undo); // last: any change after it would clear it
+            else if (!request.Unchanged)
+                DirectUndo.Forget();
+        });
     }
 
     /// <summary>
     ///     The formula is in and Excel has the keyboard: end the edit, show the cell Excel moved to,
-    ///     then play back what was typed meanwhile, in that order.
+    ///     then play back what was typed meanwhile, in that order. For <see cref="EndCommit" /> only.
     /// </summary>
     private static void AfterCommit(IntPtr window)
     {
         Post(o => o.CommitSucceeded());
-        if (ExcelEditCommit.HasDialog(window))
-            ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
-        else
-            ReadActiveCell();
-        ReleaseToExcel();
+        try
+        {
+            if (ExcelEditCommit.HasDialog(window))
+                ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
+            else
+                ReadActiveCell();
+        }
+        finally
+        {
+            ReleaseToExcel();
+        }
     }
 
     /// <summary>
     ///     Back to the overlay, which still has the text, with the reason. What was typed since Enter was
     ///     for the next cell: given up, but only once both threads have taken theirs, or a late key would
-    ///     end in the refused formula. Excel's thread.
+    ///     end in the refused formula. For <see cref="EndCommit" /> only.
     /// </summary>
     private static void Refuse(string message)
     {
