@@ -45,7 +45,7 @@ public class BarLookTests
             ["ErrorOrigin"] = "#40E83B3B", ["Squiggle"] = "#FFD00000", ["Occurrence"] = "#40F0B020", ["OccurrenceEdge"] = "#C0D09010",
             ["MapBackground"] = "#14808080", ["MapInk"] = "#90606070", ["MapView"] = "#283070D0", ["MapViewEdge"] = "#903070D0",
             ["StepperBackground"] = "#FFE8F1EC", ["StepperBorder"] = "#FF9CC3AD", ["StepperForeground"] = "#FF217346", ["StepperOff"] = "#FF999999",
-            ["RenameBorder"] = "#FF3070D0", ["SheetBorder"] = "#FF808080", ["SheetMuted"] = "#FF808080",
+            ["RenameBorder"] = "#FF3070D0", ["BoxSelection"] = "0.4", ["SheetBorder"] = "#FF808080", ["SheetMuted"] = "#FF808080",
             ["Font"] = "Consolas", ["ListFont"] = "Segoe UI",
             ["SmallFontSize"] = "11", ["MetaFontSize"] = "10.5", ["TinyFontSize"] = "10", ["ListFontSize"] = "12", ["OptionsGroupFontSize"] = "14",
             ["CardRowHeight"] = "17", ["CardCellMaxWidth"] = "140", ["NearMaxWidth"] = "560", ["SideWidth"] = "300",
@@ -148,15 +148,15 @@ public class BarLookTests
             Check("table text under the pointer", Of("PanelText"), Theme(ThemeKeys.Hover));
             Check("a menu item that is off", Of("CardMuted"), Theme(ThemeKeys.Surface));
             Check("menu keys", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Surface));
-            // WPF draws a text box's selection over its text, at 0.4.
+            // WPF draws a text box's selection over its text.
             var chosen = Theme(ThemeKeys.FocusBorder);
-            chosen.A = 102;
+            chosen.A = (byte)(255 * (double)look.Values["BoxSelection"]);
             Check("text selected in a box", BarLook.Over(chosen, Theme(ThemeKeys.Text)), BarLook.Over(chosen, Theme(ThemeKeys.Field)));
             Assert.Equal(1, look.OldCardOpacity);
             Check("menu keys on the chosen row", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Selection));
         }
 
-        Assert.Empty(faint);
+        Assert.True(faint.Count == 0, string.Join("\n", faint.Take(40)));
     }
 
     [Fact]

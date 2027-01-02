@@ -142,6 +142,7 @@ internal sealed class BarLook
         look._values[nameof(FormulaBarTheme.SheetBorder)] = Brushes.Gray;
         look._values[nameof(FormulaBarTheme.SheetMuted)] = Brushes.Gray;
 
+        look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.4; // WPF's own
         look.Sizes(1, new FontFamily("Consolas"), new FontFamily("Segoe UI"));
         return look;
     }
@@ -255,6 +256,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.SheetBorder), Of(ThemeKeys.FieldBorder));
         Set(nameof(FormulaBarTheme.SheetMuted), Readable(Of(ThemeKeys.Muted), page));
 
+        look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.2;
         look.Sizes(options.TextScale, (FontFamily)theme.Resources[ThemeKeys.CodeFont], (FontFamily)theme.Resources[ThemeKeys.UiFont]);
 
         // The theme's controls at the bar's own, smaller sizes.
