@@ -103,7 +103,7 @@ internal static partial class FormulaBarCommand
             OnCell("windows", (cell, _) => OtherWorkbookInFront(cell)),
             OnCell("selection", (_, source) => IsSelected(source, null)),
             OnCell("locked", (cell, _) => IsLocked(cell)),
-            ("Excel's window", () => WindowOf(_app!) != IntPtr.Zero),
+            OnCell("Excel's window", (cell, _) => OwnWindow(cell, out var _)),
             OnCell("cell text", (cell, _) => CellText(cell)),
             ("locale", () => LocaleOf(_app!) is not null),
             OnCell("format", (cell, _) => FormatOf(cell)),

@@ -547,7 +547,9 @@ internal static class ExcelEditCommit
             FormulaBarNative.SetForegroundWindow(_backTo);
         Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : _away && !_isAnswered ? "interrupted" : "refused")} in {_clock.ElapsedMilliseconds} ms "
                     + $"({job.Text.Length} characters, {job.Finish}; cell checked in {_cellMs:0.0} ms)");
-        if (written)
+        // Excel can have entered it itself as the other window came in front: then only in the active cell.
+        var fillsAll = _away && !_isAnswered && job.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
+        if (written && !fillsAll)
             job.Succeeded();
         else if (_notIn is not null)
             job.NotIn(_notIn);

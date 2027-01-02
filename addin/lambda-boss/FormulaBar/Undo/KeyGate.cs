@@ -489,6 +489,22 @@ internal static class KeyGate
             FormulaBarNative.GetForegroundWindow() is var front && front == IntPtr.Zero ? FrontWindow.None
             : IsOurs(front) ? FrontWindow.Ours : FrontWindow.Other;
 
+        public bool IsInCells
+        {
+            get
+            {
+                var front = FormulaBarNative.GetForegroundWindow();
+                if (front == FormulaBarOverlay.HandleAnyThread)
+                    return true;
+                if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
+                    return false;
+                // The grid, the edit in the cell and the one in the formula bar: EXCEL7, EXCEL6, EXCEL<. Not the Name Box or a pane.
+                var focus = FormulaBarNative.FocusOf(_excelThread);
+                return focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is var name
+                    && (name.StartsWith("EXCEL", StringComparison.Ordinal) || name.StartsWith("XL", StringComparison.Ordinal));
+            }
+        }
+
         public int ExcelRunsSince => Environment.TickCount - _excelRan > ExcelGapMs ? Environment.TickCount : _excelBack;
 
         public bool IsKeyWaiting => KeyGate.IsKeyWaiting;
@@ -519,6 +535,8 @@ internal static class KeyGate
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
+
+        public long LastWindow => NoteWindow().Last.ToInt64();
 
         public int WindowSince => NoteWindow().Since;
 
@@ -596,14 +614,14 @@ internal static class KeyGate
     ///     Looks which of Excel's windows is in front, or last was, since when, and which before it. Any
     ///     thread: the overlay's does while Excel is busy.
     /// </summary>
-    private static (int Since, IntPtr Before) NoteWindow()
+    private static (IntPtr Last, int Since, IntPtr Before) NoteWindow()
     {
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
             if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
-            return (_windowSince, _windowBefore);
+            return (_window, _windowSince, _windowBefore);
         }
     }
 

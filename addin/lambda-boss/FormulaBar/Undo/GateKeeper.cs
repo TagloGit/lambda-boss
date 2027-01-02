@@ -19,6 +19,9 @@ internal interface IKeyWorld
 
     FrontWindow Front { get; }
 
+    /// <summary>The keyboard is in a workbook's cells, Excel's own edit or the overlay; not in a dialog, say.</summary>
+    bool IsInCells { get; }
+
     /// <summary>
     ///     Since when Excel's thread comes round without long gaps; now, while it's in one (a long
     ///     calculation). What it is to do is late then, not forgotten.
@@ -45,6 +48,9 @@ internal interface IKeyWorld
 
     /// <summary>The window in front, when it is ours: a workbook's, with the overlay and dialogs over it.</summary>
     long Window { get; }
+
+    /// <summary>The workbook's window in front, or the last one that was while another program is; 0: none yet.</summary>
+    long LastWindow { get; }
 
     /// <summary>Since when it is that one; not too early.</summary>
     int WindowSince { get; }
@@ -620,8 +626,9 @@ internal sealed class GateKeeper
         if (ours && !key.Up && IsLetter(key.Vk))
             _comingLetters--;
 
-        // The user went to another workbook just as it was sent: it waits with the rest, and is then given up with them.
-        if (ours && _mode == Mode.PlayingBack && !key.Up && IsLetter(key.Vk) && IsElsewhere)
+        // The user went to another workbook, or a dialog opened, just as it was sent: it waits with the rest,
+        // and is then given up with them.
+        if (ours && _mode == Mode.PlayingBack && !key.Up && IsLetter(key.Vk) && (IsElsewhere || IsInDialog))
             Wait(5);
 
         // A modifier pressed just before the play-back was sent: with Alt, a letter opens a menu.
@@ -689,6 +696,14 @@ internal sealed class GateKeeper
     /// <summary>The window of the formula in the overlay: after it, Excel goes back there by itself.</summary>
     public long EditWindow { get; set; }
 
+    /// <summary>A dialog, a pane or another window of Excel's has the keyboard, and would take them.</summary>
+    private bool IsInDialog => _world.Front == FrontWindow.Ours && !_world.IsInCells;
+
+    private int? _dialogSince;
+
+    /// <summary>A dialog can be gone again at once.</summary>
+    private const int DialogMs = 1000;
+
     /// <summary>Another workbook is in front than the one the kept keys are for, and would take them.</summary>
     private bool IsElsewhere => _home != 0 && _world.Front == FrontWindow.Ours && _world.Window != _home && !_world.IsOverlayOpen;
 
@@ -696,16 +711,17 @@ internal sealed class GateKeeper
     /// <param name="clicked">The window clicked, if any.</param>
     private void NoteWindow(long clicked)
     {
-        if (_world.Front != FrontWindow.Ours)
+        var last = _world.LastWindow; // the key can be from just before the user went to another program
+        if (last == 0)
             return;
         var isHere = IsSinceWindow(_world.OnExcelThread ? _world.ExcelFreeAt : _world.OverlayFreeAt);
+        if (_home == 0) // also with the overlay open: it may yet fail to open
+            _home = clicked != 0 ? clicked : isHere || _world.WindowBefore == 0 ? last : _world.WindowBefore;
         // For the open formula, unless one of those before it enters that.
         if (_world.IsOverlayOpen && !_enterComing && !_heldAgain.Concat(_held).Any(Enters))
             return;
-        if (_home == 0)
-            _home = clicked != 0 ? clicked : isHere || _world.WindowBefore == 0 ? _world.Window : _world.WindowBefore;
         bool IsStrange(long at) => at != 0 && at != _home && at != EditWindow && at != clicked && at != _turnOf?.Window && _clicks.All(c => c.Window != at);
-        _isMixed |= IsStrange(_world.Window) || (!isHere && IsStrange(_world.WindowBefore));
+        _isMixed |= IsStrange(last) || (!isHere && IsStrange(_world.WindowBefore));
     }
 
     /// <summary>The user does something, and what they did before has waited too long: it is let go, or given up.</summary>
@@ -954,6 +970,7 @@ internal sealed class GateKeeper
     {
         if (_mode == Mode.Open)
             return;
+        _dialogSince = null;
         Lose(_comingLetters, why);
         _isAway = _isBack = false;
         var kept = _heldAgain.Concat(_held).ToList();
@@ -1126,6 +1143,21 @@ internal sealed class GateKeeper
             _isBack = false;
             _since = _world.Now; // not forgotten, however long the user stays away
             Wait(AwayLookMs);
+            return;
+        }
+
+        if (!acts || !IsInDialog)
+        {
+            _dialogSince = null;
+        }
+        else
+        {
+            // As Excel closes, the rest of a formula and its Enter would be the file's name, and Save.
+            _dialogSince ??= _world.Now;
+            if (_world.Now - _dialogSince < DialogMs)
+                Wait(SwitchLookMs);
+            else
+                GiveUp("a dialog has the keyboard");
             return;
         }
 
