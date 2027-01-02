@@ -48,6 +48,11 @@ internal static class CommitKeys
     public static readonly ushort[] Modifiers =
         { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
 
+    /// <summary>Caps Lock, Num Lock, Scroll Lock: each press turns it over, kept by the gate or not.</summary>
+    public static readonly ushort[] Locks = { 0x14, 0x90, 0x91 };
+
+    public static bool IsLock(ushort vk) => Array.IndexOf(Locks, vk) >= 0;
+
     public static bool IsModifier(ushort vk) =>
         vk is VkShift or VkControl or VkMenu || Array.IndexOf(Modifiers, vk) >= 0;
 
@@ -124,27 +129,11 @@ internal static class CommitKeys
         heldKeys.Select(k => new KeyStroke(k, true)).ToList();
 
     /// <summary>
-    ///     The modifiers to let go when held keys are given up: those we pressed (playing keys back)
-    ///     that the user has let go since. Without this they would stay down.
-    /// </summary>
-    public static List<ushort> StillDownByUs(IEnumerable<ushort> pressedByUs, IReadOnlyList<KeyStroke> heldFromUser) =>
-        pressedByUs.Where(m => heldFromUser.Any(k => k.Vk == m) && heldFromUser.Last(k => k.Vk == m).Up).ToList();
-
-    /// <summary>
     ///     The modifiers whose last held stroke is an up. Windows knows they are up, but the program
     ///     never saw it: to Excel, F2 would be Ctrl+F2. They are let go once more.
     /// </summary>
     public static List<ushort> UpsHeldBack(IEnumerable<KeyStroke> held) =>
         held.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk).Where(g => g.Last().Up).Select(g => g.Key).ToList();
-
-    /// <summary>
-    ///     The modifiers these keys would leave down though the user has let them go: that happened
-    ///     while another program had the keyboard.
-    /// </summary>
-    public static List<ushort> LeftDown(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released, Func<ushort, bool> isDown) =>
-        keys.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk)
-            .Where(g => !g.Last().Up && !released.Contains(g.Key) && !isDown(g.Key))
-            .Select(g => g.Key).ToList();
 
     private static void Press(List<KeyStroke> keys, ushort vk, params ushort[] modifiers)
     {
@@ -156,27 +145,72 @@ internal static class CommitKeys
             keys.Add(new KeyStroke(modifiers[i], true));
     }
 
-    private static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
+    public static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
+
+    /// <summary>The modifiers the user holds after typing <paramref name="held" />.</summary>
+    public static HashSet<ushort> DownAfter(IEnumerable<ushort> down, IEnumerable<KeyStroke> held)
+    {
+        var after = new HashSet<ushort>(down);
+        foreach (var k in held.Where(k => IsModifier(k.Vk)))
+            if (k.Up)
+                after.Remove(k.Vk);
+            else
+                after.Add(k.Vk);
+        return after;
+    }
 
     /// <summary>
     ///     What to play back of the held keys. Meanwhile the user goes on typing, so Shift and Ctrl may
     ///     by now be as they are for a later key: they are first put back to <paramref name="down" />,
-    ///     the modifiers down when the first held key was typed, and left as the last one leaves them
-    ///     (which <paramref name="down" /> is on return). <paramref name="isDown" /> is how Windows has them
-    ///     now; <paramref name="released" /> are those a commit let go while the user held them. A key whose
-    ///     press went elsewhere (the Enter coming up) is dropped; so is a modifier that did nothing.
+    ///     the modifiers down when the first held key was typed. From there every change of theirs is
+    ///     passed on, also one Windows knows of already: the program never saw it. A key whose press went
+    ///     elsewhere (the Enter coming up) is dropped; so is Alt or Win pressed for nothing.
     /// </summary>
-    public static List<KeyStroke> PlayBack(ISet<ushort> down, IReadOnlyList<KeyStroke> held, Func<ushort, bool> isDown,
-        IReadOnlyCollection<ushort> released)
+    /// <param name="down">The modifiers down when the first held key was typed.</param>
+    /// <param name="held">The keys, in order.</param>
+    /// <param name="isDown">How Windows has a modifier now.</param>
+    /// <param name="released">The modifiers a commit let go while the user held them.</param>
+    /// <param name="turned">The locks that aren't as they were for the first held key: turned over once more first.</param>
+    public static List<KeyStroke> PlayBack(IReadOnlyCollection<ushort> down, IReadOnlyList<KeyStroke> held, Func<ushort, bool> isDown,
+        IReadOnlyCollection<ushort> released, IReadOnlyCollection<ushort>? turned = null)
     {
-        var start = new HashSet<ushort>(down);
+        turned ??= Array.Empty<ushort>();
+        var now = new HashSet<ushort>(down);
         var others = new HashSet<ushort>();
         var keys = new List<KeyStroke>();
+        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up)))
+        {
+            if (isDown(l))
+                keys.Add(new KeyStroke(l, true)); // pressed while down it would only repeat
+            if (!turned.Contains(l))
+                continue;
+            keys.Add(new KeyStroke(l, false));
+            keys.Add(new KeyStroke(l, true));
+        }
+
+        var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
+        foreach (var m in ShiftAndCtrl)
+            if (typed ? released.Contains(m) || down.Contains(m) != isDown(m) || held.Any(k => k.Vk == m)
+                : released.Contains(m) && down.Contains(m) && !isDown(m))
+                keys.Add(new KeyStroke(m, !down.Contains(m)));
+
         foreach (var k in held)
         {
+            if (IsLock(k.Vk))
+            {
+                // A whole tap at once: left down, the user's next press would only repeat.
+                if (!k.Up)
+                {
+                    keys.Add(k);
+                    keys.Add(new KeyStroke(k.Vk, true));
+                }
+
+                continue;
+            }
+
             if (!IsModifier(k.Vk))
             {
-                if (!k.Up || others.Remove(k.Vk))
+                if (!k.Up || others.Remove(k.Vk) || isDown(k.Vk))
                     keys.Add(k);
                 if (!k.Up)
                     others.Add(k.Vk);
@@ -186,31 +220,33 @@ internal static class CommitKeys
             if (!k.Up)
             {
                 // Held down it repeats: one press is enough.
-                if (down.Add(k.Vk))
+                if (now.Add(k.Vk))
                     keys.Add(k);
                 continue;
             }
 
-            var wasDown = down.Remove(k.Vk);
-            var last = keys.FindLastIndex(x => x.Vk == k.Vk && !x.Up);
-            // Pressed and let go with nothing in between does nothing (Alt alone would open the key tips).
-            if (wasDown && last >= 0 && !keys.Skip(last + 1).Any(x => !x.Up && !IsModifier(x.Vk)))
-                keys.RemoveAt(last);
-            else if (wasDown || !ShiftAndCtrl.Contains(k.Vk))
+            // Pressed and let go with nothing in between does nothing (Alt alone would open the key
+            // tips, Ctrl alone the paste options): only the release is passed on, and of Alt not even that.
+            var unused = RemoveUnused(keys, k.Vk);
+            now.Remove(k.Vk);
+            if (!unused || ShiftAndCtrl.Contains(k.Vk))
                 keys.Add(k);
         }
 
-        if (!keys.Any(k => !k.Up && !IsModifier(k.Vk)))
-        {
-            // Nothing typed: only see that Shift and Ctrl are as the user has them.
-            keys.RemoveAll(k => ShiftAndCtrl.Contains(k.Vk));
-            foreach (var m in ShiftAndCtrl.Where(m => (released.Contains(m) || held.Any(k => k.Vk == m)) && down.Contains(m) != isDown(m)))
-                keys.Add(new KeyStroke(m, !down.Contains(m)));
-            return keys;
-        }
-
-        keys.InsertRange(0, ShiftAndCtrl.Where(m => start.Contains(m) != isDown(m) || released.Contains(m) || held.Any(k => k.Vk == m))
-            .Select(m => new KeyStroke(m, !start.Contains(m))));
+        // Alt or Win let go while another program had the keyboard. (Shift and Ctrl: see GateKeeper.)
+        foreach (var m in Switching.Where(m => now.Contains(m) && !isDown(m)))
+            if (!RemoveUnused(keys, m))
+                keys.Add(new KeyStroke(m, true));
         return keys;
+    }
+
+    /// <summary>Takes out the last press of a modifier when no key was typed since.</summary>
+    private static bool RemoveUnused(List<KeyStroke> keys, ushort modifier)
+    {
+        var last = keys.FindLastIndex(k => k.Vk == modifier && !k.Up);
+        if (last < 0 || keys.Skip(last + 1).Any(k => k.Vk == modifier || (!k.Up && !IsModifier(k.Vk))))
+            return false;
+        keys.RemoveAt(last);
+        return true;
     }
 }

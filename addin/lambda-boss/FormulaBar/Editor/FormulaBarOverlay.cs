@@ -90,6 +90,7 @@ internal sealed class FormulaBarOverlay : Window
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
     private static volatile bool _openingFlag;
+    private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
@@ -416,16 +417,34 @@ internal sealed class FormulaBarOverlay : Window
     // ------------------------------------------------------------ any thread (for Excel's thread)
 
     /// <summary>Any thread: the overlay is editing, or about to (<see cref="Opening" />).</summary>
-    public static bool EditingAnyThread => _editingFlag || _openingFlag;
+    public static bool EditingAnyThread => _openingFlag || (_editingFlag && _lastOpening?.IsGivenUp != true);
 
     /// <summary>
     ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. Keys typed
     ///     until it has run are the overlay's already; else a fast typist's second key starts Excel's own edit.
     /// </summary>
-    public static void Opening() => _openingFlag = true;
+    public static void Opening(Opening? opening = null)
+    {
+        _lastOpening = opening ?? _lastOpening;
+        _openingFlag = true;
+    }
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>The edit just begun really has the keyboard, or will when the user is back from another program.</summary>
+    public bool HasKeyboard =>
+        IsEditing && (FormulaBarNative.GetFocus() == new WindowInteropHelper(this).Handle || !KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()));
+
+    /// <summary>An edit that couldn't have the keyboard: as if it had never begun. Excel's thread takes the keyboard back.</summary>
+    public void CancelOpening()
+    {
+        if (!IsEditing)
+            return;
+        var source = Source;
+        EndEdit();
+        ShowCell(source, _shownText, _view);
+    }
 
     /// <summary>Any thread: between <see cref="Opening" /> and <see cref="Opened" />.</summary>
     public static bool OpeningAnyThread => _openingFlag;
@@ -531,10 +550,13 @@ internal sealed class FormulaBarOverlay : Window
     ///     Enters edit mode: takes the keyboard, and (docked) grows to fit the text.
     ///     <paramref name="initialText"/> replaces the text (a new formula started with <c>=</c>).
     /// </summary>
-    public bool BeginEdit(string? initialText, bool caretAtEnd)
+    /// <param name="opening">Checked again before the keyboard is taken; null: the user asked here, not in Excel.</param>
+    public bool BeginEdit(string? initialText, bool caretAtEnd, Opening? opening = null)
     {
         if (Source is null || (!IsEditing && _view == CellView.Spilled && initialText is null))
             return false;
+        if (opening is null)
+            _lastOpening = null;
 
         var starting = !IsEditing;
         Assist.KeyTrace.Step("opening");
@@ -560,6 +582,8 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         Assist.KeyTrace.Step("text set");
+        if (opening?.TakeKeyboard() == false)
+            return false;
         if (!IsVisible)
         {
             _lastRect = null;
@@ -630,14 +654,13 @@ internal sealed class FormulaBarOverlay : Window
         EndEdit();
     }
 
-    /// <summary>Excel refused the formula: keep the text and the caret, and say why under it.</summary>
+    /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
     public void CommitFailed(string message)
     {
         _committing = false;
         SetStatus(message);
         Activate();
         Keyboard.Focus(Editor.TextArea);
-        KeyGate.Drop();
     }
 
     /// <summary>
@@ -1063,6 +1086,8 @@ internal sealed class FormulaBarOverlay : Window
     {
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
+        // Hidden for a cell that is Excel's, or for Excel's own edit, it can still open: the key hook sees for
+        // itself that the edit is over.
         _canTakeKeysFlag = !IsEditing && Source is not null && _barThere;
     }
 
@@ -1103,8 +1128,8 @@ internal sealed class FormulaBarOverlay : Window
             var rect = bar != IntPtr.Zero && FormulaBarNative.IsWindowVisible(bar) ? FormulaBarNative.RectOf(bar) : null;
             // Excel editing a cell itself (a double-click, a typed constant): show its own edit line.
             var excelEditing = !IsEditing && FormulaBarKeyHook.ExcelEditingAnyThread;
-            _barThere = excelShown && !excelEditing && rect is { IsEmpty: false };
-            if (!_barThere || rect is not { } barRect || (!IsEditing && _view == CellView.Excels))
+            _barThere = excelShown && rect is { IsEmpty: false };
+            if (!_barThere || excelEditing || rect is not { } barRect || (!IsEditing && _view == CellView.Excels))
             {
                 HideByPoll();
                 return;
