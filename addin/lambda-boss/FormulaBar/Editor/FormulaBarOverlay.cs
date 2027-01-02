@@ -872,7 +872,7 @@ internal sealed class FormulaBarOverlay : Window
         // By Excel's own screen: with another one's scaling, hint and list would be made again at the first edit.
         const int width = 400, height = 24;
         var (screen, all) = FormulaBarNative.Screens(_xlMain);
-        if (OverlayGeometry.Waiting(screen, all, width, height) is not { } away)
+        if (OverlayGeometry.Waiting(screen, all, width * 3, height * 3) is not { } away) // WPF enlarges it there by the scaling
             return;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         FormulaBarNative.MoveTo(new WindowInteropHelper(this).EnsureHandle(), new PixelRect(away.X, away.Y, width, height));
