@@ -61,8 +61,8 @@ internal interface IKeyWorld
     /// <summary>So many keys are gone in all, for the user to know; or all were typed after the Enter of a refused formula.</summary>
     void Lost(int keys, bool afterEnter);
 
-    /// <summary>An Enter was kept: so many keys of its entry are gone.</summary>
-    void Kept(int missing);
+    /// <summary>An Enter was kept: so many keys of its entry are gone, and so many typed on after it were dropped.</summary>
+    void Kept(int missing, int typedOn, bool again);
 
     void Log(string message);
 }
@@ -222,6 +222,9 @@ internal sealed class GateKeeper
     /// </summary>
     private volatile int _missing;
     private int _escapes;
+
+    /// <summary>The dropping began with an Enter kept for so many missing keys; 0: it didn't.</summary>
+    private int _keptFor;
     private const int PauseMs = 500;
 
     /// <summary>Lost keys are being cleared up. Any thread.</summary>
@@ -551,6 +554,8 @@ internal sealed class GateKeeper
             Rescue();
         if (IsTypedOn(key, ours))
         {
+            if (ours && _comingLetters > 0)
+                _comingLetters--; // it has come: kept, not lost
             if (ours && --_playBackLeft <= 0 && _mode == Mode.PlayingBack)
                 PlayBack();
             return true;
@@ -702,14 +707,25 @@ internal sealed class GateKeeper
         _lostAfterEnter &= why is Refused or TypedOn;
         _lost += letters;
         if (!_lostAfterEnter)
+        {
             _missing = _lost;
-        if (_lost > 0)
+            _keptFor = 0;
+        }
+
+        Tell();
+    }
+
+    private void Tell(bool again = false)
+    {
+        if (_keptFor > 0)
+            _world.Kept(_keptFor, _lost, again);
+        else if (_lost > 0)
             _world.Lost(_lost, _lostAfterEnter);
     }
 
     private void StartDropping()
     {
-        _escapes = 0;
+        _escapes = _keptFor = 0;
         _lastPress = _world.Now;
         _isDropping = true;
     }
@@ -744,13 +760,13 @@ internal sealed class GateKeeper
 
     private void KeepEntry()
     {
-        var missing = _missing;
+        StartDropping();
+        _keptFor = _missing;
         _missing = _lost = 0;
         _lostAfterEnter = true;
-        StartDropping();
+        _world.Log($"FormulaBar: entry kept: {_keptFor} key(s) or click(s) made for this cell are gone");
+        Tell();
         Lose(0, TypedOn); // what is kept was typed or clicked after it
-        _world.Log($"FormulaBar: entry kept: {missing} key(s) or click(s) made for this cell are gone");
-        _world.Kept(missing);
     }
 
     /// <summary>
@@ -780,9 +796,8 @@ internal sealed class GateKeeper
     /// <summary>The next key is an ordinary one.</summary>
     private void EndDropping()
     {
-        if (_lost > 0)
-            _world.Lost(_lost, _lostAfterEnter); // said before the overlay was open, nobody saw it
-        _lost = 0;
+        Tell(again: true); // said before the overlay was open, nobody saw it
+        _lost = _keptFor = 0;
         _isDropping = false;
     }
 

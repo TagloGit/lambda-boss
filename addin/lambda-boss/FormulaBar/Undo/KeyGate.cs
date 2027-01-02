@@ -504,10 +504,12 @@ internal static class KeyGate
 
         public int OverlayFreeAt => _overlayFree;
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn, bool again)
         {
-            MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again.");
+            if (typedOn == 0 && !again)
+                MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
@@ -537,6 +539,22 @@ internal static class KeyGate
     private static volatile int _excelFree;
     private static volatile int _overlayFree;
     private static volatile bool _beeped;
+    private static volatile bool _isAway;
+    private static volatile int _backAt;
+
+    /// <summary>Another program was in front until just now. Any thread.</summary>
+    public static bool IsJustBack => _isAway || Environment.TickCount - _backAt < 2 * FreeMs;
+
+    private static void NoteFront()
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front == IntPtr.Zero)
+            return;
+        var ours = IsOurs(front);
+        if (ours && _isAway)
+            _backAt = Environment.TickCount;
+        _isAway = !ours;
+    }
 
     /// <summary>On each of the two threads: it has come round, with no key and no click waiting.</summary>
     private static void OnFreeTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
@@ -548,6 +566,7 @@ internal static class KeyGate
             return;
         }
 
+        NoteFront();
         if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
             return;
         if (onExcel)

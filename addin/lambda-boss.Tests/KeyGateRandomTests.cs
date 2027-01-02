@@ -143,7 +143,8 @@ public class KeyGateRandomTests
         public int ExcelRunsSince => 0;
         public bool IsKeyWaiting => false;
         public bool IsDown(ushort vk) => false;
-        public bool WasDown(ushort vk) => false;
+        public bool ShiftWasDown { get; set; }
+        public bool WasDown(ushort vk) => ShiftWasDown && vk == CommitKeys.VkLShift;
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack)
         {
             Sent.AddRange(keys);
@@ -160,7 +161,7 @@ public class KeyGateRandomTests
         public int OverlayFreeAt => Now;
         public int LostKeys { get; private set; }
         public int KeptFor { get; private set; }
-        public void Kept(int missing) => KeptFor = missing;
+        public void Kept(int missing, int typedOn, bool again) => (KeptFor, ShiftWasDown) = (missing, false);
         public bool IsEntryOpen => true;
         public bool AfterEnter { get; private set; }
         public void Lost(int keys, bool afterEnter) => (LostKeys, AfterEnter) = (keys, afterEnter);
@@ -207,6 +208,34 @@ public class KeyGateRandomTests
         gate.LookForPause();
         Assert.True(gate.IgnoresKeys, "the next Enter enters");
         Assert.True(world.KeptFor == 3, $"{world.KeptFor} lost");
+    }
+
+    /// <summary>The Enter kept is the last key of a play-back: it has come, and isn't one more that is lost.</summary>
+    [Fact]
+    public void AnEnterKeptAtTheEndOfAPlayBack_IsKeptOnce()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false);
+        gate.Release(gate.HoldNumber);
+        // Shift doesn't come up: after ten tries the A goes through with it, which marks the entry.
+        world.ShiftWasDown = true;
+        for (var tries = 0; world.KeptFor == 0 && tries < 20; tries++)
+        {
+            var sent = world.Sent.ToList();
+            world.Sent.Clear();
+            foreach (var k in sent)
+                gate.Takes(k, ours: true);
+            if (world.KeptFor == 0)
+                gate.LookAgain();
+        }
+
+        Assert.True(world.KeptFor == 1, "the Enter was kept");
+        world.Now += 500;
+        gate.LookForPause();
+        Assert.True(gate.IgnoresKeys, "the next Enter enters");
     }
 
     /// <summary>One typing. The user's keys go to the window in front; two threads take them, in turns.</summary>
@@ -440,10 +469,11 @@ public class KeyGateRandomTests
             _elsewhere.Clear();
         }
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn, bool again)
         {
-            Note($"Enter kept for {missing}");
-            _keptAt = _typed.Count - 1;
+            Note($"Enter kept for {missing}, {typedOn} typed on");
+            if (typedOn == 0)
+                _keptAt = _typed.Count - 1;
         }
 
         /// <summary>How many were typed when an Enter of this entry was kept for its missing keys; -1: none since the last loss.</summary>
@@ -1159,13 +1189,23 @@ public class KeyGateRandomTests
                 if (Front == FrontWindow.Other)
                     _gate.HoldOn(); // what comes after Enter is dropped with the refusal
 
-                if (away && Front != FrontWindow.Ours)
+                // In its edit Excel can only be got out of it once the user is back.
+                if (away && Front != FrontWindow.Ours && (_excelEdits || (!_gate.BatchDelivered && looks++ < 50)))
                     return;
                 if (away)
                 {
                     _excelEdits = false;
                     _watch = null;
-                    Refused();
+                    if (refuse)
+                    {
+                        Refused();
+                        return;
+                    }
+
+                    // The cell is written directly.
+                    Written();
+                    _overtakes[_overtakes.Count - 1] = (_overtakes[_overtakes.Count - 1].Away, _typed.Count);
+                    _awayInCommit = false;
                     return;
                 }
 

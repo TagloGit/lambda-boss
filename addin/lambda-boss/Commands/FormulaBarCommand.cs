@@ -713,7 +713,16 @@ internal static partial class FormulaBarCommand
                         Refuse($"Not in {source.Address} yet: something moved the selection to another cell. Press Enter to try again, or Esc to discard.");
                     else
                         QueueCommit(request, again: true); // it selects the cell first
-                }));
+                },
+                // Excel's own bar would have entered it. Mostly the user is still away, and a write needs no keyboard.
+                Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() =>
+                {
+                    // Ctrl+Enter fills the selection: only the one it was pressed for.
+                    if (request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter && !IsActive(source))
+                        Refuse(RejectionMessage(request.Text, "another program came in front before it was in."));
+                    else
+                        WriteInstead(request, window, "another program came in front");
+                })));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
@@ -771,9 +780,16 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        MoveAfterEnter(cell, request.Finish);
-        ExcelEditCommit.FocusGrid(window);
-        AfterCommit(window, request);
+        // Back by a click on another cell, or in another workbook: the user stays there.
+        var stays = !IsActive(source);
+        if (!stays)
+            MoveAfterEnter(cell, request.Finish);
+        else
+            _afterPointedCommit = null;
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (!KeyGate.IsOurs(front) || FormulaBarNative.RootOwnerOf(front) == window)
+            ExcelEditCommit.FocusGrid(window);
+        AfterCommit(window, stays ? request with { Finish = FinishKey.None } : request);
         if (undo is not null)
             DirectUndo.Add(undo); // last: any change after it would clear it
         else if (!request.Unchanged)
@@ -872,7 +888,7 @@ internal static partial class FormulaBarCommand
         {
             string before = CellText(cell);
             var format = cell.NumberFormat as string;
-            cell.Formula2 = request.Text;
+            SetText(cell, request.Text);
             return new[] { new CellEdit(book, sheet, request.Source.Address, before, CellText(cell), format) };
         }
 
@@ -896,14 +912,22 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        cell.Formula2 = request.Text;
+        SetText(cell, request.Text);
         // Relative to the active cell, as Ctrl+Enter is; A1 text would be read from the first cell.
         if ((bool)cell.HasFormula)
             selection.Formula2R1C1 = cell.Formula2R1C1;
         else
-            selection.Formula2 = request.Text;
+            SetText(selection, request.Text);
         dynamic ws = cell.Worksheet;
         return edits?.Select(e => e with { After = CellText(ws.Range[e.Address]) }).ToList();
+    }
+
+    private static void SetText(dynamic range, string text)
+    {
+        if (CommitRoute.IsLocal(text))
+            range.Formula2Local = text;
+        else
+            range.Formula2 = text;
     }
 
     /// <summary>How this Excel reads typed text.</summary>
