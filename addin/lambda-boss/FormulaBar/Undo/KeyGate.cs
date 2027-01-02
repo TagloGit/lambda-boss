@@ -870,7 +870,11 @@ internal static class KeyGate
         if (onExcel)
             NoteLongHold();
         else
+        {
             _overlayRan = Environment.TickCount;
+            SlowWork.NotePause();
+        }
+
         if (IsKeeping)
             using (Gate.Enter())
                 Keeper.LookAway();
