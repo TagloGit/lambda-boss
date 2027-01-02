@@ -78,6 +78,7 @@ internal sealed class FormulaBarAssist
     private bool _checkAll;
     private bool _fixingCaret;
     private bool _rightKey;
+    private bool _tabCompletes;
 
     private FormulaBarAssist(FormulaBarOverlay overlay)
     {
@@ -471,9 +472,20 @@ internal sealed class FormulaBarAssist
         var list = _spot is not null;
         if (!tip && !list)
             return;
-        // No room beside the message: closed until the next key. A list that isn't seen mustn't take keys either.
-        if (!_surface.Place(tip ? _tip.Panel : null, _tipCall?.NameStart ?? 0, list ? _list.Panel : null, _spot?.Start ?? 0, _overlay.MessageRect))
-            HidePopups();
+        var message = _overlay.MessageRect;
+        if (_surface.Place(tip ? _tip.Panel : null, _tipCall?.NameStart ?? 0, list ? _list.Panel : null, _spot?.Start ?? 0, message))
+            return;
+        // No room beside the message: closed until the next key. A list that isn't seen mustn't take keys either,
+        // except the Tab that is completing the word right now.
+        if (_tabCompletes)
+            _list.Close();
+        else
+            CloseList();
+        if (tip && !_surface.Place(_tip.Panel, _tipCall?.NameStart ?? 0, null, 0, message))
+        {
+            _tip.Close();
+            _tipCall = null;
+        }
     }
 
     // ------------------------------------------------------------ grey names and red markers (#3, #12)
@@ -652,7 +664,9 @@ internal sealed class FormulaBarAssist
         if (key == Key.Tab && _spot is null && TabOpens())
         {
             _openNow = true;
+            _tabCompletes = true;
             Pass();
+            _tabCompletes = false;
         }
 
         if (_spot is not { } spot || _list.Selected is not { } item)

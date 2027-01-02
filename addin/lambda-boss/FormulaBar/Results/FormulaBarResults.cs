@@ -154,6 +154,7 @@ internal sealed class FormulaBarResults
         };
         overlay.LocationChanged += (_, _) => FollowOverlay();
         overlay.SizeChanged += (_, _) => FollowOverlay();
+        overlay.MessageMoved += FollowOverlay;
         overlay.IsVisibleChanged += (_, _) => FollowOverlay();
         FormulaBarOptions.Changed += OnOptionsChanged;
         Relayout();
