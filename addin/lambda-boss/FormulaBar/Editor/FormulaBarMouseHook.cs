@@ -13,7 +13,7 @@ internal enum PointerPhase
     /// <summary>The second press of a double click.</summary>
     DoubleDown,
 
-    /// <summary>The right button, only while keys are kept.</summary>
+    /// <summary>The right button.</summary>
     RightDown,
     Move,
     Up
@@ -125,7 +125,8 @@ internal static class FormulaBarMouseHook
                         case WmRButtonDown or WmRButtonUp or WmRButtonDblClk when onGrid:
                             // Mid-edit a right click would move the selection (pointing) and open the
                             // cell menu, whose Delete or Paste would act on the cells.
-                            if (keeping && msg == WmRButtonDown)
+                            // It keeps its place even so: after Enter it takes the keys behind it along.
+                            if (msg == WmRButtonDown)
                                 handler(PointerPhase.RightDown, info.X, info.Y, info.Hwnd);
                             return new IntPtr(1);
                     }

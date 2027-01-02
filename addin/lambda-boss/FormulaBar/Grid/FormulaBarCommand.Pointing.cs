@@ -379,7 +379,8 @@ internal static partial class FormulaBarCommand
             // for the sheet, after the formula is in.
             if (phase == PointerPhase.Down)
             {
-                EndDrag();
+                if (!_dragEnding)
+                    EndDrag();
                 _keptDown = null;
                 var origin = FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread ? KeyGate.OriginOfClick() : ClickOrigin.Ordinary;
                 _isComingBack = origin != ClickOrigin.Ordinary;
@@ -426,7 +427,8 @@ internal static partial class FormulaBarCommand
                     return true;
             }
 
-            EndDrag();
+            if (!_dragEnding) // else it has yet to reach where the button came up; this press waits for it
+                EndDrag();
             _keptDown = null;
             // The object model only in Ready mode: a hook also runs inside Excel's own message peeks (a long
             // recalculation), where a COM call would re-enter Excel. Ours or not, it then waits.
@@ -513,7 +515,7 @@ internal static partial class FormulaBarCommand
             if (window is null || IsActive(window))
                 return false;
             ActivateWindow(window);
-            return true;
+            return IsActive(window);
         }
         finally
         {
