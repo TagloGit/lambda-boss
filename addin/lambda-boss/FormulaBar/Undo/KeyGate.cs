@@ -273,7 +273,8 @@ internal static class KeyGate
     }
 
     /// <summary>A key waits for this thread to take it.</summary>
-    private static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
+    /// <summary>For this thread.</summary>
+    public static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
     /// <summary>A key or a click waits for this thread to take it.</summary>
     public static bool IsInputWaiting => GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0;
@@ -657,7 +658,7 @@ internal static class KeyGate
             if (!_beeped)
                 MessageBeep(0xFFFFFFFF);
             _beeped = true;
-            Tell?.Invoke(LostText(keys, afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
+            Tell?.Invoke(LostText(afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
@@ -687,21 +688,19 @@ internal static class KeyGate
         {
             if (typedOn == 0 && !again)
                 MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again."
-                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
+            Tell?.Invoke("Keys or clicks were lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : " (What you typed after Enter was dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
     }
 
     /// <param name="isOpen">There is an entry that the keys can be missing from.</param>
-    internal static string LostText(int keys, bool afterEnter, bool isOpen)
-    {
-        var (what, were) = keys == 1 ? ("1 key or click", "was") : ($"{keys} keys or clicks", "were");
-        return afterEnter ? $"{what} after Enter {were} dropped."
-            : isOpen ? $"{what} {were} lost. Check the formula before you press Enter."
-            : $"{what} {were} lost. If something didn't happen, do it again.";
-    }
+    /// <remarks>Without a number: it can't always be known, and one too low has the user look for too little.</remarks>
+    internal static string LostText(bool afterEnter, bool isOpen) =>
+        afterEnter ? "Keys or clicks after Enter were dropped."
+        : isOpen ? "Keys or clicks were lost. Check the formula before you press Enter."
+        : "Keys or clicks were lost. If something didn't happen, do it again.";
 
     /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
     public static Action<string>? Tell { get; set; }
@@ -750,6 +749,32 @@ internal static class KeyGate
     {
         using (Gate.Enter())
             Keeper.LoseClick();
+    }
+
+    /// <summary>A key of the formula's that can't be put in its place.</summary>
+    public static void LoseKey(ushort vk)
+    {
+        using (Gate.Enter())
+            Keeper.LoseKey(new KeyStroke(vk, false));
+    }
+
+    /// <summary>The workbook's window in front, or the last one that was. Any thread.</summary>
+    public static IntPtr LastExcelWindow => NoteWindow().Last;
+
+    private const int CaughtUpMs = 3 * FreeMs;
+
+    /// <summary>
+    ///     The overlay's thread has come round with no key waiting, just now and since this workbook came in
+    ///     front: what was typed before is in the formula. Any thread.
+    /// </summary>
+    public static bool IsOverlayCaughtUp
+    {
+        get
+        {
+            var since = NoteWindow().Since;
+            var free = _overlayFree;
+            return free - since > 0 && Environment.TickCount - free <= CaughtUpMs;
+        }
     }
 
     private static void NoteFront()
@@ -804,7 +829,11 @@ internal static class KeyGate
         if (onExcel)
             NoteLongHold();
         else
+        {
             _overlayRan = Environment.TickCount;
+            SlowWork.NotePause();
+        }
+
         if (IsKeeping)
             using (Gate.Enter())
                 Keeper.LookAway();

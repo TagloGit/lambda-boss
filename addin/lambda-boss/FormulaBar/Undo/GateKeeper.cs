@@ -304,6 +304,9 @@ internal sealed class GateKeeper
     private volatile bool _isDropping;
     private int _lost;
     private bool _lostAfterEnter;
+
+    /// <summary>The Enter itself is among them: the formula is whole, but still open.</summary>
+    private bool _lostEnter;
     private int _lastPress;
 
     /// <summary>
@@ -495,6 +498,19 @@ internal sealed class GateKeeper
 
         _held.Add(CommitKeys.Click, onFirstThread: false);
         Lose(0, ClickLate);
+    }
+
+    public const string KeyLate = "it came to Excel as the overlay took the keyboard";
+
+    /// <summary>The same of an Enter: nothing is missing from the entry. An Esc or a Tab can have been for a suggestion.</summary>
+    public const string EnterLate = "an Enter: " + KeyLate;
+
+    /// <summary>A key of an open entry that can't be put in its place: lost, and what is typed on with it.</summary>
+    public void LoseKey(KeyStroke key)
+    {
+        var why = key.Vk == CommitKeys.VkReturn ? EnterLate : KeyLate;
+        _world.Dropped(new[] { key }, why);
+        Lose(1, why);
     }
 
     /// <summary>Was the click now taken made before the user left for another program, by coming back, or after that?</summary>
@@ -1103,10 +1119,12 @@ internal sealed class GateKeeper
         {
             _lost = 0;
             _lostAfterEnter = true;
+            _lostEnter = false;
             StartDropping();
         }
 
-        _lostAfterEnter &= why is Refused or TypedOn;
+        _lostAfterEnter &= why is Refused or TypedOn or EnterLate;
+        _lostEnter |= why == EnterLate;
         _lost += letters;
         if (!_lostAfterEnter)
         {
@@ -1122,7 +1140,7 @@ internal sealed class GateKeeper
         if (_keptFor > 0)
             _world.Kept(_keptFor, _lost, again);
         else if (_lost > 0)
-            _world.Lost(_lost, _lostAfterEnter);
+            _world.Lost(_lost, _lostAfterEnter && !_lostEnter);
     }
 
     private void StartDropping()
