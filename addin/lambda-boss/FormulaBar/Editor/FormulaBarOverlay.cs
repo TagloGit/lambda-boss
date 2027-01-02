@@ -107,6 +107,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _openingFlag;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
+    private static long _openedIn;
     private static volatile bool _committingFlag;
     private static volatile bool _isInFlag;
     private static volatile bool _typedFlag;
@@ -523,13 +524,19 @@ internal sealed class FormulaBarOverlay : Window
     ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. A click on
     ///     the sheet until then is the editor's, not Excel's (<see cref="KeyGate.KeepClick" />).
     /// </summary>
-    public static void Opening(Opening? opening = null)
+    /// <param name="window">The Excel window the key was typed in.</param>
+    public static void Opening(Opening? opening = null, IntPtr window = default)
     {
+        if (window != IntPtr.Zero)
+            Interlocked.Exchange(ref _openedIn, window.ToInt64());
         if (opening is not null)
             _beganAt = Environment.TickCount;
         _lastOpening = opening ?? _lastOpening;
         _openingFlag = true;
     }
+
+    /// <summary>Any thread: the Excel window this edit, or the last one, was typed or clicked in.</summary>
+    public static IntPtr OpenedInAnyThread => new(Interlocked.Read(ref _openedIn));
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
@@ -718,7 +725,11 @@ internal sealed class FormulaBarOverlay : Window
         if (Source is null || (!IsEditing && _view == CellView.Spilled && initialText is null))
             return false;
         if (opening is null)
+        {
             _lastOpening = null;
+            if (!IsEditing)
+                Interlocked.Exchange(ref _openedIn, _xlMain.ToInt64()); // clicked: on the bar of this window
+        }
 
         var starting = !IsEditing;
         Assist.KeyTrace.Step("opening");
