@@ -25,6 +25,11 @@ internal sealed class ClipboardKeeper
     private static readonly uint History = RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private static readonly uint Cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
 
+    // Not memory: bitmaps, metafiles, palettes, owner-drawn. And OLE's own, which point at a live object.
+    private static readonly uint[] Handles = { 2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E };
+    private static readonly uint OleObject = RegisterClipboardFormat("DataObject");
+    private static readonly uint OlePrivate = RegisterClipboardFormat("Ole Private Data");
+
     private static readonly uint[] OwnCells = { CfUnicodeText };
 
     private static readonly uint[] All =
@@ -33,6 +38,17 @@ internal sealed class ClipboardKeeper
         RegisterClipboardFormat("PNG"), CfDibV5, CfDib, CfHdrop,
         RegisterClipboardFormat("Preferred DropEffect") // files that were cut stay cut
     };
+
+    /// <summary>Tries to give the clipboard back while another program has it open: every 100 ms.</summary>
+    private const int RetryMs = 100;
+    private const int MaxRetries = 30;
+
+    /// <summary>What was on the clipboard, still to go back (Excel's thread).</summary>
+    private static ClipboardKeeper? _waiting;
+
+    private static UIntPtr _timer;
+    private static TimerProc? _timerProc; // kept alive while the timer runs
+    private static int _retries;
 
     private static IntPtr _window; // owns the clipboard while our text is on it (Excel's thread)
 
@@ -53,7 +69,11 @@ internal sealed class ClipboardKeeper
             return false;
         try
         {
-            Keep();
+            if (_waiting is { } waiting && GetClipboardSequenceNumber() == waiting._ours)
+                _kept.AddRange(waiting._kept); // our own last formula is still on it: the user's comes with us
+            else
+                Keep();
+            StopWaiting();
             EmptyClipboard();
             _borrowed = true;
             MarkPrivate();
@@ -80,25 +100,56 @@ internal sealed class ClipboardKeeper
         if (!_borrowed)
             return;
         _borrowed = false;
+        if (TryRestore(8))
+            return;
+        Logger.Info("FormulaBar: the clipboard is busy: what was on it goes back in a moment");
+        StopWaiting();
+        _waiting = this;
+        _retries = 0;
+        _timerProc ??= OnTimer;
+        _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, RetryMs, _timerProc);
+    }
+
+    private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        if (_waiting is null || _waiting.TryRestore(1))
+        {
+            StopWaiting();
+        }
+        else if (++_retries >= MaxRetries)
+        {
+            Logger.Info("FormulaBar: the clipboard stayed busy: what was on it couldn't be put back");
+            StopWaiting();
+        }
+    }
+
+    private static void StopWaiting()
+    {
+        if (_timer != UIntPtr.Zero)
+            KillTimer(IntPtr.Zero, _timer);
+        _timer = UIntPtr.Zero;
+        _waiting = null;
+    }
+
+    /// <summary>False only when another program has the clipboard open.</summary>
+    private bool TryRestore(int tries)
+    {
         try
         {
             if (GetClipboardSequenceNumber() != _ours)
             {
                 Logger.Info("FormulaBar: the clipboard changed during the commit: left as it is");
-                return;
+                return true;
             }
 
-            if (!Open())
-            {
-                Logger.Info("FormulaBar: the clipboard is busy: what was on it couldn't be put back");
-                return;
-            }
+            if (!Open(tries))
+                return false;
 
             try
             {
                 EmptyClipboard();
                 if (_kept.Count == 0)
-                    return;
+                    return true;
                 MarkPrivate();
                 foreach (var (format, data) in _kept)
                     Put(format, data);
@@ -112,22 +163,27 @@ internal sealed class ClipboardKeeper
         {
             Logger.Error("FormulaBar/clipboard restore", ex);
         }
+
+        return true;
     }
 
     public static void Shutdown()
     {
+        _waiting?.TryRestore(8);
+        StopWaiting();
         if (_window != IntPtr.Zero)
             DestroyWindow(_window);
         _window = IntPtr.Zero;
     }
 
-    private static bool Open()
+    private static bool Open(int tries = 8)
     {
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < tries; i++)
         {
+            if (i > 0)
+                Thread.Sleep(5); // another program has it for a moment
             if (OpenClipboard(_window))
                 return true;
-            Thread.Sleep(5); // another program has it for a moment
         }
 
         return false;
@@ -138,8 +194,9 @@ internal sealed class ClipboardKeeper
         // Cells copied in this Excel: each format is made only now, which takes long for a big range.
         // An edit in Excel's own bar empties the clipboard then; the text is kept all the same.
         GetWindowThreadProcessId(GetClipboardOwner(), out var owner);
-        var ownCells = owner == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
-        foreach (var format in ownCells ? OwnCells : All)
+        var own = owner == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        // A chart or shape copied here has no text. Excel's own edit leaves it, still pasted as a chart.
+        foreach (var format in !own ? All : IsClipboardFormatAvailable(CfUnicodeText) ? OwnCells : OwnObject())
         {
             if (!IsClipboardFormatAvailable(format))
                 continue;
@@ -172,6 +229,16 @@ internal sealed class ClipboardKeeper
         }
     }
 
+    /// <summary>Every format that is plain memory, in its order: Excel takes the first it likes.</summary>
+    private static uint[] OwnObject()
+    {
+        var formats = new List<uint>();
+        for (var f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
+            if (Array.IndexOf(Handles, f) < 0 && f != OleObject && f != OlePrivate)
+                formats.Add(f);
+        return formats.ToArray();
+    }
+
     private static void MarkPrivate()
     {
         var no = new byte[4];
@@ -198,6 +265,14 @@ internal sealed class ClipboardKeeper
         return false;
     }
 
+    private delegate void TimerProc(IntPtr hwnd, uint msg, UIntPtr id, uint time);
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint elapse, TimerProc proc);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool OpenClipboard(IntPtr owner);
 
@@ -215,6 +290,9 @@ internal sealed class ClipboardKeeper
 
     [DllImport("user32.dll")]
     private static extern bool IsClipboardFormatAvailable(uint format);
+
+    [DllImport("user32.dll")]
+    private static extern uint EnumClipboardFormats(uint format);
 
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();

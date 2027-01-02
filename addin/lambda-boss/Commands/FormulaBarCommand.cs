@@ -124,8 +124,8 @@ internal static class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
-                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
                     }
                     catch (Exception ex)
                     {
@@ -520,11 +520,15 @@ internal static class FormulaBarCommand
             ReadActiveCell(); // F2 straight after a move: on the cell it moved to
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        if (!CellsSelected())
+            return false; // a shape or chart: F2 and = are about it
         if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
             return false; // Excel's own F2
         PlaceEdit();
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
+        FormulaBarOverlay.Opening();
+        KeyGate.ReleaseOnceOpen();
         Post(o =>
         {
             try
@@ -533,7 +537,7 @@ internal static class FormulaBarCommand
             }
             finally
             {
-                KeyGate.Release();
+                FormulaBarOverlay.Opened();
             }
         });
         return true;
@@ -721,9 +725,15 @@ internal static class FormulaBarCommand
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
         SelectIfMoved(cell, source);
-        // Excel answers F2 on a locked cell with a dialog: say it here instead.
-        if (!request.Unchanged && (bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
+        // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
+        if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
+            if (request.Unchanged)
+            {
+                WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving");
+                return;
+            }
+
             Post(o => o.CommitFailed($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard."));
             return;
         }
@@ -742,13 +752,49 @@ internal static class FormulaBarCommand
                     Logger.Info($"FormulaBar: Excel refused the formula for {source}");
                     var message = RejectionMessage(request.Text, dialog);
                     Post(o => o.CommitFailed(message));
-                }));
+                },
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
         }
 
+        WriteInstead(request, window, why);
+    }
+
+    /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
+    private static void WriteInstead(CommitRequest request, IntPtr window, string why)
+    {
+        var source = request.Source;
+        var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
+        if (cell is null)
+        {
+            Post(o => o.CommitFailed("The cell can't be reached any more."));
+            return;
+        }
+
         Logger.Info($"FormulaBar: {source} written directly: {why}");
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
+        {
+            WriteInstead(cell, request, window);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/direct commit", ex);
+            var message = $"The formula couldn't be written: {ex.Message}";
+            Post(o => o.CommitFailed(message));
+        }
+        finally
+        {
+            _ownSelection = own;
+        }
+    }
+
+    private static void WriteInstead(dynamic cell, CommitRequest request, IntPtr window)
+    {
+        var source = request.Source;
         IReadOnlyList<CellEdit>? undo = null;
         if (!request.Unchanged)
         {
@@ -785,7 +831,19 @@ internal static class FormulaBarCommand
             ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
         else
             ReadActiveCell();
-        Post(_ => KeyGate.Release());
+        ReleaseToExcel();
+    }
+
+    /// <summary>
+    ///     Plays the kept keys back to Excel, once the overlay has taken those still waiting for it
+    ///     (below input in priority): released sooner, such a key would come after later ones.
+    /// </summary>
+    private static void ReleaseToExcel()
+    {
+        if (_dispatcher is { HasShutdownStarted: false } dispatcher)
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(KeyGate.Release));
+        else
+            KeyGate.Release();
     }
 
     /// <summary>
@@ -869,7 +927,7 @@ internal static class FormulaBarCommand
             finally
             {
                 _ownSelection = false;
-                KeyGate.Release();
+                ReleaseToExcel();
             }
         });
 
@@ -1133,7 +1191,8 @@ internal static class FormulaBarCommand
             dynamic ws = active.Worksheet;
             if ((string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
                                                          && (string)active.Address(false, false) == source.Address
-                                                         && (selected is null || SelectionAddress() == selected))
+                                                         && (selected is null || SelectionAddress() == selected)
+                                                         && CellsSelected())
                 return;
         }
 
@@ -1148,6 +1207,27 @@ internal static class FormulaBarCommand
 
         sheet.Range[selected].Select();
         cell.Activate();
+    }
+
+    /// <summary>Cells are selected, not a shape or a chart (which would take the keys).</summary>
+    private static bool CellsSelected()
+    {
+        object? selection = null;
+        try
+        {
+            dynamic app = _app!;
+            selection = (object?)app.Selection;
+            return selection is not null && IsRange(selection);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/selected", ex);
+            return true;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(selection);
+        }
     }
 
     /// <summary>

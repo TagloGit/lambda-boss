@@ -106,7 +106,7 @@ internal static class ArgumentHints
         foreach (var call in scan.Calls)
         {
             var sig = scan.SignatureOf(call, catalog);
-            if (sig is null)
+            if (sig is not { CountsCertain: true })
                 continue;
             var count = call.ArgumentCount(text);
             var at = call.EndOffset(text.Length);

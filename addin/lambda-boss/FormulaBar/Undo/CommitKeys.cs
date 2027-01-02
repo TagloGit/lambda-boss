@@ -64,14 +64,24 @@ internal static class CommitKeys
         Empty
     }
 
-    /// <summary>
-    ///     The whole batch: held modifiers up, F2, select all the text, paste, the finishing key.
-    ///     Ctrl+End then Ctrl+Shift+Home selects; Ctrl+A would open the Function Arguments dialog.
-    /// </summary>
-    public static List<KeyStroke> Batch(IEnumerable<ushort> heldModifiers, Content content, FinishKey finish)
+    /// <summary>Alt and Win: while one is down the user may be switching programs, so nothing is sent.</summary>
+    public static readonly ushort[] Switching = { VkLMenu, VkRMenu, VkLWin, VkRWin };
+
+    /// <summary>Held keys up, then F2: on its own, so nothing follows until Excel is seen to be editing.</summary>
+    public static List<KeyStroke> OpenEdit(IEnumerable<ushort> heldKeys)
     {
-        var keys = heldModifiers.Select(m => new KeyStroke(m, true)).ToList();
+        var keys = LetGo(heldKeys);
         Press(keys, VkF2);
+        return keys;
+    }
+
+    /// <summary>
+    ///     In Excel's edit: held keys up, select all the text, paste, the finishing key. Ctrl+End then
+    ///     Ctrl+Shift+Home selects; Ctrl+A would open the Function Arguments dialog.
+    /// </summary>
+    public static List<KeyStroke> Fill(IEnumerable<ushort> heldKeys, Content content, FinishKey finish)
+    {
+        var keys = LetGo(heldKeys);
         if (content != Content.Unchanged)
         {
             Press(keys, VkEnd, VkControl);
@@ -109,6 +119,32 @@ internal static class CommitKeys
 
         return keys;
     }
+
+    private static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
+        heldKeys.Select(k => new KeyStroke(k, true)).ToList();
+
+    /// <summary>
+    ///     The modifiers to let go when held keys are given up: those we pressed (playing keys back)
+    ///     that the user has let go since. Without this they would stay down.
+    /// </summary>
+    public static List<ushort> StillDownByUs(IEnumerable<ushort> pressedByUs, IReadOnlyList<KeyStroke> heldFromUser) =>
+        pressedByUs.Where(m => heldFromUser.Any(k => k.Vk == m) && heldFromUser.Last(k => k.Vk == m).Up).ToList();
+
+    /// <summary>
+    ///     The modifiers whose last held stroke is an up. Windows knows they are up, but the program
+    ///     never saw it: to Excel, F2 would be Ctrl+F2. They are let go once more.
+    /// </summary>
+    public static List<ushort> UpsHeldBack(IEnumerable<KeyStroke> held) =>
+        held.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk).Where(g => g.Last().Up).Select(g => g.Key).ToList();
+
+    /// <summary>
+    ///     The modifiers these keys would leave down though the user has let them go: that happened
+    ///     while another program had the keyboard.
+    /// </summary>
+    public static List<ushort> LeftDown(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released, Func<ushort, bool> isDown) =>
+        keys.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk)
+            .Where(g => !g.Last().Up && !released.Contains(g.Key) && !isDown(g.Key))
+            .Select(g => g.Key).ToList();
 
     private static void Press(List<KeyStroke> keys, ushort vk, params ushort[] modifiers)
     {

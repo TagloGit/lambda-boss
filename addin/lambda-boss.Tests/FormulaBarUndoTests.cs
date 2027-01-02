@@ -21,19 +21,39 @@ public class CommitKeysTests
     [InlineData((int)FinishKey.Enter)]
     [InlineData((int)FinishKey.ShiftTab)]
     [InlineData((int)FinishKey.CtrlShiftEnter)]
-    public void Batch_LetsHeldKeysGoFirst_AndLeavesNothingDown(int finish)
+    public void Fill_LetsHeldKeysGoFirst_AndLeavesNothingDown(int finish)
     {
-        var keys = CommitKeys.Batch(new[] { Shift }, CommitKeys.Content.Paste, (FinishKey)finish);
+        var keys = CommitKeys.Fill(new[] { Shift }, CommitKeys.Content.Paste, (FinishKey)finish);
         Assert.Equal(Up(Shift), keys[0]);
-        Assert.Equal(Down(CommitKeys.VkF2), keys[1]);
         Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
     }
 
     [Fact]
-    public void Batch_UnchangedText_IsNotSelectedOrPasted()
+    public void Fill_UnchangedText_IsNotSelectedOrPasted()
     {
-        var keys = CommitKeys.Batch(Array.Empty<ushort>(), CommitKeys.Content.Unchanged, FinishKey.Enter);
-        Assert.Equal(new[] { Down(CommitKeys.VkF2), Up(CommitKeys.VkF2), Down(CommitKeys.VkReturn), Up(CommitKeys.VkReturn) }, keys);
+        var keys = CommitKeys.Fill(Array.Empty<ushort>(), CommitKeys.Content.Unchanged, FinishKey.Enter);
+        Assert.Equal(new[] { Down(CommitKeys.VkReturn), Up(CommitKeys.VkReturn) }, keys);
+    }
+
+    [Fact]
+    public void UpsHeldBack_AreModifiersWhoseLastStrokeIsUp()
+    {
+        Assert.Equal(new[] { Ctrl },
+            CommitKeys.UpsHeldBack(new[] { Up(Ctrl), Up(CommitKeys.VkReturn), Up(Shift), Down(Shift) }));
+    }
+
+    [Fact]
+    public void LeftDown_IsAModifierLetGoInAnotherProgram()
+    {
+        var keys = new[] { Down(Ctrl), Down(A), Up(A), Down(Alt), Down(Shift) };
+        Assert.Equal(new[] { Alt }, CommitKeys.LeftDown(keys, new[] { Ctrl }, vk => vk == Shift));
+    }
+
+    [Fact]
+    public void GivingUp_LetsGoOnlyWhatWePressed_AndTheUserReleased()
+    {
+        Assert.Equal(new[] { Shift }, CommitKeys.StillDownByUs(new[] { Shift, Ctrl }, new[] { Down(A), Up(Shift), Up(Alt) }));
+        Assert.Empty(CommitKeys.StillDownByUs(new[] { Shift }, new[] { Up(Shift), Down(Shift) }));
     }
 
     [Fact]
@@ -164,6 +184,9 @@ public class EvalSafetyTests
     [InlineData("=SUM(INDIRECT(\"A1\"))")]
     [InlineData("=T[@Price]*2")]
     [InlineData("=SUM(@A1:A3)")]
+    [InlineData("=[Other.xlsx]Sheet1!A1+1")]
+    [InlineData("=SUM('C:\\x\\[Other.xlsx]Sheet 1'!A1:A3)")]
+    [InlineData("=Other.xlsx!rate")]
     [InlineData("=CUBEVALUE(\"x\")")]
     public void WhatEvaluateGetsWrong_IsRuledOut(string formula) => Assert.NotNull(EvalSafety.Of(formula).Why);
 
@@ -172,6 +195,8 @@ public class EvalSafetyTests
     [InlineData("=ROW(A1)", false, false)]
     [InlineData("=A1", false, false)]
     [InlineData("=Sheet1!A1", true, true)]
+    [InlineData("=Sheet1!A:A", true, true)]
+    [InlineData("=Sheet1!$1:$1", true, false)]
     [InlineData("=Sheet1!$A$1", true, false)]
     public void DependingOnTheCell(string formula, bool isName, bool expected) =>
         Assert.Equal(expected, EvalSafety.Of(formula, isName).ReadsPosition);
@@ -241,5 +266,29 @@ public class AtCellTests
         Assert.Equal(new PixelRect(100, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(100, 50, 64, 20), 400, 0, 1000));
         Assert.Equal(new PixelRect(600, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 400, 0, 1000));
         Assert.Equal(new PixelRect(0, 50, 1000, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 4000, 0, 1000));
+    }
+
+    [Fact]
+    public void HeldKeys_KeyTheBusyThreadTakesLate_GoesBeforeTheOtherThreads()
+    {
+        var held = new HeldKeys();
+        held.Add(new KeyStroke('S', false), onFirstThread: true);
+        held.Add(new KeyStroke('M', false), onFirstThread: false);
+        held.Add(new KeyStroke('U', false), onFirstThread: true);
+
+        Assert.Equal("SUM", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+
+    [Fact]
+    public void HeldKeys_HandedOverAgain_KeysSoFarStayFirst()
+    {
+        var held = new HeldKeys();
+        held.Add(new KeyStroke('1', false), onFirstThread: true);
+        held.Add(new KeyStroke('2', false), onFirstThread: false);
+        held.HandOver();
+        held.Add(new KeyStroke('4', false), onFirstThread: false);
+        held.Add(new KeyStroke('3', false), onFirstThread: true);
+
+        Assert.Equal("1234", string.Concat(held.Select(k => (char)k.Vk)));
     }
 }

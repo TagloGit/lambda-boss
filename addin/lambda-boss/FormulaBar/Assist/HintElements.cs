@@ -86,6 +86,8 @@ internal sealed class HintGenerator : VisualLineElementGenerator
         return true;
     }
 
+    public IEnumerable<int> Offsets => _hints.Select(h => h.Offset);
+
     public bool HasHintAt(int offset) => _hints.Any(h => h.Offset == offset);
 
     /// <summary>

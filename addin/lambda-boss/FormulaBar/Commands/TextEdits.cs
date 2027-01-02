@@ -18,9 +18,10 @@ internal static class CaretMap
     ///     <paramref name="newText" />, when the two differ only in whitespace: after the same number
     ///     of non-whitespace characters, so it stays on the same character of the same token. A caret
     ///     at the start of a token (whitespace before it, or the text's start) stays at that token's
-    ///     start.
+    ///     start; with <paramref name="afterCharacter" /> it stays straight after the character before it
+    ///     instead (a fold starts after its bracket).
     /// </summary>
-    public static int AfterWhitespaceChange(string oldText, int caret, string newText)
+    public static int AfterWhitespaceChange(string oldText, int caret, string newText, bool afterCharacter = false)
     {
         caret = Math.Max(0, Math.Min(caret, oldText.Length));
         var seen = 0;
@@ -40,7 +41,7 @@ internal static class CaretMap
 
         // The caret sat right before a non-whitespace character: put it right before that
         // character again (skipping the new layout's indent), not at the end of the line above.
-        var beforeToken = caret < oldText.Length && !char.IsWhiteSpace(oldText[caret]);
+        var beforeToken = !afterCharacter && caret < oldText.Length && !char.IsWhiteSpace(oldText[caret]);
         if (beforeToken)
             while (pos < newText.Length && char.IsWhiteSpace(newText[pos]))
                 pos++;
@@ -129,6 +130,32 @@ internal static class TokenOccurrences
 /// </summary>
 internal static class LinkedEdit
 {
+    /// <summary>
+    ///     An edit of its own in each span (accepting from the list: <c>(</c> may follow one and not the
+    ///     next), in the spans' order. The spans after all of them, and the caret, which
+    ///     <paramref name="primary" />'s edit sets. Null when an edit starts outside its span.
+    /// </summary>
+    public static (IReadOnlyList<TextSpan> Spans, int Caret)? Each(IReadOnlyList<TextSpan> spans,
+        IReadOnlyList<Assist.CompletionEdit> edits, int primary)
+    {
+        var result = new TextSpan[spans.Count];
+        var caret = 0;
+        var shift = 0;
+        foreach (var i in Enumerable.Range(0, spans.Count).OrderBy(i => spans[i].Start))
+        {
+            var (s, e) = (spans[i], edits[i]);
+            if (e.Start < s.Start || e.Start > s.End)
+                return null;
+            var rest = Math.Max(0, s.End - (e.Start + e.Length));
+            result[i] = new TextSpan(s.Start + shift, e.Start - s.Start + e.Insert.Length + rest);
+            if (i == primary)
+                caret = e.Caret + shift;
+            shift += e.Insert.Length - e.Length;
+        }
+
+        return (result, caret);
+    }
+
     /// <summary>
     ///     Replaces <paramref name="removeLength" /> characters at <paramref name="offsetInSpan" /> of
     ///     each span with <paramref name="insert" />. Spans are disjoint; the result's spans are in the

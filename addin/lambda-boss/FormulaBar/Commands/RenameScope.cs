@@ -47,7 +47,8 @@ internal static class RenameScope
         FormulaAst ast;
         try
         {
-            ast = FormulaParser.Parse(text);
+            // An unfinished formula reads with its open brackets closed.
+            ast = FormulaParser.Parse(text + Assist.FormulaScan.Closers(text));
         }
         catch (FormatException)
         {
