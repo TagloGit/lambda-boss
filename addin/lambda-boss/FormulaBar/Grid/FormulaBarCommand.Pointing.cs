@@ -41,9 +41,14 @@ internal static partial class FormulaBarCommand
     private static (int Row, int Column)? _dragCell;
 
     /// <summary>What to do after the commit an arrow or a click on the sheet asked for.</summary>
-    private static volatile Action<object>? _afterPointedCommit;
+    private static volatile PointedMove? _afterPointedCommit;
+
+    /// <param name="Make">Gets the written cell.</param>
+    /// <param name="Window">Excel's window it leads to, which then has the keyboard; zero: the one the edit began in.</param>
+    private sealed record PointedMove(Action<object> Make, IntPtr Window);
 
     private static string? _lastPointed;
+    private static bool _isComingBack;
 
     /// <summary>Forgets the last edit's pointing when a new edit has begun.</summary>
     private static void FreshPointing()
@@ -235,7 +240,7 @@ internal static partial class FormulaBarCommand
         var open = GridPointing.LiveAnyThread || GridPointing.SpotAnyThread == PointSpot.Open;
         if (!open && GridPointing.SpotAnyThread == PointSpot.Finished)
         {
-            CommitThen(_ => Show(pointing: false));
+            CommitThen(_ => Show(pointing: false), FormulaBarNative.TopLevelOf(grid));
             return;
         }
 
@@ -282,15 +287,16 @@ internal static partial class FormulaBarCommand
     ///     Excel enters a finished formula when an arrow or a click moves on. Asks the editor to
     ///     commit; <paramref name="then" /> gets the written cell, in the commit's own macro.
     /// </summary>
-    private static void CommitThen(Action<object> then)
+    /// <param name="window">See <see cref="PointedMove" />.</param>
+    private static void CommitThen(Action<object> then, IntPtr window)
     {
-        _afterPointedCommit = then;
+        _afterPointedCommit = new PointedMove(then, window);
         Post(o => o.Pointing?.CommitAndMove());
     }
 
     /// <summary>Window thread: an arrow with nothing to point for. The formula is entered and the selection moves.</summary>
     internal static void SetMoveAfterCommit(PointKey key, bool ctrl, bool extend) =>
-        _afterPointedCommit = cell =>
+        _afterPointedCommit = new PointedMove(cell =>
         {
             if (key is PointKey.NextSheet or PointKey.PreviousSheet)
             {
@@ -319,7 +325,7 @@ internal static partial class FormulaBarCommand
                 HiddenSheetEvaluator.Release(sheet);
                 HiddenSheetEvaluator.Release(window);
             }
-        };
+        }, IntPtr.Zero);
 
     /// <summary>The formula is in: make the move that asked for it, and give the sheet it leads to the keyboard.</summary>
     private static void MoveAfterPointedCommit(SourceCell source)
@@ -334,8 +340,19 @@ internal static partial class FormulaBarCommand
             cell = (object?)Resolve(source);
             if (cell is null || then is null)
                 return;
-            then(cell);
-            ExcelEditCommit.FocusGrid(new IntPtr((int)((dynamic)_app!).Hwnd));
+            var window = then.Window;
+            if (window == IntPtr.Zero)
+            {
+                // An arrow moves on from the cell. The user has gone to another window since: nothing to move there.
+                window = OwnWindow(cell, out bool isActive);
+                if (!isActive || window != _editWindow || OtherWorkbookInFront(cell) is not null)
+                    return;
+            }
+
+            // Not Excel's own window: that can be another one already, and would get what was typed since.
+            then.Make(cell);
+            ExcelEditCommit.FocusGrid(window);
+            KeyGate.LeadTo(window);
         }
         catch (Exception ex)
         {
@@ -358,6 +375,32 @@ internal static partial class FormulaBarCommand
     {
         try
         {
+            // The click that brings the user back from another program only does that. During a commit it's
+            // for the sheet, after the formula is in.
+            if (phase == PointerPhase.Down)
+            {
+                EndDrag();
+                _keptDown = null;
+                var origin = FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread ? KeyGate.OriginOfClick() : ClickOrigin.Ordinary;
+                _isComingBack = origin != ClickOrigin.Ordinary;
+                if (origin == ClickOrigin.Unknown)
+                {
+                    Logger.Info("FormulaBar/mouse: a click from about when another program was in front: not used");
+                    KeyGate.LoseClick(); // perhaps meant for the formula: what is typed after it can't go in without
+                }
+            }
+
+            if (_isComingBack && phase != PointerPhase.RightDown)
+            {
+                if (phase == PointerPhase.Up)
+                {
+                    _isComingBack = false;
+                    Post(o => o.FinishPointing());
+                }
+
+                return true;
+            }
+
             switch (phase)
             {
                 case PointerPhase.Up when _keptDown is { } kept:
@@ -393,7 +436,7 @@ internal static partial class FormulaBarCommand
             var click = new KeptClick(phase, x, y, grid, IsKeyDown(0x10), IsKeyDown(0x11));
             if (phase != PointerPhase.RightDown)
                 _keptDown = click;
-            KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread);
+            KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread, FormulaBarNative.TopLevelOf(grid));
             var number = ++_clicksKept;
             _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => _caughtUp = number));
             return true;
@@ -402,7 +445,10 @@ internal static partial class FormulaBarCommand
         {
             EndDrag();
             Logger.Error("FormulaBar/pointer", ex);
-            return false;
+            if (phase is not (PointerPhase.Down or PointerPhase.DoubleDown) || !FormulaBarOverlay.EditingAnyThread)
+                return false;
+            KeyGate.LoseClick();
+            return true; // Excel would move the selection
         }
     }
 
@@ -417,7 +463,7 @@ internal static partial class FormulaBarCommand
         {
             window = WindowOf(grid);
             if (window is null)
-                return false;
+                return true; // looked at again in its turn, and lost openly if it's still not found
             if (!IsActive(window))
                 return true; // no cell is found in a window that isn't active
             sheet = (object)((dynamic)window).ActiveSheet;
@@ -454,6 +500,7 @@ internal static partial class FormulaBarCommand
     private static void BackToSource(SourceCell source)
     {
         BringToFront(_editWindow);
+        KeyGate.LeadTo(_editWindow);
         SelectOn(source.Workbook, source.Sheet, source.Address);
     }
 
@@ -512,9 +559,9 @@ internal static partial class FormulaBarCommand
             {
                 var target = CellNames.Address(block.Box, false);
                 if (new IntPtr((int)((dynamic)window).Hwnd) == _editWindow)
-                    CommitThen(_ => SelectOn(bookName, sheetName, target));
+                    CommitThen(_ => SelectOn(bookName, sheetName, target), _editWindow);
                 else // from another window Excel goes back to the formula's own, and the click is spent
-                    CommitThen(_ => BackToSource(source));
+                    CommitThen(_ => BackToSource(source), _editWindow);
                 return true;
             }
 

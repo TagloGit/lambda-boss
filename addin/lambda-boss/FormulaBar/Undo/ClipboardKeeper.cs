@@ -60,12 +60,63 @@ internal sealed class ClipboardKeeper
     ///     Puts <paramref name="text" /> on the clipboard, keeping what was there. False, with the
     ///     clipboard as it was, when another program has it open. Excel's thread.
     /// </summary>
-    public bool Borrow(string text)
+    public bool Borrow(string text) => Borrow(text, 8);
+
+    /// <summary>
+    ///     Our text is on the clipboard and nobody has it open: a paste brings it. What another program
+    ///     put there since is the user's now: it is kept, and ours goes on again. False: not now.
+    /// </summary>
+    public bool Ready(string text)
+    {
+        if (!_borrowed)
+            return Borrow(text, 1);
+        if (!Open(1))
+            return false;
+        try
+        {
+            // By what is on it, not by its number: a program may have been quicker than our reading that,
+            // or a clipboard tool has put our own text back. With it open, nobody can get in between.
+            if (TextOnIt() == text)
+            {
+                _ours = GetClipboardSequenceNumber();
+                return true;
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+
+        _kept.Clear();
+        _borrowed = false;
+        return Borrow(text, 1);
+    }
+
+    private static string? TextOnIt()
+    {
+        var handle = IsClipboardFormatAvailable(CfUnicodeText) ? GetClipboardData(CfUnicodeText) : IntPtr.Zero;
+        var from = handle == IntPtr.Zero ? IntPtr.Zero : GlobalLock(handle);
+        if (from == IntPtr.Zero)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUni(from);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
+    }
+
+    /// <summary>Nothing else has been copied since.</summary>
+    public bool IsOurs => _borrowed && GetClipboardSequenceNumber() == _ours;
+
+    private bool Borrow(string text, int tries)
     {
         if (_window == IntPtr.Zero)
             _window = CreateWindowEx(0, "STATIC", "LambdaBossClipboard", 0, 0, 0, 0, 0, new IntPtr(-3) /* message-only */,
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        if (!Open())
+        if (!Open(tries))
             return false;
         try
         {

@@ -119,10 +119,11 @@ internal static class KeyGate
     ///     with <see cref="EndTurn" /> or <see cref="PutBack(int, bool)" />. It is called under the lock:
     ///     only queue work in it. Excel's thread.
     /// </summary>
-    public static void KeepClick(Action<int> turn, bool committing)
+    /// <param name="window">The workbook window clicked. When another one has come in front by its turn, the click is lost.</param>
+    public static void KeepClick(Action<int> turn, bool committing, IntPtr window)
     {
         using (Gate.Enter())
-            Keeper.KeepClick(turn, committing);
+            Keeper.KeepClick(turn, committing, window.ToInt64());
     }
 
     /// <summary>The click is done, and the keys after it follow; or it can't be, and they go with it. On the thread that gets them.</summary>
@@ -140,6 +141,23 @@ internal static class KeyGate
     {
         using (Gate.Enter())
             return Keeper.PutBack(turn, busy);
+    }
+
+    /// <summary>No key is kept or on its way. Any thread.</summary>
+    public static bool IsIdle => Keeper.IsIdle;
+
+    /// <summary>See <see cref="GateKeeper.LeadTo" />. Excel's thread.</summary>
+    public static void LeadTo(IntPtr window)
+    {
+        using (Gate.Enter())
+            Keeper.LeadTo(window.ToInt64());
+    }
+
+    /// <summary>See <see cref="GateKeeper.EditWindow" />. Excel's thread.</summary>
+    public static void EditIn(IntPtr window)
+    {
+        using (Gate.Enter())
+            Keeper.EditWindow = window.ToInt64();
     }
 
     /// <summary>The same hold goes on, but the keyboard goes back from the overlay to Excel. Before it does.</summary>
@@ -256,6 +274,9 @@ internal static class KeyGate
     /// <summary>The batch's keys have all reached Excel.</summary>
     public static bool BatchDelivered => Keeper.BatchDelivered;
 
+    /// <inheritdoc cref="GateKeeper.IsBatchElsewhere" />
+    public static bool IsBatchElsewhere => Keeper.IsBatchElsewhere;
+
     /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
     public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
 
@@ -340,8 +361,9 @@ internal static class KeyGate
                 {
                     var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
                     var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
+                    var elsewhere = ofBatch.Vk != CommitKeys.VkEscape && !ExcelEditCommit.HasKeyboard();
                     using (Gate.Enter())
-                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused))
+                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused, elsewhere))
                             return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
@@ -464,6 +486,22 @@ internal static class KeyGate
             FormulaBarNative.GetForegroundWindow() is var front && front == IntPtr.Zero ? FrontWindow.None
             : IsOurs(front) ? FrontWindow.Ours : FrontWindow.Other;
 
+        public bool IsInCells
+        {
+            get
+            {
+                var front = FormulaBarNative.GetForegroundWindow();
+                if (front == FormulaBarOverlay.HandleAnyThread)
+                    return true;
+                if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
+                    return false;
+                // The grid, the edit in the cell and the one in the formula bar: EXCEL7, EXCEL6, EXCEL<. Not the Name Box or a pane.
+                var focus = FormulaBarNative.FocusOf(_excelThread);
+                return focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is var name
+                    && (name.StartsWith("EXCEL", StringComparison.Ordinal) || name.StartsWith("XL", StringComparison.Ordinal));
+            }
+        }
+
         public int ExcelRunsSince => Environment.TickCount - _excelRan > ExcelGapMs ? Environment.TickCount : _excelBack;
 
         public bool IsKeyWaiting => KeyGate.IsKeyWaiting;
@@ -495,19 +533,29 @@ internal static class KeyGate
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
 
+        public long LastWindow => NoteWindow().Last.ToInt64();
+
+        public int WindowSince => NoteWindow().Since;
+
+        public long WindowBefore => NoteWindow().Before.ToInt64();
+
         public bool IsSettled => !FormulaBarOverlay.OpeningAnyThread && !ExcelEditCommit.IsRunning;
 
         // Excel's own mode only on its thread, and only what may be asked at any time.
         public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
 
+        public bool IsOverlayOpen => FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread;
+
         public int ExcelFreeAt => _excelFree;
 
         public int OverlayFreeAt => _overlayFree;
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn, bool again)
         {
-            MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again.");
+            if (typedOn == 0 && !again)
+                MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
@@ -537,10 +585,65 @@ internal static class KeyGate
     private static volatile int _excelFree;
     private static volatile int _overlayFree;
     private static volatile bool _beeped;
+    private static readonly object AwayLock = new();
+    private static int? _leftAt;
+    private static int? _backAt;
+
+    /// <summary>See <see cref="GateKeeper.OriginOf" />: of the click Excel's thread takes now.</summary>
+    public static ClickOrigin OriginOfClick()
+    {
+        NoteFront();
+        lock (AwayLock)
+            return GateKeeper.OriginOf(_leftAt, _backAt, _excelFree, Environment.TickCount);
+    }
+
+    /// <inheritdoc cref="GateKeeper.LoseClick" />
+    public static void LoseClick()
+    {
+        using (Gate.Enter())
+            Keeper.LoseClick();
+    }
+
+    private static void NoteFront()
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front == IntPtr.Zero)
+            return;
+        var ours = IsOurs(front);
+        lock (AwayLock)
+        {
+            var isAway = _leftAt is not null && _backAt is null;
+            if (ours && isAway)
+                _backAt = Environment.TickCount;
+            else if (!ours && !isAway)
+                (_leftAt, _backAt) = (Environment.TickCount, null);
+        }
+    }
+
+    private static readonly object WindowLock = new();
+    private static IntPtr _window;
+    private static IntPtr _windowBefore;
+    private static int _windowSince;
+
+    /// <summary>
+    ///     Looks which of Excel's windows is in front, or last was, since when, and which before it. Any
+    ///     thread: the overlay's does while Excel is busy.
+    /// </summary>
+    private static (IntPtr Last, int Since, IntPtr Before) NoteWindow()
+    {
+        lock (WindowLock)
+        {
+            var front = FormulaBarNative.GetForegroundWindow();
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
+                (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
+            return (_window, _windowSince, _windowBefore);
+        }
+    }
 
     /// <summary>On each of the two threads: it has come round, with no key and no click waiting.</summary>
     private static void OnFreeTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
     {
+        NoteWindow();
         var onExcel = FormulaBarNative.GetCurrentThreadId() == _excelThread;
         if ((onExcel ? _excelHook : _overlayHook) == IntPtr.Zero)
         {
@@ -548,6 +651,7 @@ internal static class KeyGate
             return;
         }
 
+        NoteFront();
         if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
             return;
         if (onExcel)

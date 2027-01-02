@@ -8,10 +8,10 @@ namespace LambdaBoss.FormulaBar.Results;
 /// <summary>Who wants an evaluation.</summary>
 internal enum EvalAsk
 {
-    /// <summary>Nobody asked (the value at the caret): only if it costs nothing, whatever the option says.</summary>
+    /// <summary>Nobody asked (the value at the caret, or on typing <c>)</c>): only if it costs nothing, whatever the option says.</summary>
     Free,
 
-    /// <summary>Follows from something asked earlier (a pin, a step, typing <c>)</c>).</summary>
+    /// <summary>Follows from something asked earlier (a pin, a step).</summary>
     Automatic,
 
     /// <summary>The user asked (F9, Ctrl+Click).</summary>

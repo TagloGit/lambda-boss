@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -26,13 +25,14 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Enter", "Write into every selected cell (option ctrl-enter: new line)"),
         new KeyEntry("Editing", "Ctrl+Shift+Enter", "Write as a legacy array formula"),
         new KeyEntry("Editing", "Alt+Enter", "New line"),
-        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
+        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D, a result or this sheet)"),
         new KeyEntry("Editing", "F2", "Arrow keys: point at cells (Enter mode), or move in the text (Edit mode)"),
         new KeyEntry("Editing", "F4", "Turn $ on and off: A1, $A$1, A$1, $A1"),
         new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "In Edit mode (F2): to the previous, next name, number, operator or bracket (Shift selects)"),
         new KeyEntry("Editing", "Double-click", "Select the whole reference or name (A1:B5, Sales[Amount])"),
         new KeyEntry("Editing", "Ctrl+Shift+A", "After a function's name or bracket: write its argument names"),
         new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
+        new KeyEntry("Editing", "Ctrl+,", "Options (also on the sheet, the gear, or right-click)"),
         new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
 
         new KeyEntry("Pointing", "Arrows", "Point at a cell; after a finished value, enter the formula and move"),
@@ -49,6 +49,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Completion list", "Esc", "Close the list"),
 
         new KeyEntry("Results", "F9", "Show the value of the selection, else the call at the caret, else the formula; again: the call around it (option: put the value in the text)"),
+        new KeyEntry("Results", "Ctrl+Z after F9", "Only close the result; the next one undoes"),
         new KeyEntry("Results", "Shift+F9", "Back to the smaller part"),
         new KeyEntry("Results", "Alt+F9", "The other one: put the value in the text, or show it"),
         new KeyEntry("Results", "Ctrl+Click", "Show the value of the call or name clicked (also read-only)"),
@@ -72,6 +73,9 @@ internal static class FormulaBarKeys
         new KeyEntry("Read-only, floating window focused", "Enter, F2", "Edit"),
         new KeyEntry("Read-only, floating window focused", "Esc", "Keyboard back to Excel")
     };
+
+    /// <summary>Ctrl+, opens the options. Ctrl+Shift+O is Excel's: it selects the cells with notes.</summary>
+    public static bool IsOptionsKey(Key key, ModifierKeys mods) => key == Key.OemComma && mods == ModifierKeys.Control;
 
     /// <summary>F1 or Ctrl+Shift+/ (the <c>/</c> key on a US layout).</summary>
     public static bool IsSheetKey(Key key, ModifierKeys mods) =>
@@ -126,23 +130,19 @@ internal sealed class KeySheetPopup
             Add(grid, row, 0, new TextBlock
             {
                 Text = entry.Keys,
-                FontFamily = FormulaBarTheme.Font,
                 Margin = new Thickness(8, 0, 12, 0)
-            });
+            }.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font)));
             Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
         }
 
         Add(grid, row, 0, new TextBlock
         {
             Text = "F1 or Esc closes this.",
-            Foreground = Brushes.Gray,
             Margin = new Thickness(0, 6, 0, 0)
-        }, span: 2);
+        }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.SheetMuted)), span: 2);
 
         var border = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(1),
             Child = new ScrollViewer
             {
@@ -152,7 +152,11 @@ internal sealed class KeySheetPopup
                 Focusable = false
             }
         };
-        System.Windows.Documents.TextElement.SetFontSize(border, 11);
+        border.Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background))
+            .Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.SheetBorder))
+            .Paint(System.Windows.Documents.TextElement.ForegroundProperty, nameof(FormulaBarTheme.PanelText))
+            .Paint(System.Windows.Documents.TextElement.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
+        FormulaBarTheme.Attach(border, controls: true);
         System.Windows.Automation.AutomationProperties.SetAutomationId(border, "KeySheet");
         return border;
     }

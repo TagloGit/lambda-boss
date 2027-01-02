@@ -126,9 +126,10 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
 | Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
-| Editing | Esc | discard the edit and the unpinned card |
+| Editing | Esc | close the result that was asked for, if one is open; else discard the edit |
 | Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
 | Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
+| Sheet, editing | Ctrl+, | options (Ctrl+Shift+O is Excel's: it selects the cells with notes) |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -138,10 +139,11 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
+| Results | Ctrl+Z straight after F9 | only close the result: nothing in the text changes. After typing or moving, and the second time, undo as usual |
 | Results | Shift+F9 | back to the narrower part |
 | Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
-| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`); never by clearing the undo list: then nothing shows, and F9 asks |
 | Results | Ctrl+Shift+E | error origin |
 | Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
@@ -155,8 +157,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 **Order, where keys meet.** Window first (Ctrl+Shift+D, F1, Ctrl+Shift+/, Esc while the key sheet
 is open, Ctrl+Shift+G), then the editor (the completion list, then the text commands: F9 on a chain
 link, Ctrl+D, Esc ending Ctrl+D), then the text area (the overlay's Enter/Esc/Tab, the results' F9 and
-Ctrl+Shift+E, the steppers' Alt+arrows). So Esc closes the key sheet, then the list, then Ctrl+D, and
-only then discards the edit; Enter inserts from the list only as above, and with a dot chain waiting
+Ctrl+Shift+E, the steppers' Alt+arrows). So Esc closes the key sheet, then the list, then Ctrl+D, then
+the result asked for, and only then discards the edit; Enter inserts from the list only as above, and with a dot chain waiting
 on the workbook's names (≤300 ms) it commits once they arrive, with the move the Enter asked for.
 **Not bound:** Ctrl+Shift+U stays Excel's (grow the bar) when the grid has focus and does nothing in
 the overlay; F1 on the grid stays Excel's help. AvalonEdit's own Ctrl+D (delete line) is never
@@ -253,6 +255,10 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
 - A value shows only when asked for, and goes by itself: in `near` at the next key, in `card` and
   `line` at the next edit; `side` keeps the last 8 and greys the ones from before the last edit. All
   but pins go when the edit ends. `line` has no pins.
+- **Excel's habit.** There F9 replaces the text and Ctrl+Z or Esc brings it back. Here F9 changes nothing,
+  so the first Ctrl+Z or Esc after it only closes the result (`ResultClosing`), also one still on its
+  way ("Working out the value…" after 300 ms); held down, it does no more. A value that came by itself never takes the Esc. Where F9 replaces,
+  Ctrl+Z brings the formula back.
 - **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
   if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
   the yes to "this would clear Excel's undo list"; only F9 does, pressed while that
@@ -278,8 +284,13 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
 ### Committing (option `commit`)
 
 - **`excel` (default).** The overlay hands the text to Excel's own edit: clipboard, focus to the
-  grid, F2, and once Excel is seen to be editing one `SendInput` batch (select all, Ctrl+V, the
-  user's finishing key). 65–140 ms in the VM. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+  grid, F2, and once Excel is seen to be editing select all and Ctrl+V. The user's finishing key only
+  goes once the text is seen in Excel's edit. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+- **A commit counts as done only when the cell shows it** (`CommitCheck`). A paste brings nothing while
+  another program has the clipboard, and could bring that program's text. So it waits for the clipboard,
+  up to 2 s, and pastes again until the text is in the edit; nothing else is ever entered. If the cell
+  still doesn't have it after Enter (a macro emptied it, say), or the 2 s are over, the overlay stays
+  open with the text and says so, and the keys typed since are dropped.
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
@@ -312,6 +323,12 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   With another program in front, kept keys wait, however long, for the cell they were typed for. They are
   given up if the user comes back by clicking or to another workbook window. What is typed in the other
   program is never kept.
+  A commit cut short only by another program is finished by writing the cell directly, mostly while the user
+  is still away, without moving the selection if it is elsewhere by then. If Excel answered with a dialog, the
+  overlay stays open. The click that brings the user back never points.
+  The same goes for another workbook of this Excel. Each of a commit's keys is kept from Excel unless the
+  formula's own window is in front and has the keyboard as Excel takes it: a paste and Enter would else go
+  into the other workbook. Ctrl+Enter fills the cells noted as the commit began, never what is selected by then.
   A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
   (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
@@ -325,7 +342,8 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
-  and `.`, R1C1, a number in a percent cell, F2 not opening an edit (a macro has the key), or no clipboard or keyboard to be had. `DirectUndo`
+  and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
+  Excel's earlier undo steps are gone. `DirectUndo`
   then offers Ctrl+Z and Ctrl+Y over the bar's own edits, 100 deep. Any other edit ends that list,
   as Excel clears it. An array formula written this way can't be undone.
 
@@ -337,6 +355,14 @@ another workbook, an add-in's function; nor does the result hold `#REF!`, `#NAME
 that a cell might show as `#CALC!`. The rest go to the hidden sheet,
 under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and F9 (or
 a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
+
+### Cells it covers (option `show-for`)
+
+With `formulas`, the overlay is there for formula cells and on `=`. A number, text or empty cell
+shows Excel's own bar, and F2 is Excel's. A cell filled by a spill shows its anchor's formula in grey
+and can't be edited; a legacy array formula is Excel's. The active cell is read by a timer message,
+which Windows delivers last, so a held arrow key doesn't wait for it. Known limit: arrow
+keys sent with no gap at all (a macro keyboard) can lose some while the overlay is there.
 
 ### Typing
 
@@ -360,6 +386,9 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
   the bar's own code is compiled on a background thread (`Precompile.cs`).
+- **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
+  its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.
+- **Protected View:** the bar stays away, and an edit under way waits for its own window.
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 
@@ -367,5 +396,18 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
 
 `FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three
 presets: **Minimal** (Excel's own bar, with colours), **Standard** and **Everything**. The options
-window is built from that list. `settings.json` keeps the preset and only what differs from it. A
-change applies at once.
+window (Ctrl+, the gear, or right-click) is built from that list. `settings.json` keeps the preset and
+only what differs from it. A change applies at once, in an open edit too, except the few the window
+marks as counting from the next edit. An option marked `NotYet` is declared but nothing reads it: the
+window shows it greyed.
+
+### Look
+
+With the look-and-feel switch on, the bar takes Lambda Boss's look (option `look`; `excel` keeps the
+white). `Editor/BarLook.cs` turns the theme's values into the bar's, once per look: an immutable set of
+frozen brushes, fonts and sizes. Any text that isn't 4.5 to 1 against everything that can lie behind it is
+moved towards white or black until it is. With the switch off, or in the classic look, the set is
+`BarLook.Excel`, the values from before. A change reaches the overlay's thread by `BeginInvoke`:
+controls follow by resource reference (`FormulaBarTheme.Paint` and `Attach`), and the editor is painted
+again in place, so the text, the caret and the undo steps aren't touched. The editor's window never gets
+the theme's control templates: a new template there would take the keyboard from an open edit.
