@@ -316,29 +316,26 @@ public static class LetToLambdaBuilder
     /// </param>
     internal static string AbsolutizeCellRefs(string text, IReadOnlyCollection<string>? letNames = null)
     {
-        // Same length, so places in it are places in the text.
-        var plain = TrimmedRange.Replace(text, m => m.Value[0] is '"' or '\'' or '[' ? m.Value : m.Value.Replace('.', ' '));
         IReadOnlyList<FormulaToken> tokens;
         try
         {
-            tokens = FormulaParser.Tokenize(plain);
+            tokens = FormulaParser.Tokenize(text);
         }
         catch (FormatException)
         {
             return text;
         }
 
-        var isBound = BoundNames(plain, tokens, letNames ?? Array.Empty<string>());
+        var isBound = BoundNames(text, tokens, letNames ?? Array.Empty<string>());
 
         // Columns and rows are references only in pairs: A:B, Data!A:B, 1:2.
-        static bool IsColon(FormulaToken t) => t is { Type: FormulaTokenType.Operator, Text: ":" };
         LineKind KindAt(int i) =>
             i < 0 || i >= tokens.Count || isBound(i) || tokens[i].Type is not (FormulaTokenType.Name or FormulaTokenType.Number)
                 ? LineKind.None
                 : KindOfLine(tokens[i].Text[(tokens[i].Text.LastIndexOf('!') + 1)..]);
         bool IsLine(int i) => KindAt(i) is var kind && kind != LineKind.None
-            && ((i >= 2 && IsColon(tokens[i - 1]) && KindAt(i - 2) == kind)
-                || (i + 2 < tokens.Count && IsColon(tokens[i + 1]) && KindAt(i + 2) == kind));
+            && ((i >= 2 && tokens[i - 1].IsRange && KindAt(i - 2) == kind)
+                || (i + 2 < tokens.Count && tokens[i + 1].IsRange && KindAt(i + 2) == kind));
 
         var result = new StringBuilder();
         var copied = 0;
@@ -367,15 +364,13 @@ public static class LetToLambdaBuilder
         return result.Append(text, copied, text.Length - copied).ToString();
     }
 
-    // A1.:.B9, A1.:B9 and A1:.B9 (Excel's trimmed ranges), or something to skip whole.
-    private static readonly Regex TrimmedRange = new(@"""(?:[^""]|"""")*""|'(?:[^']|'')*'|\[[^\[\]]*\]|\.:\.?|:\.");
-
     private static bool IsCallAt(IReadOnlyList<FormulaToken> tokens, int i) =>
         i + 1 < tokens.Count && tokens[i + 1].Type == FormulaTokenType.LParen && tokens[i + 1].Lead.Length == 0;
 
     /// <summary>
     ///     Tells which tokens are a LET name or LAMBDA parameter, by scope. When the text can't be
-    ///     parsed, every token spelled like one of <paramref name="names" /> is taken for it.
+    ///     parsed, every token spelled like one of <paramref name="names" />, or like a name the
+    ///     text binds itself, is taken for it.
     /// </summary>
     private static Func<int, bool> BoundNames(
         string text, IReadOnlyList<FormulaToken> tokens, IReadOnlyCollection<string> names)
@@ -384,7 +379,7 @@ public static class LetToLambdaBuilder
         var scopes = FormulaScopes.TryAnalyze(head + text + (names.Count == 0 ? "" : ")"));
         if (scopes == null)
         {
-            var spelled = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            var spelled = new HashSet<string>(names.Concat(DeclaredNames(tokens)), StringComparer.OrdinalIgnoreCase);
             return i => spelled.Contains(tokens[i].Text) && !EndsSheetRange(tokens, i);
         }
 
@@ -393,8 +388,30 @@ public static class LetToLambdaBuilder
         return i => starts.Contains(tokens[i].Start);
     }
 
+    /// <summary>The names an inner LET or LAMBDA binds, found by where they stand: alone in an argument with more to follow.</summary>
+    private static IEnumerable<string> DeclaredNames(IReadOnlyList<FormulaToken> tokens)
+    {
+        var calls = new Stack<bool>(); // whether each open bracket is a LET's or LAMBDA's
+        for (var i = 0; i < tokens.Count; i++)
+            switch (tokens[i].Type)
+            {
+                case FormulaTokenType.LParen:
+                    calls.Push(i > 0 && tokens[i - 1].Type == FormulaTokenType.Name
+                                     && FormulaScopes.Keyword(tokens[i - 1].Text) != null);
+                    break;
+                case FormulaTokenType.RParen when calls.Count > 0:
+                    calls.Pop();
+                    break;
+                case FormulaTokenType.Name when i > 0 && calls.Count > 0 && calls.Peek()
+                                                && tokens[i - 1].Type is (FormulaTokenType.LParen or FormulaTokenType.Comma)
+                                                && tokens[i + 1].Type == FormulaTokenType.Comma:
+                    yield return tokens[i].Text.Trim('[', ']');
+                    break;
+            }
+    }
+
     private static bool EndsSheetRange(IReadOnlyList<FormulaToken> tokens, int i) =>
-        i >= 2 && tokens[i - 1] is { Type: FormulaTokenType.Operator, Text: ":" }
+        i >= 2 && tokens[i - 1].IsRange
         && tokens[i - 2].Type == FormulaTokenType.Name && tokens[i - 2].Text.Contains('!');
 
     private enum LineKind { None, Column, Row }

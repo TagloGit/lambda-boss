@@ -718,6 +718,13 @@ public class LetToLambdaBuilderTests
             Build("=LET(k, 3, k * 2 + A1)", "Calc", ("k", "k", true)));
     }
 
+    // A range to @, and a DDE link, which the parser still can't read: an inner parameter stays as it is.
+    [Theory]
+    [InlineData("LAMBDA(n1,SUM(B1:@INDEX(B:B,n1)))", "LAMBDA(n1,SUM($B$1:@INDEX($B:$B,n1)))")]
+    [InlineData("LAMBDA(n1,[n2],n1+B1+app|topic!item)", "LAMBDA(n1,[n2],n1+$B$1+app|topic!item)")]
+    public void InnerParameterThatLooksLikeACell_Stays(string text, string expected) =>
+        Assert.Equal(expected, LetToLambdaBuilder.AbsolutizeCellRefs(text, new[] { "k" }));
+
     // A name shadows a cell or column only where it's in scope.
     [Theory]
     [InlineData("=LET(a, SUM(A:A), a+1)", "a, SUM($A:$A),")]
