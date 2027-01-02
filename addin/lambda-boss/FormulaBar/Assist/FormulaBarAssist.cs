@@ -701,15 +701,12 @@ internal sealed class FormulaBarAssist
     {
         var wantUsage = _usageFor != source.Workbook || DateTime.UtcNow - _usageUtc > UsageReuse;
         var usage = wantUsage ? null : _catalog.Workbook.Usage;
-        ExcelAsyncUtil.QueueAsMacro(() =>
+        WorkbookNames.Read(source.Workbook, rows =>
         {
-            if (!ExcelGate.Allows("the assist's names read"))
-                return;
             AssistNames names;
-            IReadOnlyList<string> formulas;
             try
             {
-                (names, formulas) = ReadNames(source, wantUsage);
+                names = ReadNames(source, rows ?? Array.Empty<NameRow>());
             }
             catch (Exception ex)
             {
@@ -728,18 +725,17 @@ internal sealed class FormulaBarAssist
                 UseNames(names);
                 SchedulePass();
             }));
-            if (!wantUsage)
-                return;
-            Task.Run(() =>
-            {
-                var counts = CountWords(formulas);
-                _dispatcher.BeginInvoke(new Action(() =>
+            if (wantUsage)
+                WorkbookNames.Later(() => ReadFormulas(source.Workbook, 1, new List<string>(), formulas => Task.Run(() =>
                 {
-                    _usageFor = source.Workbook;
-                    _usageUtc = DateTime.UtcNow;
-                    names.Usage = counts;
-                }));
-            });
+                    var counts = CountWords(formulas);
+                    _dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _usageFor = source.Workbook;
+                        _usageUtc = DateTime.UtcNow;
+                        names.Usage = counts;
+                    }));
+                })));
         });
     }
 
@@ -758,21 +754,16 @@ internal sealed class FormulaBarAssist
     // What's read of the workbook's formulas to see which functions it uses.
     private const int MostCells = 20000;
     private const int MostSheets = 12;
-    private static readonly TimeSpan MostReadTime = TimeSpan.FromMilliseconds(40);
 
     /// <summary>
-    ///     Macro context. Each name's <c>RefersTo</c> (LAMBDAs' parameters), the sheets, and the tables
-    ///     with their columns, of the source's workbook; with <paramref name="withFormulas" /> also a
-    ///     bounded share of its formulas. Every COM object read here is released at once, so none waits
-    ///     for the finalizer when Excel quits.
+    ///     Macro context. The sheets, and the tables with their columns, of the source's workbook, put with
+    ///     its names. Every COM object read here is released at once, so none waits for the finalizer when
+    ///     Excel quits.
     /// </summary>
-    private static (AssistNames Names, IReadOnlyList<string> Formulas) ReadNames(SourceCell source, bool withFormulas)
+    private static AssistNames ReadNames(SourceCell source, IReadOnlyList<NameRow> rows)
     {
-        var pairs = new List<(string Name, string RefersTo)>();
-        var comments = new List<(string Name, string Comment)>();
         var tables = new List<(string Name, IReadOnlyList<string> Columns)>();
         var sheets = new List<string>();
-        var formulas = new List<string>();
         string? current = null;
         object? books = null;
         object? wb = null;
@@ -782,23 +773,8 @@ internal sealed class FormulaBarAssist
             books = ((dynamic)ExcelDnaUtil.Application).Workbooks;
             wb = (object?)((dynamic)books!)[source.Workbook];
             if (wb is null)
-                return (AssistNames.Empty, formulas);
+                return AssistNames.Empty;
 
-            ForEach((object)((dynamic)wb).Names, n =>
-            {
-                try
-                {
-                    dynamic d = n;
-                    string name = d.Name;
-                    pairs.Add((name, (string)d.RefersTo));
-                    if ((string?)d.Comment is { Length: > 0 } comment)
-                        comments.Add((name.Substring(name.LastIndexOf('!') + 1), comment));
-                }
-                catch
-                {
-                    // A broken name: skip it.
-                }
-            });
             ForEach((object)((dynamic)wb).Worksheets, ws =>
             {
                 string sheet = ((dynamic)ws).Name;
@@ -808,20 +784,10 @@ internal sealed class FormulaBarAssist
                 if (sheet == source.Sheet)
                     current = TableAt(ws, source.Address);
             });
-            if (withFormulas)
-            {
-                var read = 0;
-                var budget = timer.Elapsed + MostReadTime;
-                ForEach((object)((dynamic)wb).Worksheets, ws =>
-                {
-                    if (read++ < MostSheets && timer.Elapsed < budget)
-                        AddFormulas(ws, formulas);
-                });
-            }
         }
         catch (COMException)
         {
-            return (AssistNames.Empty, formulas); // the workbook closed or was renamed meanwhile
+            return AssistNames.Empty; // the workbook closed or was renamed meanwhile
         }
         finally
         {
@@ -829,16 +795,57 @@ internal sealed class FormulaBarAssist
             Release(books);
         }
 
-        var result = AssistNames.From(pairs, tables.Select(t => t.Name));
+        var result = AssistNames.From(rows.Select(r => (r.Name, r.RefersTo)), tables.Select(t => t.Name));
         foreach (var (name, columns) in tables)
             result.Columns[name] = columns;
-        foreach (var (name, comment) in comments)
-            result.Comments[name] = comment;
+        foreach (var row in rows)
+            if (row.Comment.Length > 0)
+                result.Comments[row.Name.Substring(row.Name.LastIndexOf('!') + 1)] = row.Comment;
         result.Sheets.AddRange(sheets);
         result.CurrentTable = current;
         if (timer.ElapsedMilliseconds > 100)
-            Logger.Info($"FormulaBar: reading {pairs.Count} names, {tables.Count} tables and {formulas.Count} formulas took {timer.ElapsedMilliseconds} ms");
-        return (result, formulas);
+            Logger.Info($"FormulaBar: reading {tables.Count} tables took {timer.ElapsedMilliseconds} ms");
+        return result;
+    }
+
+    /// <summary>Macro context: the formulas of one sheet after another, each in a turn of its own.</summary>
+    private static void ReadFormulas(string workbook, int index, List<string> formulas, Action<IReadOnlyList<string>> done)
+    {
+        object? books = null;
+        object? wb = null;
+        object? sheets = null;
+        object? sheet = null;
+        var more = false;
+        try
+        {
+            books = (object)((dynamic)ExcelDnaUtil.Application).Workbooks;
+            wb = (object)((dynamic)books)[workbook];
+            sheets = (object)((dynamic)wb).Worksheets;
+            var count = Math.Min(MostSheets, Convert.ToInt32(((dynamic)sheets).Count));
+            if (index <= count)
+            {
+                sheet = (object)((dynamic)sheets).Item(index);
+                AddFormulas(sheet, formulas);
+            }
+
+            more = index < count;
+        }
+        catch (COMException)
+        {
+            // The workbook closed or was renamed meanwhile: what's read so far will do.
+        }
+        finally
+        {
+            Release(sheet);
+            Release(sheets);
+            Release(wb);
+            Release(books);
+        }
+
+        if (more)
+            WorkbookNames.Later(() => ReadFormulas(workbook, index + 1, formulas, done));
+        else
+            done(formulas);
     }
 
     private static IReadOnlyList<string> ColumnsOf(object table)

@@ -96,7 +96,8 @@ internal sealed class KeyTrace
     {
         _keyAt = Now;
         _changed = false;
-        var waited = Math.Max(0, Environment.TickCount - e.Timestamp);
+        // Esc comes with the time of the key before it: that gap is the user's, not a wait.
+        var waited = e.Key == Key.Escape ? 0 : Math.Max(0, Environment.TickCount - e.Timestamp);
         _queued.Add(waited);
         if (waited > 50)
             _waits.Add((waited, $"{e.Key} (key {_queued.Count})"));
