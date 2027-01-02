@@ -822,7 +822,7 @@ internal static partial class FormulaBarCommand
         var fill = request.Fills ? app.ActiveWindow.RangeSelection : null;
         IntPtr window = OwnWindow(cell, out bool isActive);
         // The user can have gone to another workbook since: then Excel's window and selection are that one's.
-        if (!isActive || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
+        if (!isActive || OtherWorkbookInFront(cell) is not null || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
             return WriteFromElsewhere(cell, request, window);
 
         if (fill is not null)
@@ -1137,8 +1137,8 @@ internal static partial class FormulaBarCommand
                 if (_wrongCell != source && ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
                 {
                     SelectIfMoved(cell, source);
-                    IntPtr window = OwnWindow(cell, out bool _);
-                    ExcelEditCommit.FocusGrid(window);
+                    if (OtherWorkbookInFront(cell) is null) // else the user has gone there, and stays
+                        ExcelEditCommit.FocusGrid(OwnWindow(cell, out bool _));
                     KeyGate.LeadTo(_editWindow);
                 }
 
@@ -1349,9 +1349,11 @@ internal static partial class FormulaBarCommand
                     return;
                 }
 
-                _editWindow = new IntPtr((int)((dynamic)_app!).Hwnd);
+                var isActive = false;
+                _editWindow = Resolve(source) is { } cell ? OwnWindow(cell, out isActive) : IntPtr.Zero;
                 KeyGate.EditIn(_editWindow);
-                _editSelection = (source, SelectionAddress());
+                if (isActive) // else it would be another workbook's selection
+                    _editSelection = (source, SelectionAddress());
                 PlaceEdit();
             }
         }
