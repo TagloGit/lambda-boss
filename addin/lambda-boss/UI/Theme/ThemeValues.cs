@@ -50,7 +50,7 @@ internal sealed class ThemeValues
         _resources[ColumnAddress] = new GridLength((o.Look.IsClassic ? 70 : o.Look.Layout == LookLayout.Side ? 98 : 84) * t);
         _resources[ColumnRole] = new GridLength(60 * t);
         _resources[ColumnName] = new GridLength(160 * t);
-        _resources[ColumnCommand] = new GridLength(190 * t);
+        _resources[ColumnCommand] = new GridLength(214 * t);
         _resources[WidthName] = 140 * t;
         _resources[WidthDefault] = 170 * t;
     }
