@@ -760,7 +760,7 @@ internal sealed class FormulaBarAssist
     ///     its names. Every COM object read here is released at once, so none waits for the finalizer when
     ///     Excel quits.
     /// </summary>
-    private static AssistNames ReadNames(SourceCell source, IReadOnlyList<NameRow> rows)
+    internal static AssistNames ReadNames(SourceCell source, IReadOnlyList<NameRow> rows)
     {
         var tables = new List<(string Name, IReadOnlyList<string> Columns)>();
         var sheets = new List<string>();

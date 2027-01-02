@@ -242,6 +242,15 @@ within 5 s goes ahead; with nothing to undo it doesn't ask.
   formula's own names, then what the formula and the workbook use, then everyday functions.
 - **Tables:** inside `[ ]` the columns, `@`, `#Headers` and so on. Arguments with fixed values
   (match_mode, GROUPBY's function) list them with their meanings (`Assist/ArgumentValues.cs`).
+- **Long lines wrap** (`wrap`, on in every preset); Up, Down, Home and End go by rows, and the docked
+  bar grows with them. A line over 400 characters is drawn by `Editor/LongLineText.cs`, one run per
+  colour: the editor's own way took over 100 ms a key at 5,000 characters.
+- **The names are read after typing starts:** 60 ms after the editor has the keyboard
+  (`EditSettled`), in slices of 8 ms (`Assist/WorkbookNames.cs`), at once if Enter waits for them.
+  While Excel's thread is busy it can't pass on keys it still holds. This makes a changed key order
+  rarer; `KeyGate` is what has to rule it out.
+- **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
+  the bar's own code is compiled on a background thread (`Precompile.cs`).
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 

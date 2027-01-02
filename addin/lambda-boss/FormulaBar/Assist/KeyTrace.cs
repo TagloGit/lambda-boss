@@ -17,12 +17,11 @@ namespace LambdaBoss.FormulaBar.Assist;
 internal sealed class KeyTrace
 {
     private readonly List<double> _painted = new();
-    private readonly List<double> _queued = new();
+    private int _seen;
     private readonly List<double> _edits = new();
     private readonly List<double> _passes = new();
     private readonly FormulaBarOverlay _overlay;
     private readonly List<(double Ms, string What)> _slow = new();
-    private readonly List<(double Ms, string What)> _waits = new();
     private long _keyAt;
     private bool _changed;
 
@@ -96,12 +95,9 @@ internal sealed class KeyTrace
     {
         _keyAt = Now;
         _changed = false;
-        // Esc comes with the time of the key before it: that gap is the user's, not a wait.
-        var waited = e.Key == Key.Escape ? 0 : Math.Max(0, Environment.TickCount - e.Timestamp);
-        _queued.Add(waited);
-        if (waited > 50)
-            _waits.Add((waited, $"{e.Key} (key {_queued.Count})"));
-        if (_queued.Count == 1)
+        // No wait before the key: WPF's time for it is often that of an earlier message, so a pause looked like a wait.
+        _seen++;
+        if (_seen == 1)
             Step("first key");
     }
 
@@ -111,12 +107,9 @@ internal sealed class KeyTrace
     {
         if (_painted.Count > 0)
             Logger.Info($"FormulaBar/keytrace: {_painted.Count} keys, up to {_longest} characters; key to drawn {Stats(_painted)}; "
-                        + $"of which the edit {Stats(_edits)}; waiting before it {Stats(_queued)}; list and tip after it {Stats(_passes)}");
+                        + $"of which the edit {Stats(_edits)}; list and tip after it {Stats(_passes)}");
         if (_slow.Count > 0)
             Logger.Info("FormulaBar/keytrace: slow work: " + string.Join("; ", _slow.OrderByDescending(s => s.Ms).Take(6)
-                .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
-        if (_waits.Count > 0)
-            Logger.Info("FormulaBar/keytrace: waits: " + string.Join("; ", _waits.OrderByDescending(s => s.Ms).Take(6)
                 .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
         lock (Steps)
         {
@@ -127,9 +120,9 @@ internal sealed class KeyTrace
             Steps.Clear();
         }
 
-        _waits.Clear();
+        _seen = 0;
         _slow.Clear();
-        foreach (var list in new[] { _painted, _queued, _edits, _passes })
+        foreach (var list in new[] { _painted, _edits, _passes })
             list.Clear();
         _longest = 0;
         _keyAt = 0;

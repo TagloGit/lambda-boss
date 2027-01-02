@@ -595,7 +595,7 @@ internal sealed class FormulaBarTextCommands
     }
 
     /// <summary>Macro context: the names of the workbook's tables. Each COM object is released before returning.</summary>
-    private static List<string> ReadTables(string workbook)
+    internal static List<string> ReadTables(string workbook)
     {
         object? books = null;
         object? wb = null;

@@ -97,6 +97,11 @@ internal static class FormulaBarCommand
             FormulaBarMouseHook.Install(OnPointer);
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
+            _namesWarmed = false;
+            Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
+                typeof(FormulaBar.Assist.FormulaBarAssist), typeof(FormulaBar.Assist.WorkbookNames), typeof(FormulaBar.Commands.FormulaBarTextCommands),
+                typeof(FormulaBarResults), typeof(FormulaBarDebugger));
+
             var xlMain = new IntPtr(_app.Hwnd);
             ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
             {
@@ -421,12 +426,41 @@ internal static class FormulaBarCommand
             HiddenSheetEvaluator.Release(cellObject);
         }
 
+        if (source is not null && !_namesWarmed)
+        {
+            _namesWarmed = true;
+            WarmUpReads(source);
+        }
+
         Post(o =>
         {
             o.ShowCell(source, text);
             Results?.SetCellError(source, error);
         });
     }
+
+    private static bool _namesWarmed;
+
+    /// <summary>
+    ///     What an edit reads from Excel, read once as soon as there's a workbook: the first time takes
+    ///     over 100 ms even with no names, and Excel's thread would hold the first edit's keys meanwhile.
+    /// </summary>
+    private static void WarmUpReads(SourceCell source) =>
+        FormulaBar.Assist.WorkbookNames.Read(source.Workbook, rows =>
+        {
+            try
+            {
+                if (rows is null)
+                    return;
+                FormulaBar.Assist.FormulaBarAssist.ReadNames(source, rows);
+                FormulaBar.Commands.FormulaBarTextCommands.ReadTables(source.Workbook);
+                SelectionAddress();
+            }
+            catch (Exception ex)
+            {
+                Logger.Info($"FormulaBar: reading ahead failed ({ex.Message})");
+            }
+        });
 
     /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
     internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
