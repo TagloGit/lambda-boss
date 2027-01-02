@@ -108,6 +108,29 @@ internal static class Looks
             name: "#FFFFFF", hint: "#8FE3FF", selection: "#3A3400", hover: "#1E1E1E", edge: "#FFD60A"),
         new LookMetrics(Fluent, 13, 14, 16, 18, 22, 14, 20, 16, 14, 6, 10, 6, 10, 9, 22, 3, 0, true));
 
+    /// <summary>More sets of colours, for any look but the classic one.</summary>
+    public static readonly IReadOnlyList<(string Id, string Label, Palette Palette)> Extra = new[]
+    {
+        ("paper", "Paper: warm light", Make(false, window: "#F6EFE0", surface: "#FFFAF0", field: "#FFFDF7", border: "#DDD0B5", fieldBorder: "#B9A67E",
+            text: "#3A2F1E", muted: "#6A5B41", accent: "#8A4B12", onAccent: "#FFFFFF", heading: "#6A5B41",
+            name: "#7A3E0A", hint: "#5F5A2E", selection: "#F0E0BC", hover: "#F8F0DE", edge: "#B9A67E")),
+        ("sky", "Sky: cool light", Make(false, window: "#EAF1F8", surface: "#FFFFFF", field: "#FFFFFF", border: "#C7D6E5", fieldBorder: "#8FA9C2",
+            text: "#17293B", muted: "#4B6074", accent: "#0F5EA8", onAccent: "#FFFFFF", heading: "#24598A",
+            name: "#0B4A85", hint: "#3B627F", selection: "#D5E6F6", hover: "#F0F6FB", edge: "#8FA9C2")),
+        ("grey", "Mid-grey", Make(true, window: "#3B3E43", surface: "#42464B", field: "#33363A", border: "#5A5F66", fieldBorder: "#7A8089",
+            text: "#F1F2F4", muted: "#CBCFD5", accent: "#F0B45B", onAccent: "#241A08", heading: "#F1F2F4",
+            name: "#FFD79A", hint: "#CBD9E6", selection: "#585E67", hover: "#4A4E54", edge: "#7A8089")),
+        ("excel-dark", "Excel's own dark", Make(true, window: "#0A0A0A", surface: "#141414", field: "#1F1F1F", border: "#333333", fieldBorder: "#666666",
+            text: "#FFFFFF", muted: "#C8C8C8", accent: "#21A366", onAccent: "#00150A", heading: "#FFFFFF",
+            name: "#9FE3BC", hint: "#9CCBB0", selection: "#17402B", hover: "#262626", edge: "#3D3D3D")),
+        ("clear", "High contrast, gentle", Make(true, window: "#11161D", surface: "#11161D", field: "#1B222C", border: "#46525F", fieldBorder: "#7F8FA0",
+            text: "#F7F4EC", muted: "#C9D0D8", accent: "#F2CC8F", onAccent: "#1E1708", heading: "#F2CC8F",
+            name: "#F7F4EC", hint: "#A8D8EA", selection: "#2C3A49", hover: "#1B222C", edge: "#7F8FA0")),
+        ("night", "Night blue", Make(true, window: "#151A2E", surface: "#1B2139", field: "#242B47", border: "#323B5E", fieldBorder: "#4D5A8A",
+            text: "#E8EBFA", muted: "#B4BCDD", accent: "#9DB2FF", onAccent: "#10162B", heading: "#B4BCDD",
+            name: "#FFD9A0", hint: "#A6C8FF", selection: "#313C66", hover: "#242B47", edge: "#4D5A8A"))
+    };
+
     public static readonly IReadOnlyList<Look> All = new[] { Classic, Excel, Soft, Palette, Arena };
 
     public static Look Find(string? id) =>

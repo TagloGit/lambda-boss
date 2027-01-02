@@ -55,11 +55,13 @@ public partial class UnnestToLetWindow
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
         {
             Title = "Unnest",
             Root = Root,
-            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, OriginalFormulaText, false) },
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, original, false) },
             EditLabel = EditHeader,
             Edit = EditFrame,
             Result = ResultPanel,
@@ -77,6 +79,7 @@ public partial class UnnestToLetWindow
 
         BuildRowsFromSteps(initial.Steps);
         StepsList.ItemsSource = _rows;
+        preview?.Follow(StepsList, row => (row as UnnestStepRowVm)?.Name);
 
         NoStepsText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 

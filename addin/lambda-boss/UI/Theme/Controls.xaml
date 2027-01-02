@@ -195,7 +195,7 @@
                         <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Lb.Radius}" />
                         <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" BorderThickness="0" Focusable="False" />
-                        <TextBlock x:Name="Placeholder" Text="{TemplateBinding t:Ui.Placeholder}" Margin="{TemplateBinding Padding}"
+                        <TextBlock x:Name="Placeholder" Text="{TemplateBinding t:Ui.Placeholder}" Margin="{TemplateBinding Padding}" Padding="5,0,0,0"
                                    Foreground="{DynamicResource Lb.Muted}" FontFamily="{DynamicResource Lb.UiFont}"
                                    TextTrimming="CharacterEllipsis" IsHitTestVisible="False" Visibility="Collapsed" />
                         <Border x:Name="Focus" BorderBrush="{DynamicResource Lb.FocusBorder}" BorderThickness="{DynamicResource Lb.FocusLine}"
@@ -218,6 +218,33 @@
         </Setter>
     </Style>
     <Style TargetType="TextBox" BasedOn="{StaticResource Lb.TextBoxStyle}" />
+
+    <!-- A formula shown in colour (FormulaView) -->
+    <Style TargetType="RichTextBox">
+        <Setter Property="Foreground" Value="{DynamicResource Lb.Text}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource Lb.FocusBorder}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Lb.FieldBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RichTextBox">
+                    <Grid>
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource Lb.Radius}" />
+                        <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" BorderThickness="0" Focusable="False" />
+                        <Border x:Name="Focus" BorderBrush="{DynamicResource Lb.FocusBorder}" BorderThickness="{DynamicResource Lb.FocusLine}"
+                                CornerRadius="{DynamicResource Lb.Radius}" IsHitTestVisible="False" Visibility="Collapsed" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- ============ ticks and choices ============ -->
     <Style TargetType="CheckBox">

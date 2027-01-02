@@ -84,6 +84,10 @@ public static class Theme
 
     public static bool IsDark(ThemeSurface surface = ThemeSurface.Dialog) => _values[(int)surface].IsDark;
 
+    /// <summary>Wording for the classic look, and plainer wording for the others.</summary>
+    internal static string Words(string classic, string plain) =>
+        _options.On && !_options.Look.IsClassic ? plain : classic;
+
     /// <summary>The look in force.</summary>
     internal static LookOptions Options => _options;
 

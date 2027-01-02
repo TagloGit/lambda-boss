@@ -64,11 +64,13 @@ public partial class RefactorToLetWindow
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
         {
             Title = "Refactor to LET",
             Root = Root,
-            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, OriginalFormulaText, false) },
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, original, false) },
             EditLabel = EditLabel,
             Edit = EditFrame,
             Extras = new FrameworkElement[] { PromotablesHeader, PromotablesBorder, CalcBindingsHeader, CalcBindingsBorder },
@@ -91,6 +93,7 @@ public partial class RefactorToLetWindow
         UpdatePromotables(initial.Promotables);
         _rows.CollectionChanged += Rows_CollectionChanged;
         InputsList.ItemsSource = _rows;
+        preview?.Follow(InputsList, row => (row as RefactorInputRowVm)?.Name);
         CalcBindingsList.ItemsSource = _calcRows;
         PromotablesList.ItemsSource = _promotables;
 

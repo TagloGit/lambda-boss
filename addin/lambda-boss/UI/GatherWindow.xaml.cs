@@ -43,6 +43,8 @@ public partial class GatherWindow
     private const string DefaultStatusText =
         "Save writes the LET into the sink cell · Esc to cancel";
 
+    private string IdleStatus => Theme.Words(DefaultStatusText, $"Save writes the LET into {SavedTarget.A1Address}");
+
     /// <summary>
     ///     How long typing has to pause before the LET preview re-renders.
     ///     Long enough that a normal typing burst produces one engine run
@@ -148,6 +150,8 @@ public partial class GatherWindow
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
         Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
         {
             Title = "Gather",
@@ -155,7 +159,7 @@ public partial class GatherWindow
             Lead = new FrameworkElement[] { LeadPanel },
             Context = new (FrameworkElement, FrameworkElement, bool)[]
             {
-                (SinkLabel, SinkPanel, true), (OriginalLabel, OriginalFormulaText, false)
+                (SinkLabel, SinkPanel, true), (OriginalLabel, original, false)
             },
             EditLabel = EditLabel,
             Edit = EditPanel,
@@ -186,6 +190,7 @@ public partial class GatherWindow
 
         BuildRowsFromBindings(initial.Bindings);
         BindingsList.ItemsSource = _rows;
+        preview?.Follow(BindingsList, row => (row as GatherRowVm)?.Name);
         OrphansList.ItemsSource = _orphans;
 
         if (_gatherNext)
@@ -282,7 +287,7 @@ public partial class GatherWindow
             var lambda = BuildLambda(lambdaName);
             if (lambda != null)
             {
-                PreviewText.Text = lambda.Formula + "\n\nSink: " + lambda.Call;
+                PreviewText.Text = lambda.Formula + "\n\n" + Theme.Words("Sink", $"Written to {SavedTarget.A1Address}") + ": " + lambda.Call;
                 return;
             }
         }
@@ -314,13 +319,23 @@ public partial class GatherWindow
     private void ArrangeHints(LookLayout layout)
     {
         var classic = layout == LookLayout.Classic;
+        EditLabel.Text = classic ? "Bindings" : "Names";
+        SinkLabel.Text = classic ? "Sink" : "Writes to";
+        OrphansNote.Text = classic
+            ? "Orphaned (re-include or promote a row above to bring them back)"
+            : "Not used any more: tick or switch back the row above that left them out";
+        // It is there to read, not to type in, so elsewhere it doesn't look like a box.
+        if (classic)
+            SinkAddressText.SetResourceReference(TextBlock.BackgroundProperty, ThemeKeys.Field);
+        else
+            SinkAddressText.Background = null;
         ColumnHeads.Visibility = layout is LookLayout.Form or LookLayout.Panes ? Visibility.Visible : Visibility.Collapsed;
         // The frame arranges before the constructor has set the fields, and the constructor asks again.
         if (_result == null || !_gatherNext)
             return;
         const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
-        SinkLabel.Text = classic ? $"Sink  ({keys})" : "Sink";
-        WalkHintText.Text = BuildWalkHint(_result) + (classic ? "" : " \u00B7 " + keys);
+        SinkLabel.Text = classic ? $"Sink  ({keys})" : "Writes to";
+        WalkHintText.Text = classic ? BuildWalkHint(_result) : BuildPlainHint(_result) + " \u00B7 " + keys;
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -366,6 +381,14 @@ public partial class GatherWindow
         if (m == n)
             return $"Walking {n} cells from {addr}";
         return $"Walking {m} of {n} cells from {addr} — restricted by selection";
+    }
+
+    private static string BuildPlainHint(GatherResult result)
+    {
+        var all = $"{result.FreeWalkCount} cell{(result.FreeWalkCount == 1 ? "" : "s")} behind {result.Sink.A1Address}";
+        return result.WalkedCount == result.FreeWalkCount
+            ? "Made from the " + all
+            : $"Made from {result.WalkedCount} of the {all}, the ones you selected";
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1157,7 +1180,7 @@ public partial class GatherWindow
         if (!_gatherNext)
         {
             SaveButton.IsEnabled = allValid;
-            StatusText.Text = nameProblem ?? DefaultStatusText;
+            StatusText.Text = nameProblem ?? IdleStatus;
             return;
         }
 
@@ -1185,8 +1208,10 @@ public partial class GatherWindow
                 : sinkCheck.Blocked
                     ? "Can't write there: Alt+\u2192 / Alt+\u2190 to pick another cell"
                 : CurrentLambdaName().Length > 0
-                    ? "Save registers the LAMBDA and writes a call to it into the sink cell · Esc to cancel"
-                    : DefaultStatusText;
+                    ? Theme.Words(
+                        "Save registers the LAMBDA and writes a call to it into the sink cell · Esc to cancel",
+                        $"Save makes the LAMBDA and calls it in {SavedTarget.A1Address}")
+                    : IdleStatus;
     }
 
     private static Brush ErrorBrush => Theme.Brush(ThemeKeys.FieldError);

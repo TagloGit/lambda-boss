@@ -54,7 +54,8 @@ internal sealed record LookOptions(
     string CodeFont,
     LookPlace? Place,
     bool On,
-    bool PreviewBelow = false)
+    bool PreviewBelow = false,
+    Palette? Colouring = null)
 {
     public static readonly IReadOnlyList<(string Id, string Label, double Scale)> TextSizes = new[]
     {
@@ -69,7 +70,7 @@ internal sealed record LookOptions(
     public static readonly IReadOnlyList<(string Id, string Label)> Colours = new[]
     {
         ("own", "As designed"), ("light", "Light"), ("dark", "Dark"), ("windows", "Match Windows")
-    };
+    }.Concat(Looks.Extra.Select(e => (e.Id, e.Label))).ToList();
 
     public static readonly IReadOnlyList<(string Id, string Label)> Places = new[]
     {
@@ -95,7 +96,8 @@ internal sealed record LookOptions(
 
         var look = Looks.Find(settings.Look);
         var colours = settings.LookColours == "own" ? look.OwnColours : settings.LookColours;
-        var dark = colours switch
+        var extra = Looks.Extra.FirstOrDefault(e => e.Id == colours).Palette;
+        var dark = extra?.IsDark ?? colours switch
         {
             "light" => false,
             "dark" => true,
@@ -114,7 +116,7 @@ internal sealed record LookOptions(
         return new LookOptions(look, dark,
             ScaleOf(TextSizes, settings.TextSize), ScaleOf(Densities, settings.Density),
             string.IsNullOrWhiteSpace(settings.CodeFont) ? DefaultCodeFont : settings.CodeFont.Trim(), place, true,
-            settings.FormulaPreview == "below");
+            settings.FormulaPreview == "below", extra);
     }
 
     private static double ScaleOf(IReadOnlyList<(string Id, string Label, double Scale)> options, string? id)

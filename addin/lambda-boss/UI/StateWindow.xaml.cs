@@ -47,6 +47,7 @@ public partial class StateWindow
         Ui.SetKey(SaveButton, "Enter");
         Ui.SetKey(CancelButton, "Esc");
         Ui.SetPlaceholder(NameBox, "Blank keeps it in the cell");
+        var (preview, _) = FormulaView.Over(PreviewBox);
         var layout = new DialogLayout(new DialogParts
         {
             Title = "State",
@@ -55,7 +56,7 @@ public partial class StateWindow
             EditLabel = EditLabel,
             Edit = EditFrame,
             Extras = new FrameworkElement[] { OptionsPanel, MessageText },
-            Result = PreviewBox,
+            Result = preview,
             Footer = Footer,
             Grows = true
         });

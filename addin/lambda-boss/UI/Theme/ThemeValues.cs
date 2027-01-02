@@ -26,7 +26,7 @@ internal sealed class ThemeValues
     {
         var palettes = options.Look.IsClassic
             ? new[] { ClassicLook.Dialogs, ClassicLook.Notes, ClassicLook.Editor }
-            : Enumerable.Repeat(options.Dark ? options.Look.Dark! : options.Look.Light!, 3).ToArray();
+            : Enumerable.Repeat(options.Colouring ?? (options.Dark ? options.Look.Dark! : options.Look.Light!), 3).ToArray();
         return palettes.Select(p =>
         {
             var values = new ThemeValues(p);

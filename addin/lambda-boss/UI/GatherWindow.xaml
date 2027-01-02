@@ -262,7 +262,7 @@
                     Grid.Row="7"
                     Margin="{DynamicResource Lb.Gap.BlockSmall}"
                     Visibility="Collapsed">
-            <TextBlock Text="Orphaned (re-include or promote a row above to bring them back)"
+            <TextBlock x:Name="OrphansNote" Text="Orphaned (re-include or promote a row above to bring them back)"
                        FontSize="{DynamicResource Lb.Size.Note}"
                        FontStyle="Italic"
                        Foreground="{DynamicResource Lb.Hint}"
