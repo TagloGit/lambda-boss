@@ -50,7 +50,8 @@ public static class ShowLambdaPopupCommand
             running = _windowDispatcher;
         }
 
-        running?.InvokeShutdown();
+        // Not InvokeShutdown: it waits for a busy thread without a limit. The 2 s below are the limit.
+        running?.BeginInvokeShutdown(DispatcherPriority.Send);
 
         if (_windowThread is { IsAlive: true })
         {
@@ -330,6 +331,7 @@ public static class ShowLambdaPopupCommand
             _settingsWindow = new SettingsWindow();
             _settingsWindow.SettingsChanged += OnSettingsChanged;
 
+            var dispatcher = Dispatcher.CurrentDispatcher; // the field can be empty again by the next line
             // Either Cleanup finds the dispatcher and stops it, or this thread finds the add-in closed and ends.
             lock (ClosedGate)
             {
@@ -339,10 +341,10 @@ public static class ShowLambdaPopupCommand
                     return;
                 }
 
-                _windowDispatcher = Dispatcher.CurrentDispatcher;
+                _windowDispatcher = dispatcher;
             }
 
-            _windowDispatcher.UnhandledException += (_, e) =>
+            dispatcher.UnhandledException += (_, e) =>
             {
                 Logger.Error("WPF dispatcher", e.Exception);
                 e.Handled = true;
