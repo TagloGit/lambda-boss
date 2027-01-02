@@ -1,5 +1,6 @@
 using LambdaBoss.FormulaBar.Assist;
 using LambdaBoss.FormulaBar.Commands;
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Text;
 using Xunit;
@@ -58,6 +59,7 @@ public class FormulaBarTypingTests
     [InlineData("=Sales[@|")]
     [InlineData("='My|")]
     [InlineData("=LET(a, 1, FIL|")]
+    [InlineData("=SUM(A1:.IND|")]
     public void List_Opens(string marked) => Assert.True(Opens(marked));
 
     [Theory]
@@ -72,6 +74,10 @@ public class FormulaBarTypingTests
     [InlineData("=REDUCE(0, A1:A3, LAMBDA(a, su|")]
     [InlineData("=Sheet1!A|")]
     [InlineData("=A:A|")]
+    [InlineData("=SUM(A.:C|")]
+    [InlineData("=SUM(A:.C|")]
+    [InlineData("=SUM(A.:.C|")]
+    [InlineData("=SUM(A1:.B|")]
     [InlineData("=SUM(A1:B|")]
     [InlineData("=#N|")]
     [InlineData("=SU|M(1)")]               // inside a word
@@ -397,6 +403,8 @@ public class FormulaBarTypingTests
     [Theory]
     [InlineData("=SUM(A1:B|5)", "A1:B5")]
     [InlineData("=SUM(A|1:B5)", "A1:B5")]
+    [InlineData("=SUM(A|1:.B5)", "A1:.B5")]
+    [InlineData("=SUM(A1|#)", "A1#")]
     [InlineData("=SUM(Sales[Am|ount])", "Sales[Amount]")]
     [InlineData("=LET(total_|cost,1,2)", "total_cost")]
     [InlineData("='My Sheet'!A|1*2", "'My Sheet'!A1")]
@@ -446,5 +454,25 @@ public class FormulaBarTypingTests
 
         // Generous: about 1 ms each in practice; a quadratic step would take far longer.
         Assert.True(timer.ElapsedMilliseconds < 4000, $"{timer.ElapsedMilliseconds} ms");
+    }
+
+    // ------------------------------------------------------------ whose keyboard it is
+
+    [Theory]
+    [InlineData(false, false, false, true)] // after pointing, at once
+    [InlineData(false, true, false, false)] // in a dialog or the ribbon
+    [InlineData(false, true, true, true)]
+    [InlineData(true, false, true, false)] // the popup is in front
+    [InlineData(true, true, true, false)]
+    public void The_editor_takes_the_keyboard_back(bool addIn, bool fromCellsOnly, bool inCells, bool takes) =>
+        Assert.Equal(takes, FormulaBarOverlay.MayTakeKeyboard(addIn, () => inCells, ref fromCellsOnly));
+
+    [Fact]
+    public void After_the_popup_it_waits_for_the_cells()
+    {
+        var fromCellsOnly = false;
+        Assert.False(FormulaBarOverlay.MayTakeKeyboard(true, () => false, ref fromCellsOnly));
+        Assert.False(FormulaBarOverlay.MayTakeKeyboard(false, () => false, ref fromCellsOnly)); // on to a dialog
+        Assert.True(FormulaBarOverlay.MayTakeKeyboard(false, () => true, ref fromCellsOnly));
     }
 }

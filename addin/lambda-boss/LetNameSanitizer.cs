@@ -84,6 +84,26 @@ public static class LetNameSanitizer
         return sb.ToString();
     }
 
+    /// <summary>
+    ///     <see cref="Sanitize" />, as a name Excel takes: a label such as <c>p1</c> is also a cell
+    ///     address, so it becomes <c>p_1</c>, and a reserved word gets a <c>_</c>. Null when none will do.
+    /// </summary>
+    public static string? Usable(string? text)
+    {
+        var name = Sanitize(text);
+        if (name == null || ExcelNameValidator.Validate(name).IsValid)
+            return name;
+        foreach (var other in new[]
+                 {
+                     System.Text.RegularExpressions.Regex.Replace(name, "^([A-Za-z]+)([0-9]+)$", "$1_$2"),
+                     name.ToLowerInvariant() + "_"
+                 })
+            if (ExcelNameValidator.Validate(other).IsValid)
+                return other;
+        // Such as a whole paragraph beside the cell: no name at all, and the next label is tried.
+        return null;
+    }
+
     private static List<string> SplitWords(string text)
     {
         var words = new List<string>();

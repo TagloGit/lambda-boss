@@ -53,6 +53,16 @@ public class DollarCycleTests
         Assert.Equal(expected, Press(text, times));
     }
 
+    // A trimmed range changes as a plain one does; its dots stay. Not read off Excel.
+    [Theory]
+    [InlineData("=SUM(A1:.B9|)", "=SUM(A1:.|$B$9|)")]
+    [InlineData("=SUM(A1|.:B9)", "=SUM(|$A$1|.:B9)")]
+    [InlineData("=SUM(A1.:.B9|)", "=SUM(A1.:.|$B$9|)")]
+    [InlineData("=SUM(|A1.:.B9|)", "=SUM(|$A$1.:.$B$9|)")]
+    [InlineData("=SUM(A:.C|)", "=SUM(|$A:.$C|)")]
+    [InlineData("=SUM(2.:.3|)", "=SUM(|$2.:.$3|)")]
+    public void Cycles_the_ends_of_a_trimmed_range(string text, string expected) => Assert.Equal(expected, Press(text));
+
     [Theory]
     [InlineData("B2:C5", "$B$2:$C$5")]
     [InlineData("C3,D4", "$C$3,$D$4")]
@@ -72,6 +82,7 @@ public class PointSpotTests
     [InlineData("=1 |", nameof(PointSpot.Open))]
     [InlineData("={1,|", nameof(PointSpot.Open))]
     [InlineData("=@|", nameof(PointSpot.Open))]
+    [InlineData("=SUM(A1:.|", nameof(PointSpot.Open))]
     [InlineData("='My Sheet'!|", nameof(PointSpot.Open))]
     [InlineData("=LET(a,1,\n|", nameof(PointSpot.Open))]
     [InlineData("=A1|", nameof(PointSpot.Finished))]
@@ -99,6 +110,8 @@ public class OpenNameTests
     [InlineData("=A1|", false)]
     [InlineData("=12|", false)]
     [InlineData("=SUM(A1)|", false)]
+    [InlineData("=SUM(A1:.B9|", false)]
+    [InlineData("=SUM(A1:.SU|", true)]
     public void Knows_a_name_being_typed(string marked, bool expected) =>
         Assert.Equal(expected, PointSpots.NameIsOpen(marked.Replace("|", ""), marked.IndexOf('|')));
 }
@@ -116,6 +129,10 @@ public class ReferenceScanTests
     [InlineData("=LET(a1_,B2,a1_", "B2")]
     [InlineData("=A1:", "A1")]
     [InlineData("=\"open B2", "")]
+    [InlineData("=A1:.B9+$A$1.:B9+A1.:.$B$9", "A1:.B9;$A$1.:B9;A1.:.$B$9")]
+    [InlineData("=Sheet2!A:.C+A.:C+2.:.5", "Sheet2!A:.C;A.:C;2.:.5")]
+    [InlineData("=A1.:INDEX(B:B,2)+INDEX(C:C,2):.D9", "A1;B:B;C:C;D9")]
+    [InlineData("=A1:.+A1.+x.A1", "A1")]
     public void Finds_references(string text, string expected) =>
         Assert.Equal(expected, string.Join(";", ReferenceScan.Find(text).Select(r => text.Substring(r.Start, r.End - r.Start))));
 }
@@ -138,6 +155,7 @@ public class RangeColoursTests
     [InlineData("=B2+C3+D4:E5+B2+$B$2+Sheet2!A1+A1", "B2 0;C3 1;D4:E5 2;B2 0;$B$2 0;A1 3")]
     [InlineData("=A1+A2+A3+A4+A5+A6+A7+A8", "A1 0;A2 1;A3 2;A4 3;A5 4;A6 5;A7 6;A8 0")]
     [InlineData("A1 is text", "")]
+    [InlineData("=A1:.B9+C1+A1:B9", "A1:.B9 0;C1 1;A1:B9 0")]
     public void Gives_colours_in_excels_order(string text, string expected) =>
         Assert.Equal(expected, string.Join(";", RangeColours.Assign(text, r => r.Prefix == "", 7)
             .Select(c => $"{c.Reference.Address} {c.Colour}")));

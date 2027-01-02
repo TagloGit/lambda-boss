@@ -14,10 +14,11 @@ internal static class CommandOrder
     public const string AsListed = "listed";
     public const string Recent = "recent";
     public const string MostUsed = "used";
+    public const string ImportsLast = "imports-last";
 
     public static readonly IReadOnlyList<(string Id, string Label)> Choices = new[]
     {
-        (AsListed, "Always the same"), (Recent, "Last used first"), (MostUsed, "Most used first")
+        (AsListed, "Always the same"), (ImportsLast, "The same, imports last"), (Recent, "Last used first"), (MostUsed, "Most used first")
     };
 
     public static IReadOnlyList<SlashCommand> Arrange(
@@ -32,8 +33,9 @@ internal static class CommandOrder
         }
 
         return commands
-            .Select((c, i) => (Command: c with { IsPinned = pins.Contains(c.Name) }, Index: i))
+            .Select((c, i) => (Command: c with { IsPinned = pins.Contains(c.Name), AltKey = Theming.Ui.AltKey(i) }, Index: i))
             .OrderBy(x => x.Command.IsPinned ? pins.IndexOf(x.Command.Name) : int.MaxValue)
+            .ThenBy(x => order == ImportsLast && x.Command.Name is PopupCommands.ImportAllBare or PopupCommands.ImportAllPrefixed ? 1 : 0)
             .ThenBy(x => order is Recent or MostUsed ? Place(x.Command.Name) : 0)
             .ThenBy(x => x.Index)
             .Select(x => x.Command)
@@ -43,7 +45,7 @@ internal static class CommandOrder
     public static IReadOnlyList<SlashCommand> MarkPins(IReadOnlyList<SlashCommand> commands, string pinned)
     {
         var pins = Names(pinned);
-        return commands.Select(c => c with { IsPinned = pins.Contains(c.Name) }).ToList();
+        return commands.Select((c, i) => c with { IsPinned = pins.Contains(c.Name), AltKey = Theming.Ui.AltKey(i) }).ToList();
     }
 
     /// <summary>The pins with <paramref name="name" /> added last, or taken off.</summary>

@@ -358,6 +358,7 @@ internal static class StateStepCommand
     {
         try
         {
+            ShowLambdaPopupCommand.KeysBeforeMessage();
             MessageBox.Show(message, "Lambda Boss", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch

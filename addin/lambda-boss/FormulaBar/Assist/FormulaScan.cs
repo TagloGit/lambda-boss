@@ -227,6 +227,9 @@ internal sealed class FormulaScan
     /// <summary>Characters a name runs over: letters, digits, <c>_ . \ ?</c>.</summary>
     public static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '\\' or '?';
 
+    /// <summary>The dot of a trimmed range, <c>A1:.B9</c>: the operator's, not the start of a name or a chain.</summary>
+    public static bool IsAfterColon(string text, int i) => text[i] == '.' && i > 0 && text[i - 1] == ':';
+
     /// <summary>A plain identifier (a LET name or LAMBDA parameter).</summary>
     public static bool IsIdentifier(string s)
     {
@@ -294,7 +297,7 @@ internal sealed class FormulaScan
                     continue;
             }
 
-            if (IsNameChar(c))
+            if (IsNameChar(c) && !IsAfterColon(text, i))
             {
                 var j = i;
                 while (j < n && IsNameChar(text[j]))

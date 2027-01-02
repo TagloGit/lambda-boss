@@ -693,7 +693,8 @@ public static class StateEngines
             var definition = refersTo(leaf.Text);
             if (!LambdaSignatureParser.IsLambdaFormula(definition)) return null;
             var signature = LambdaSignatureParser.Parse(definition!);
-            if (!LetParser.IsLetFormula("=" + signature.Body)) return null;
+            // A step that does something with its LET's result isn't one this can rebuild (#605).
+            if (!IsWholeLet("=" + signature.Body)) return null;
             parameters = signature.Parameters;
             body = LetParser.Parse("=" + signature.Body);
             stepName = leaf.Text;
@@ -1164,8 +1165,14 @@ public static class StateEngines
         var output = engine.Output;
         if (absolute)
         {
-            var names = engine.Bindings.Select(b => b.Name).Concat(engine.Parameters).ToList();
-            lines = lines.Select(l => (l.Name, LetToLambdaBuilder.AbsolutizeCellRefs(l.Value, names))).ToList();
+            // A line sees the parameters and the lines before it.
+            var names = engine.Parameters.ToList();
+            lines = lines.Select(l =>
+            {
+                var value = LetToLambdaBuilder.AbsolutizeCellRefs(l.Value, names);
+                names.Add(l.Name);
+                return (l.Name, value);
+            }).ToList();
             output = LetToLambdaBuilder.AbsolutizeCellRefs(output, names);
         }
 

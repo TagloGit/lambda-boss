@@ -39,7 +39,8 @@ internal static class GatherCommand
             int sinkRow = (int)activeCell.Row;
 
             var sink = new CellRef(sheetName, sinkColumn, sinkRow);
-            var source = new LiveCellSource(workbook, sheetName);
+            var live = new LiveCellSource(workbook, sheetName);
+            var source = new GatherCellMemo(live);
 
             // A cell with no formula stays a silent no-op — with one
             // exception. A spill child reports HasFormula false (spec 0010's
@@ -63,7 +64,7 @@ internal static class GatherCommand
                 : null;
             var options = new GatherOptions(gatherNext, TakenNames.Read((object)workbook))
             {
-                ReadValues = gatherNext ? source.ReadValues : null,
+                ReadValues = gatherNext ? live.ReadValues : null,
                 LambdaDefinition = name =>
                     existingNames != null && existingNames.TryGetValue(name, out string? refersTo) ? refersTo : null
             };
@@ -133,7 +134,7 @@ internal static class GatherCommand
 
                     var window = new GatherWindow(
                         result, Recompute, gatherNext, resolveExisting, sinkTargets, firstSinkOffset,
-                        cells => GatherValues.Describe(cells, source, source.ReadValues));
+                        cells => GatherValues.Describe(cells, source, live.ReadValues));
                     var wpfHwnd = new WindowInteropHelper(window).EnsureHandle();
                     WindowPositioner.CenterOnExcel(excelHwnd, wpfHwnd);
 
@@ -380,6 +381,7 @@ internal static class GatherCommand
     {
         try
         {
+            ShowLambdaPopupCommand.KeysBeforeMessage();
             MessageBox.Show(message, "Lambda Boss", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch
