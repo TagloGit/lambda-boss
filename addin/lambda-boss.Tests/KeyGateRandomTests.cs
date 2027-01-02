@@ -930,13 +930,23 @@ public class KeyGateRandomTests
                 if (Front == FrontWindow.Other)
                     _gate.HoldOn(); // what comes after Enter is dropped with the refusal
 
-                if (away && Front != FrontWindow.Ours)
+                // In its edit Excel can only be got out of it once the user is back.
+                if (away && Front != FrontWindow.Ours && (_excelEdits || (!_gate.BatchDelivered && looks++ < 50)))
                     return;
                 if (away)
                 {
                     _excelEdits = false;
                     _watch = null;
-                    Refused();
+                    if (refuse)
+                    {
+                        Refused();
+                        return;
+                    }
+
+                    // The cell is written directly.
+                    Written();
+                    _overtakes[_overtakes.Count - 1] = (_overtakes[_overtakes.Count - 1].Away, _typed.Count);
+                    _awayInCommit = false;
                     return;
                 }
 

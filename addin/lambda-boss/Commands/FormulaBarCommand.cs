@@ -41,6 +41,7 @@ internal static class FormulaBarCommand
     private static object? _anchor;
 
     private static string? _lastPointed;
+    private static bool _isComingBack;
 
     /// <summary>What was selected when the edit began: Ctrl+Enter writes into all of it (main thread).</summary>
     private static (SourceCell Source, string Address)? _editSelection;
@@ -581,8 +582,14 @@ internal static class FormulaBarCommand
     {
         try
         {
+            // The click that brings the user back from another program only does that.
+            if (phase == PointerPhase.Down)
+                _isComingBack = KeyGate.IsJustBack;
+            if (_isComingBack && phase != PointerPhase.Up)
+                return true;
             if (phase == PointerPhase.Up)
             {
+                _isComingBack = false;
                 _anchor = null;
                 _anchorWindow = null;
                 _lastPointed = null;
@@ -787,7 +794,16 @@ internal static class FormulaBarCommand
                         Refuse($"Not in {source.Address} yet: something moved the selection to another cell. Press Enter to try again, or Esc to discard.");
                     else
                         QueueCommit(request, again: true); // it selects the cell first
-                }));
+                },
+                // Excel's own bar would have entered it. Mostly the user is still away, and a write needs no keyboard.
+                Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() =>
+                {
+                    // Ctrl+Enter fills the selection: only the one it was pressed for.
+                    if (request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter && !IsActive(source))
+                        Refuse(RejectionMessage(request.Text, "another program came in front before it was in."));
+                    else
+                        WriteInstead(request, window, "another program came in front");
+                })));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
@@ -845,8 +861,12 @@ internal static class FormulaBarCommand
             }
         }
 
-        MoveAfterEnter(cell, request.Finish);
-        ExcelEditCommit.FocusGrid(window);
+        // Back by a click on another cell, or in another workbook: the user stays there.
+        if (IsActive(source))
+            MoveAfterEnter(cell, request.Finish);
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (!KeyGate.IsOurs(front) || FormulaBarNative.RootOwnerOf(front) == window)
+            ExcelEditCommit.FocusGrid(window);
         AfterCommit(window);
         if (undo is not null)
             DirectUndo.Add(undo); // last: any change after it would clear it
