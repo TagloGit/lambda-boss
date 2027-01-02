@@ -401,7 +401,11 @@ public partial class StateWindow
         EnsureBlankRow();
         Refresh();
         if (_rows.Count != rows && Theme.Options.On)
+        {
             _layout.Balance();
+            // With room for every row again, the first ones come back into view.
+            _rows.FirstOrDefault(r => r.Name.IsKeyboardFocusWithin)?.Name.BringIntoView();
+        }
     }
 
     private void Form_SelectionChanged(object sender, SelectionChangedEventArgs e) => Refresh();

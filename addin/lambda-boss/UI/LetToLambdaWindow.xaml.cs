@@ -154,6 +154,7 @@ public partial class LetToLambdaWindow
     private readonly string _absoluteNote;
     private string _foldName = "";
     private bool _madeRoom;
+    private readonly EditedLambda? _edited;
 
     /// <summary>
     ///     Creates the dialog. <paramref name="resolveExistingRefersTo" />
@@ -168,6 +169,16 @@ public partial class LetToLambdaWindow
         ParsedLet parsed,
         Func<string, string?> resolveExistingRefersTo,
         StateStep? stateStep = null)
+        : this(parsed, resolveExistingRefersTo, stateStep, null)
+    {
+    }
+
+    /// <param name="edited">The LAMBDA this LET came from by Edit Lambda: its name and inputs are where the dialog starts.</param>
+    internal LetToLambdaWindow(
+        ParsedLet parsed,
+        Func<string, string?> resolveExistingRefersTo,
+        StateStep? stateStep,
+        EditedLambda? edited)
     {
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
@@ -175,6 +186,7 @@ public partial class LetToLambdaWindow
         Ui.ReadableWhenOff(SaveButton);
         RowKeys.Attach(InputsList, LambdaNameBox, nameLast: true);
         _absoluteNote = OptionalWarningText.Text;
+        WrapNameNote();
         RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible);
         Ui.SetKey(CancelButton, "Esc");
         var layout = new DialogLayout(new DialogParts
@@ -189,9 +201,13 @@ public partial class LetToLambdaWindow
             Status = StatusText
         });
         LookFrame.Attach(this, "let-to-lambda", l => LookFrame.DialogSize(l, hasResult: false), layout.Arrange);
+        if (edited != null)
+            parsed = LambdaEdits.WithInputs(parsed, edited);
         _parsed = parsed;
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;
+        _edited = edited;
+        EditedInput? Was(string name) => edited?.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, name));
 
         var rowBindings = stateStep != null
             ? StateStepParser.DialogBindings(parsed, stateStep)
@@ -205,7 +221,7 @@ public partial class LetToLambdaWindow
                 RhsPreview = b.RhsText,
                 DefaultExpression = b.RhsText,
                 // REDUCE passes exactly two arguments, so only the step's roles start kept.
-                Keep = stateStep == null || b == stateStep.StateBinding || b == stateStep.InputBinding,
+                Keep = edited != null ? Was(b.Name) != null : stateStep == null || b == stateStep.StateBinding || b == stateStep.InputBinding,
                 Badge = stateStep == null ? ""
                     : b == stateStep.StateBinding ? LetInputRow.StateBadge
                     : b == stateStep.InputBinding ? LetInputRow.InputBadge
@@ -213,6 +229,21 @@ public partial class LetToLambdaWindow
                 IsStateStepRow = stateStep != null,
                 SourceIndex = i
             }));
+
+        // The inputs in the order its callers give them, and optional where they were; then the rest.
+        if (edited != null)
+        {
+            var at = 0;
+            foreach (var input in edited.Inputs)
+            {
+                if (_rows.FirstOrDefault(r => FormulaScopes.NameEquals(r.BindingName, input.Name)) is not { } row)
+                    continue;
+                _rows.Move(_rows.IndexOf(row), at++);
+                row.IsOptional = input.Default != null;
+                if (input.DefaultNow(row.RhsPreview) is { } value)
+                    row.DefaultExpression = value;
+            }
+        }
 
         // A cell that a step reads itself stays as it is in the LAMBDA unless it is made an input.
         if (Theme.Options.On && stateStep == null)
@@ -236,6 +267,7 @@ public partial class LetToLambdaWindow
                     ParamName = input,
                     RhsPreview = cell.Cell + (cell.ReadBy == null ? ", read by the result" : $", read by {cell.ReadBy}"),
                     DefaultExpression = cell.Cell,
+                    Keep = false,
                     SourceIndex = _rows.Count
                 });
         }
@@ -261,6 +293,12 @@ public partial class LetToLambdaWindow
                 LambdaNameBox.Text = stepName;
                 LambdaNameBox.SelectAll();
             }
+        }
+
+        if (edited != null)
+        {
+            LambdaNameBox.Text = edited.Name;
+            LambdaNameBox.SelectAll();
         }
 
         // The note is about these references too, so it can be there from the start.
@@ -535,7 +573,12 @@ public partial class LetToLambdaWindow
         {
             if (LambdaSignatureParser.IsLambdaFormula(existingRefersTo))
             {
-                ShowNameInfo($"'{name}' already exists — Save will overwrite the existing LAMBDA." + (Theme.Options.On ? " Ctrl+Enter to do that." : ""));
+                var breaks = Theme.Options.On ? BreaksCalls(existingRefersTo) : null;
+                ShowNameInfo(!Theme.Options.On ? $"'{name}' already exists — Save will overwrite the existing LAMBDA."
+                    : breaks == null && _edited != null && FormulaScopes.NameEquals(name, _edited.Name)
+                        ? $"Edited from {name}. Ctrl+Enter saves it back, and the calls to it still fit."
+                    : breaks != null ? $"'{name}' already exists. {breaks} Ctrl+Enter overwrites it."
+                    : $"'{name}' already exists. Ctrl+Enter overwrites it.");
             }
             else
             {
@@ -610,6 +653,19 @@ public partial class LetToLambdaWindow
         SaveButton.IsEnabled = true;
     }
 
+    private string? BreaksCalls(string refersTo)
+    {
+        try
+        {
+            return LambdaEdits.BreaksCalls(LambdaSignatureParser.Parse(refersTo),
+                _rows.Where(r => r.Keep).Select(r => new NewInput(r.BindingName, r.ParamName.Trim(), r.IsOptional)).ToList());
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
     private void ShowNameError(string message)
     {
         NameErrorText.Text = message;
@@ -667,7 +723,14 @@ public partial class LetToLambdaWindow
     }
 
     // The name's message takes its brush from code, so it is set again.
-    private void OnThemeChanged() => UpdateSaveEnabled();
+    private void OnThemeChanged()
+    {
+        WrapNameNote();
+        UpdateSaveEnabled();
+    }
+
+    private void WrapNameNote() =>
+        NameErrorText.TextWrapping = Theme.Options.On ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
