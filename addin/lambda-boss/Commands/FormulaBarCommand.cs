@@ -703,6 +703,12 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        if (!IsCellInFront(excelWindow))
+        {
+            KeyGate.Log($"FormulaBar: {key} left to Excel: its active cell isn't in the workbook in front yet");
+            return false;
+        }
+
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
@@ -984,6 +990,54 @@ internal static partial class FormulaBarCommand
         }
 
         return WriteInstead(request, window, why);
+    }
+
+    /// <summary>
+    ///     The active cell is in the workbook whose window is in front. Not for a moment after a change of
+    ///     workbook: Windows has switched and Excel hasn't, and the edit would be of a cell in the other one.
+    /// </summary>
+    private static bool IsCellInFront(IntPtr front)
+    {
+        if (front == IntPtr.Zero)
+            return true;
+        object? cell = null, sheet = null, book = null, windows = null;
+        try
+        {
+            cell = (object?)((dynamic?)_app)?.ActiveCell;
+            if (cell is null)
+                return true;
+            sheet = (object)((dynamic)cell).Worksheet;
+            book = (object)((dynamic)sheet).Parent;
+            windows = (object)((dynamic)book).Windows;
+            var count = (int)((dynamic)windows).Count;
+            for (var i = 1; i <= count; i++)
+            {
+                var window = (object)((dynamic)windows)[i];
+                try
+                {
+                    if (new IntPtr((int)((dynamic)window).Hwnd) == front)
+                        return true;
+                }
+                finally
+                {
+                    HiddenSheetEvaluator.Release(window);
+                }
+            }
+
+            return count == 0;
+        }
+        catch (Exception ex)
+        {
+            KeyGate.Log($"FormulaBar: can't tell whose window is in front ({ex.Message})");
+            return true;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(windows);
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(cell);
+        }
     }
 
     /// <summary>The window of the cell's workbook, when another workbook's is in front; else null.</summary>
