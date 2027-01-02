@@ -48,6 +48,13 @@ internal static class FormulaBarMouseHook
     private static IntPtr _hook;
     private static Func<PointerPhase, int, int, IntPtr, bool>? _handler;
     private static bool _dragging;
+    private static bool _isFirstLost;
+
+    /// <summary>
+    ///     A press was lost: if a double click began with it, the second press is lost too, also once
+    ///     nothing is kept any more. Alone, Excel would act on it.
+    /// </summary>
+    public static void LoseSecondPress() => _isFirstLost = true;
 
     /// <summary>
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
@@ -84,6 +91,15 @@ internal static class FormulaBarMouseHook
                 KeyGate.NoteClick();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmNcLButtonDown or WmNcLButtonUp)
                 KeyGate.NoteMouse();
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown)
+                _isFirstLost = false;
+            if (code == 0 && _isFirstLost && wParam.ToInt64() is WmLButtonDblClk)
+            {
+                _isFirstLost = false;
+                Logger.Info("FormulaBar/mouse: the second press of a double click whose first was lost: not used");
+                return new IntPtr(1);
+            }
+
             if (code == 0 && _handler is { } handler)
             {
                 var keeping = KeyGate.IsKeeping;
