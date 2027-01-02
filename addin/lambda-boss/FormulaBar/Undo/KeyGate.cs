@@ -256,7 +256,8 @@ internal static class KeyGate
     }
 
     /// <summary>A key waits for this thread to take it.</summary>
-    private static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
+    /// <summary>For this thread.</summary>
+    public static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
