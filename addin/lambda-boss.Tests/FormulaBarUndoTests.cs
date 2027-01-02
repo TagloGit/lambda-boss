@@ -158,6 +158,87 @@ public class CommitCheckTests
         Assert.Equal(verdict, CommitCheck.InCell(text, before, now, wasInEdit));
 }
 
+/// <summary>Which of Excel's dialogs a commit may close, and how.</summary>
+public class DialogAnswerTests
+{
+    private const DialogAnswer.Act Esc = DialogAnswer.Act.Esc;
+
+    /// <summary>What a dialog gets, in order, until it's closed or left to the user.</summary>
+    private static List<DialogAnswer.Act> Sent(bool editOpen, int? buttons, bool enterSent = true, bool announced = false,
+        bool pressWorks = true, bool escCloses = true)
+    {
+        var sent = new List<DialogAnswer.Act>();
+        for (var tries = 0; tries < 50; tries++)
+        {
+            if (!DialogAnswer.IsRefusal(editOpen, enterSent, announced))
+                return sent;
+            switch (DialogAnswer.Next(tries, sent.Count(a => a == Esc), sent.Contains(DialogAnswer.Act.No), buttons))
+            {
+                case DialogAnswer.Act.Leave:
+                    return sent;
+                case DialogAnswer.Act.No:
+                    sent.Add(DialogAnswer.Act.No);
+                    break;
+                case DialogAnswer.Act.Esc when pressWorks:
+                    sent.Add(Esc);
+                    if (escCloses)
+                        return sent;
+                    break;
+            }
+        }
+
+        throw new InvalidOperationException("never left alone");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSaveQuestion_GetsNothing(bool pressWorks)
+    {
+        Assert.Empty(Sent(editOpen: false, buttons: 3, announced: true, pressWorks: pressWorks));
+        Assert.Empty(Sent(editOpen: true, buttons: 3, announced: true, pressWorks: pressWorks, escCloses: false));
+        Assert.Empty(Sent(editOpen: false, buttons: 3, pressWorks: pressWorks, escCloses: false));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnyOtherDialog_GetsNothing(bool pressWorks)
+    {
+        foreach (var buttons in new int?[] { null, 1, 2, 3 })
+        {
+            Assert.Empty(Sent(editOpen: false, buttons: buttons, pressWorks: pressWorks, escCloses: false));
+            Assert.Empty(Sent(editOpen: true, buttons: buttons, enterSent: false, pressWorks: pressWorks, escCloses: false));
+        }
+    }
+
+    [Fact]
+    public void AFormulaError_GetsEsc()
+    {
+        Assert.Equal(new[] { Esc }, Sent(editOpen: true, buttons: 1));
+        Assert.Equal(new[] { Esc, Esc, Esc }, Sent(editOpen: true, buttons: 1, escCloses: false));
+    }
+
+    /// <summary>A Yes/No box has no Cancel, so Esc does nothing there.</summary>
+    [Fact]
+    public void ATypoCorrection_GetsNo_AfterEsc() =>
+        Assert.Equal(new[] { Esc, Esc, Esc, DialogAnswer.Act.No }, Sent(editOpen: true, buttons: 2, escCloses: false));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void WithoutEscGettingThere_ARefusalGetsNothingElse(int? buttons) =>
+        Assert.Empty(Sent(editOpen: true, buttons: buttons, pressWorks: false));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(3)]
+    public void No_IsOnlyForTwoButtons(int? buttons) =>
+        Assert.DoesNotContain(DialogAnswer.Act.No, Sent(editOpen: true, buttons: buttons, escCloses: false));
+}
+
 public class CommitRouteTests
 {
     private static readonly TypingLocale Uk = new(",", ".", false, true);
