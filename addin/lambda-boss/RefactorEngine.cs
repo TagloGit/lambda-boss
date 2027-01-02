@@ -131,18 +131,72 @@ public static class RefactorEngine
         IReadOnlyList<RefactorRowState>? rowStates,
         IWorkbookContext? context)
     {
-        if (LetParser.IsLetFormula(formula))
-            return RefactorExistingLet(formula, activeSheet, rowStates, context);
-        return RefactorNonLet(formula, activeSheet, rowStates, context);
+        var kept = new Dictionary<string, string>(StringComparer.Ordinal);
+        var clashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var marks = new NameMarks(formula);
+            var (result, rows) = LetParser.IsLetFormula(formula)
+                ? RefactorExistingLet(formula, activeSheet, rowStates, context, marks)
+                : RefactorNonLet(formula, activeSheet, rowStates, context, marks);
+            if (result.Diagnostic != null) return result;
+
+            // A step may read its own LET's steps; an input is marked wherever it's read.
+            var steps = new HashSet<string>(result.CalcBindings.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+            var taken = marks.FirstTaken(result.SynthesisedLet, steps.Contains);
+            result = result with
+            {
+                SynthesisedLet = marks.Clean(result.SynthesisedLet),
+                CalcBindings = result.CalcBindings
+                    .Select(c => c with { RewrittenRhs = marks.Clean(c.RewrittenRhs) }).ToList(),
+                Kept = kept,
+                NameClashes = clashes
+            };
+            if (taken == null) return result;
+            if (taken.Unread)
+            {
+                // As first shown, no input has a new name or place.
+                if (rowStates == null) return result;
+                var first = RefactorInternal(formula, activeSheet, null, context);
+                if (rows.All(r => r.IsIncluded)
+                    && result.Inputs.Select(i => (i.Key, i.Name)).SequenceEqual(first.Inputs.Select(i => (i.Key, i.Name))))
+                    return result;
+                return result with
+                {
+                    SynthesisedLet = formula,
+                    NameClashes = new Dictionary<string, string> { [""] = NameMarks.UnreadReason }
+                };
+            }
+
+            // An input whose text can't go where its name is stays an input; a new name that is
+            // taken gives way to the old one. Then it's all done again (#621).
+            var putBack = taken.PutBackBy != null;
+            var row = rows.FirstOrDefault(r => putBack
+                ? r.Row.Key == taken.PutBackBy
+                : r.IsIncluded && FormulaScopes.NameEquals(r.Row.Name, taken.Name))?.Row;
+            if (row == null || (putBack ? kept : clashes).ContainsKey(row.Key))
+            {
+                clashes[row?.Key ?? ""] = NameMarks.ClashReason(taken.Name);
+                return result with { SynthesisedLet = formula };
+            }
+
+            if (putBack) kept[row.Key] = NameMarks.KeptReason(row.Name, taken);
+            else clashes[row.Key] = NameMarks.ClashReason(row.Name);
+            rowStates = rows
+                .Select(r => r.Row.Key != row.Key ? new RefactorRowState(r.Row.Key, r.Row.Name, r.IsIncluded)
+                    : new RefactorRowState(row.Key, putBack ? row.Name : "", true))
+                .ToList();
+        }
     }
 
     // ---------------- non-LET path ----------------
 
-    private static RefactorResult RefactorNonLet(
+    private static (RefactorResult Result, IReadOnlyList<MaterialisedRow> Rows) RefactorNonLet(
         string formula,
         string activeSheet,
         IReadOnlyList<RefactorRowState>? rowStates,
-        IWorkbookContext? context)
+        IWorkbookContext? context,
+        NameMarks marks)
     {
         var extracted = CellRefExtractor.Extract(formula, activeSheet);
         var allRefs = CellRefExtractor.ExtractAll(formula, activeSheet);
@@ -155,15 +209,15 @@ public static class RefactorEngine
 
         var defaultInputRows = new List<RefactorInputRow>(inScopeRefs.Count);
         var nameIndex = 1;
+        var words = new HashSet<string>(NameMarks.Words(formula), StringComparer.OrdinalIgnoreCase);
         foreach (var fr in inScopeRefs)
         {
             defaultInputRows.Add(new RefactorInputRow(
                 BuildExtractedKey(fr, activeSheet),
                 fr,
-                $"input{nameIndex}",
+                AllocateAutoName(ref nameIndex, words),
                 fr.DisplayAddress(activeSheet),
                 RefactorRowOrigin.Extracted));
-            nameIndex++;
         }
 
         // Default promotables: external refs found anywhere in the
@@ -184,32 +238,35 @@ public static class RefactorEngine
             promotableLookup,
             rowStates,
             nameIndex,
-            ReadOnlyEmptySet<string>.Instance);
+            words);
 
         var keptRows = materialised.Where(r => r.IsIncluded).ToList();
 
-        var identifierSubs = BuildPromotedNamedRangeSubstitutions(keptRows);
-        var literalSubs = BuildPromotedLiteralSubstitutions(keptRows);
+        var rewrite = new Rewriting(
+            activeSheet, marks, BuildFormulaRefLookup(keptRows, marks),
+            new Dictionary<string, string>(),
+            BuildPromotedNamedRangeSubstitutions(keptRows, marks),
+            BuildPromotedLiteralSubstitutions(keptRows, marks));
 
         var synthesisedLet = BuildSynthesisedLet(
-            formula, activeSheet, keptRows, Array.Empty<RefactorCalcBindingRow>(),
-            false, null, identifierSubs, literalSubs);
+            formula, keptRows, Array.Empty<RefactorCalcBindingRow>(), null, rewrite, Array.Empty<string>());
 
-        return new RefactorResult(
+        return (new RefactorResult(
             formula,
             keptRows.Select(r => r.Row).ToList(),
             Array.Empty<RefactorCalcBindingRow>(),
             synthesisedLet,
-            remainingPromotables);
+            remainingPromotables), materialised);
     }
 
     // ---------------- existing-LET path ----------------
 
-    private static RefactorResult RefactorExistingLet(
+    private static (RefactorResult Result, IReadOnlyList<MaterialisedRow> Rows) RefactorExistingLet(
         string formula,
         string activeSheet,
         IReadOnlyList<RefactorRowState>? rowStates,
-        IWorkbookContext? context)
+        IWorkbookContext? context,
+        NameMarks marks)
     {
         ParsedLet parsed;
         try
@@ -218,7 +275,7 @@ public static class RefactorEngine
         }
         catch (FormatException ex)
         {
-            return new RefactorResult(
+            return (new RefactorResult(
                 formula,
                 Array.Empty<RefactorInputRow>(),
                 Array.Empty<RefactorCalcBindingRow>(),
@@ -226,14 +283,14 @@ public static class RefactorEngine
                 Array.Empty<RefactorPromotableRow>(),
                 new RefactorDiagnostic(
                     RefactorDiagnosticKind.MalformedLet,
-                    $"Refactor can't parse this LET: {ex.Message}"));
+                    $"Refactor can't parse this LET: {ex.Message}")), Array.Empty<MaterialisedRow>());
         }
 
         var valueBindings = parsed.Bindings.Where(b => !b.IsCalculation).ToList();
         var calcBindings = parsed.Bindings.Where(b => b.IsCalculation).ToList();
 
         // Step 1 — merge duplicate value bindings (first occurrence wins).
-        var merge = MergeValueBindings(valueBindings, activeSheet);
+        var merge = MergeValueBindings(parsed.Bindings, activeSheet);
 
         // Step 2 — walk calc binding RHSes and the body for new refs.
         //   Refs already represented by a kept value binding (matched via
@@ -251,6 +308,7 @@ public static class RefactorEngine
             parsed.Bindings.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
 
         var usedNames = new HashSet<string>(existingBindingNames, StringComparer.OrdinalIgnoreCase);
+        usedNames.UnionWith(NameMarks.Words(formula));
 
         var newRows = new List<RefactorInputRow>();
         var seenNew = new HashSet<FormulaRef>();
@@ -307,40 +365,40 @@ public static class RefactorEngine
             promotableLookup,
             rowStates,
             autoNameIndex,
-            existingBindingNames);
+            usedNames);
 
         // Step 5 — assemble the rewrite maps and synthesise.
         var keptRows = materialised.Where(r => r.IsIncluded).ToList();
 
-        var identifierSubs = BuildIdentifierSubstitutions(
-            valueBindings, merge, materialised);
+        var inputText = new Dictionary<string, string>(StringComparer.Ordinal);
+        var rewrite = new Rewriting(
+            activeSheet, marks, BuildFormulaRefLookup(keptRows, marks),
+            BuildIdentifierSubstitutions(parsed.Bindings, merge, materialised, marks, inputText),
+            BuildPromotedNamedRangeSubstitutions(keptRows, marks),
+            BuildPromotedLiteralSubstitutions(keptRows, marks));
 
-        // Promoted named ranges add their identifier-to-binding entries
-        // on top of the existing-LET ones; the dictionaries don't overlap
-        // (promotable identifiers were excluded from defaults if they
-        // matched an existing binding name).
-        foreach (var kv in BuildPromotedNamedRangeSubstitutions(keptRows))
-            identifierSubs[kv.Key] = kv.Value;
-
-        var literalSubs = BuildPromotedLiteralSubstitutions(keptRows);
-
-        var rewrittenCalcs = RewriteCalcBindings(
-            calcBindings, activeSheet, keptRows, identifierSubs, literalSubs);
+        // Each step sees the names bound before it.
+        var rewrittenCalcs = new List<RefactorCalcBindingRow>(calcBindings.Count);
+        var before = new List<string>();
+        foreach (var b in parsed.Bindings)
+        {
+            if (b.IsCalculation) rewrittenCalcs.Add(new RefactorCalcBindingRow(b.Name, rewrite.Text(b.RhsText, before)));
+            before.Add(b.Name);
+        }
 
         var synthesisedLet = BuildSynthesisedLet(
-            formula, activeSheet, keptRows, rewrittenCalcs,
-            true, parsed.Body, identifierSubs, literalSubs);
+            formula, keptRows, rewrittenCalcs, parsed.Body, rewrite, before, inputText);
 
-        return new RefactorResult(
+        return (new RefactorResult(
             formula,
             keptRows.Select(r => r.Row).ToList(),
             rewrittenCalcs,
             synthesisedLet,
-            remainingPromotables);
+            remainingPromotables), materialised);
     }
 
     private static MergeResult MergeValueBindings(
-        IReadOnlyList<LetBinding> valueBindings,
+        IReadOnlyList<LetBinding> bindings,
         string activeSheet)
     {
         var survivors = new List<LetBinding>();
@@ -348,9 +406,14 @@ public static class RefactorEngine
         var survivorByKey = new Dictionary<string, LetBinding>(StringComparer.Ordinal);
         var mergedFrom = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var vb in valueBindings)
+        var before = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var vb in bindings)
         {
-            var canon = CanonicalRhsKey(vb.RhsText, activeSheet);
+            // rate is the defined name until the LET binds a rate of its own.
+            var canon = (before.Contains(vb.RhsText.Trim()) ? "own " : "") + CanonicalRhsKey(vb.RhsText, activeSheet);
+            before.Add(vb.Name);
+            if (vb.IsCalculation) continue;
+
             if (survivorByKey.TryGetValue(canon, out var existing))
             {
                 survivorByName[vb.Name] = existing.Name;
@@ -414,42 +477,38 @@ public static class RefactorEngine
     ///         </item>
     ///         <item>
     ///             Merge survivors that were kept with their original name:
-    ///             references to merged-away names alone need rewriting to
-    ///             the survivor's name; references to the survivor stay
-    ///             as-is.
+    ///             references to merged-away names are rewritten to the
+    ///             survivor's name; references to the survivor only get
+    ///             their mark.
     ///         </item>
     ///     </list>
+    ///     A binding's text may be an earlier one's name (<c>LET(a, 5, b, a, …)</c>), so it is
+    ///     rewritten too: <paramref name="inputText" /> gets each row's, by key.
     /// </summary>
     private static Dictionary<string, string> BuildIdentifierSubstitutions(
-        IReadOnlyList<LetBinding> originalValueBindings,
+        IReadOnlyList<LetBinding> bindings,
         MergeResult merge,
-        IReadOnlyList<MaterialisedRow> finalRows)
+        IReadOnlyList<MaterialisedRow> finalRows,
+        NameMarks marks,
+        Dictionary<string, string> inputText)
     {
         var rowByKey = finalRows.ToDictionary(r => r.Row.Key, StringComparer.Ordinal);
         var subs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var ovb in originalValueBindings)
+        var before = new List<string>();
+        foreach (var b in bindings)
         {
-            var survivorName = merge.SurvivorByOriginalName[ovb.Name];
-            var survivorRow = rowByKey[BuildExistingLetKey(survivorName)];
-
-            string replacement;
-            if (!survivorRow.IsIncluded)
+            if (!b.IsCalculation)
             {
-                // Dropped — inline the survivor's original RHS text.
-                replacement = survivorRow.Row.Rhs;
-            }
-            else
-            {
-                replacement = survivorRow.Row.Name;
-                // No-op when the survivor's name didn't change AND this row
-                // is itself the survivor — body/calcs already reference it
-                // by that name.
-                if (string.Equals(replacement, ovb.Name, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                var survivor = rowByKey[BuildExistingLetKey(merge.SurvivorByOriginalName[b.Name])];
+                var key = survivor.Row.Key;
+                if (!inputText.ContainsKey(key))
+                    inputText[key] = RewriteIdentifiers(
+                        survivor.Row.Rhs, before, subs, null, marks, survivor.IsIncluded ? null : key, markAll: true);
+                subs[b.Name] = survivor.IsIncluded ? marks.Add(survivor.Row.Name, isRow: true) : inputText[key];
             }
 
-            subs[ovb.Name] = replacement;
+            before.Add(b.Name);
         }
 
         return subs;
@@ -462,14 +521,15 @@ public static class RefactorEngine
     ///     path via <see cref="BuildFormulaRefLookup" />.
     /// </summary>
     private static Dictionary<string, string> BuildPromotedNamedRangeSubstitutions(
-        IReadOnlyList<MaterialisedRow> keptRows)
+        IReadOnlyList<MaterialisedRow> keptRows,
+        NameMarks marks)
     {
         var subs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in keptRows)
         {
             if (r.Row.Origin != RefactorRowOrigin.PromotedNamedRange) continue;
             // RHS for a promoted named range is the identifier itself.
-            subs[r.Row.Rhs] = r.Row.Name;
+            subs[r.Row.Rhs] = marks.Add(r.Row.Name, isRow: true);
         }
 
         return subs;
@@ -483,7 +543,8 @@ public static class RefactorEngine
     ///     text) by re-tokenising it.
     /// </summary>
     private static Dictionary<string, string> BuildPromotedLiteralSubstitutions(
-        IReadOnlyList<MaterialisedRow> keptRows)
+        IReadOnlyList<MaterialisedRow> keptRows,
+        NameMarks marks)
     {
         var subs = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var r in keptRows)
@@ -491,7 +552,7 @@ public static class RefactorEngine
             if (r.Row.Origin != RefactorRowOrigin.PromotedLiteral) continue;
             var key = LiteralValueKeyOf(r.Row.Rhs);
             if (key != null)
-                subs[key] = r.Row.Name;
+                subs[key] = marks.Add(r.Row.Name, isRow: true);
         }
 
         return subs;
@@ -756,7 +817,9 @@ public static class RefactorEngine
             if (byInputKey.TryGetValue(rs.Key, out var inputRow))
             {
                 consumedInputs.Add(rs.Key);
-                ordered.Add(new MaterialisedRow(inputRow with { Name = rs.Name }, rs.Include));
+                // An empty name asks for the default again.
+                var name = string.IsNullOrEmpty(rs.Name) ? inputRow.Name : rs.Name;
+                ordered.Add(new MaterialisedRow(inputRow with { Name = name }, rs.Include));
                 continue;
             }
 
@@ -831,69 +894,105 @@ public static class RefactorEngine
 
     // ---------------- rewrite & synthesis ----------------
 
-    private static IReadOnlyList<RefactorCalcBindingRow> RewriteCalcBindings(
-        IReadOnlyList<LetBinding> calcBindings,
-        string activeSheet,
-        IReadOnlyList<MaterialisedRow> keptRows,
-        IReadOnlyDictionary<string, string> identifierSubs,
-        IReadOnlyDictionary<string, string> literalSubs)
-    {
-        if (calcBindings.Count == 0)
-            return Array.Empty<RefactorCalcBindingRow>();
-
-        var refLookup = BuildFormulaRefLookup(keptRows);
-        var result = new List<RefactorCalcBindingRow>(calcBindings.Count);
-        foreach (var c in calcBindings)
-        {
-            var rewritten = RewriteText(c.RhsText, activeSheet, refLookup, identifierSubs, literalSubs);
-            result.Add(new RefactorCalcBindingRow(c.Name, rewritten));
-        }
-
-        return result;
-    }
-
     private static IReadOnlyDictionary<FormulaRef, string> BuildFormulaRefLookup(
-        IReadOnlyList<MaterialisedRow> keptRows)
+        IReadOnlyList<MaterialisedRow> keptRows,
+        NameMarks marks)
     {
         var dict = new Dictionary<FormulaRef, string>();
         foreach (var r in keptRows)
             if (r.Row.Source is { } src)
-                dict[src] = r.Row.Name;
+                dict[src] = marks.Add(r.Row.Name, isRow: true);
         return dict;
     }
 
-    /// <summary>
-    ///     Runs, in order: the cell-ref rewrite (replacing in-scope
-    ///     <see cref="FormulaRef" />s with their kept binding names), the
-    ///     identifier rewrite (renaming merged-away binding names, inlining
-    ///     the RHS of dropped existing-LET value bindings, or swapping a
-    ///     promoted named range's identifier for its binding name), and
-    ///     finally the literal rewrite (swapping promoted numeric / string /
-    ///     boolean literals for their binding name). Literals run last so
-    ///     the earlier passes — which skip string contents — never see a
-    ///     promoted-string binding name as a candidate identifier.
-    /// </summary>
-    private static string RewriteText(
-        string text,
-        string activeSheet,
-        IReadOnlyDictionary<FormulaRef, string> refLookup,
-        IReadOnlyDictionary<string, string> identifierSubs,
-        IReadOnlyDictionary<string, string> literalSubs)
+    /// <summary>What goes in place of what, in the steps and the body.</summary>
+    /// <param name="Own">By the name of an input the LET already had.</param>
+    /// <param name="Outside">By a promoted defined name.</param>
+    /// <param name="Literals">By a promoted literal's value key.</param>
+    private sealed record Rewriting(
+        string ActiveSheet,
+        NameMarks Marks,
+        IReadOnlyDictionary<FormulaRef, string> Refs,
+        IReadOnlyDictionary<string, string> Own,
+        IReadOnlyDictionary<string, string> Outside,
+        IReadOnlyDictionary<string, string> Literals)
     {
-        var afterRefs = refLookup.Count > 0
-            ? CellRefExtractor.Rewrite(text, activeSheet, refLookup)
-            : text;
-        var afterIds = identifierSubs.Count > 0
-            ? RewriteIdentifiers(afterRefs, identifierSubs)
-            : afterRefs;
-        return literalSubs.Count > 0
-            ? RewriteLiterals(afterIds, literalSubs)
-            : afterIds;
+        /// <summary>
+        ///     Runs, in order: the cell-ref rewrite (replacing in-scope
+        ///     <see cref="FormulaRef" />s with their kept binding names), the
+        ///     identifier rewrite (renaming merged-away binding names, inlining
+        ///     the RHS of dropped existing-LET value bindings, or swapping a
+        ///     promoted named range's identifier for its binding name), and
+        ///     finally the literal rewrite (swapping promoted numeric / string /
+        ///     boolean literals for their binding name). Literals run last so
+        ///     the earlier passes — which skip string contents — never see a
+        ///     promoted-string binding name as a candidate identifier.
+        /// </summary>
+        /// <param name="text">A step's value, or the body.</param>
+        /// <param name="before">The LET's names it can read.</param>
+        public string Text(string text, IReadOnlyCollection<string> before)
+        {
+            if (Refs.Count > 0) text = CellRefExtractor.Rewrite(text, ActiveSheet, Refs);
+            if (Own.Count + Outside.Count > 0) text = RewriteIdentifiers(text, before, Own, Outside, Marks);
+            return Literals.Count > 0 ? RewriteLiterals(text, Literals) : text;
+        }
     }
 
+    /// <summary>
+    ///     Replaces the names in <paramref name="text" /> that read one of the LET's own inputs
+    ///     (<paramref name="own" />) or a promoted defined name (<paramref name="outside" />). A
+    ///     LAMBDA parameter or an inner LET's name of the same spelling is neither (#621), and a
+    ///     name with a mark has been put there already.
+    /// </summary>
+    /// <param name="before">The LET's names in scope.</param>
+    /// <param name="putBackBy">The dropped row whose text this is, for the marks.</param>
+    /// <param name="markAll">Mark the names that stay as well: the text goes somewhere else.</param>
     private static string RewriteIdentifiers(
         string text,
-        IReadOnlyDictionary<string, string> subs)
+        IReadOnlyCollection<string> before,
+        IReadOnlyDictionary<string, string> own,
+        IReadOnlyDictionary<string, string>? outside,
+        NameMarks marks,
+        string? putBackBy = null,
+        bool markAll = false)
+    {
+        var plain = marks.Blank(text);
+        var head = before.Count == 0 ? "" : "LET(" + string.Concat(before.Select(n => n + ",0,"));
+        var scopes = FormulaScopes.TryAnalyze(head + plain + (head.Length == 0 ? "" : ")"));
+        if (scopes == null) return RewriteWords(text, own, outside);
+
+        var uses = scopes.Uses.ToDictionary(u => u.Token.Start - head.Length);
+        var written = new HashSet<int>(scopes.Bindings.Select(b => b.NameStart - head.Length));
+        var sb = new StringBuilder(text.Length);
+        var copied = 0;
+        foreach (var token in FormulaParser.Tokenize(plain))
+        {
+            if (token.Type != FormulaTokenType.Name || !FormulaScopes.IsPlainName(token.Text)
+                || written.Contains(token.Start) || (token.Start > 0 && marks.IsMark(text[token.Start - 1])))
+                continue;
+
+            uses.TryGetValue(token.Start, out var use);
+            var isOwn = use?.Binding != null && use.Binding.NameStart < head.Length;
+            if (use?.Binding != null && !isOwn) continue;
+
+            if (!(isOwn ? own : outside ?? own).TryGetValue(token.Text, out var replacement) || (!isOwn && outside == null))
+            {
+                if (!markAll) continue;
+                replacement = marks.Add(token.Text, isOwn, putBackBy);
+            }
+
+            sb.Append(text, copied, token.Start - copied).Append(replacement);
+            copied = token.End;
+        }
+
+        return sb.Append(text, copied, text.Length - copied).ToString();
+    }
+
+    /// <summary>The same by spelling alone, for text that can't be parsed.</summary>
+    private static string RewriteWords(
+        string text,
+        IReadOnlyDictionary<string, string> own,
+        IReadOnlyDictionary<string, string>? outside)
     {
         if (string.IsNullOrEmpty(text)) return text;
 
@@ -901,20 +1000,10 @@ public static class RefactorEngine
         var i = 0;
         while (i < text.Length)
         {
-            if (text[i] == '"')
+            if (text[i] == '"' || text[i] == '\'')
             {
-                var end = SkipString(text, i);
-                sb.Append(text, i, end - i);
-                i = end;
-                continue;
-            }
-
-            // Single-quoted sheet name / external workbook qualifier:
-            // copy through verbatim so identifiers inside the quotes
-            // aren't substituted.
-            if (text[i] == '\'')
-            {
-                var end = SkipSingleQuoted(text, i);
+                // A string, or a quoted sheet name: copied as it is.
+                var end = text[i] == '"' ? SkipString(text, i) : SkipSingleQuoted(text, i);
                 sb.Append(text, i, end - i);
                 i = end;
                 continue;
@@ -922,10 +1011,9 @@ public static class RefactorEngine
 
             var nextQuote = IndexOfAny(text, i, '"', '\'');
             var segEnd = nextQuote < 0 ? text.Length : nextQuote;
-            var segment = text.Substring(i, segEnd - i);
-            var rewritten = IdentifierTokenPattern.Replace(segment, m =>
-                subs.TryGetValue(m.Value, out var replacement) ? replacement : m.Value);
-            sb.Append(rewritten);
+            sb.Append(IdentifierTokenPattern.Replace(text.Substring(i, segEnd - i), m =>
+                own.TryGetValue(m.Value, out var replacement)
+                || (outside != null && outside.TryGetValue(m.Value, out replacement)) ? replacement : m.Value));
             i = segEnd;
         }
 
@@ -1133,70 +1221,43 @@ public static class RefactorEngine
 
     // ---------------- LET synthesis ----------------
 
+    /// <param name="body">An existing LET's body; null when the formula isn't a LET and is itself the body.</param>
+    /// <param name="before">The LET's names the body can read.</param>
+    /// <param name="inputText">An existing input's rewritten text, by row key.</param>
     private static string BuildSynthesisedLet(
         string originalFormula,
-        string activeSheet,
         IReadOnlyList<MaterialisedRow> keptInputs,
         IReadOnlyList<RefactorCalcBindingRow> rewrittenCalcs,
-        bool isExistingLet,
         string? body,
-        IReadOnlyDictionary<string, string>? identifierSubstitutions,
-        IReadOnlyDictionary<string, string>? literalSubstitutions)
+        Rewriting rewrite,
+        IReadOnlyCollection<string> before,
+        IReadOnlyDictionary<string, string>? inputText = null)
     {
-        // No work to do — nothing extracted and nothing merged.
-        if (!isExistingLet && keptInputs.Count == 0)
-        {
-            // PR 3: even without any cell-ref inputs we may need to emit a
-            // LET if the user promoted a named range. The check above
-            // already covers no-extracts AND no-promotables (the promoted
-            // rows would be in keptInputs).
+        // No work to do — nothing extracted, promoted or merged.
+        if (body == null && keptInputs.Count == 0)
             return originalFormula;
-        }
+
+        // What follows an existing LET goes back as written: the LET's names don't reach it,
+        // and its references stay inline (#605).
+        var after = body != null ? LetParser.TextAfterLet(originalFormula) : "";
+        var bodyText = rewrite.Text(body ?? StripLeadingEquals(originalFormula), before);
 
         // An existing LET with zero kept inputs AND zero calc bindings
         // collapses to its body — the dialog still synthesises a valid
         // formula so the user can save (matches PR 1's "all dropped"
         // behaviour).
-        var idSubs = identifierSubstitutions ?? new Dictionary<string, string>();
-        var litSubs = literalSubstitutions ?? new Dictionary<string, string>();
+        if (keptInputs.Count == 0 && rewrittenCalcs.Count == 0)
+            return after.Length == 0 ? "=" + bodyText : "=(" + bodyText + ")" + after;
 
-        // What follows an existing LET goes back as written: the LET's names don't reach it,
-        // and its references stay inline (#605).
-        var after = isExistingLet ? LetParser.TextAfterLet(originalFormula) : "";
-
-        if (isExistingLet && keptInputs.Count == 0 && rewrittenCalcs.Count == 0)
-        {
-            var rewrittenBody = RewriteText(
-                body!, activeSheet,
-                BuildFormulaRefLookup(keptInputs),
-                idSubs, litSubs);
-            return after.Length == 0 ? "=" + rewrittenBody : "=(" + rewrittenBody + ")" + after;
-        }
+        // Promoted names and references read what they say from outside the LET.
+        string InputText(RefactorInputRow row) => inputText != null && inputText.TryGetValue(row.Key, out var text)
+            ? text
+            : row.Origin == RefactorRowOrigin.PromotedNamedRange ? rewrite.Marks.Add(row.Rhs, isRow: false) : row.Rhs;
 
         var bindings = keptInputs
-            .Select(r => (r.Row.Name, Value: r.Row.Rhs))
+            .Select(r => (r.Row.Name, Value: InputText(r.Row)))
             .Concat(rewrittenCalcs.Select(c => (c.Name, c.RewrittenRhs)))
             .ToList();
-
-        string bodyText;
-        if (isExistingLet)
-        {
-            bodyText = RewriteText(
-                body!, activeSheet,
-                BuildFormulaRefLookup(keptInputs),
-                idSubs, litSubs);
-        }
-        else
-        {
-            // Non-LET: the original formula's content (sans leading '=') is
-            // the LET body, with cell refs, promoted named ranges (PR 3) and
-            // promoted literals (PR 4) rewritten to kept binding names.
-            bodyText = RewriteText(
-                StripLeadingEquals(originalFormula),
-                activeSheet,
-                BuildFormulaRefLookup(keptInputs),
-                idSubs, litSubs);
-        }
 
         var sb = new StringBuilder();
         sb.Append('=');

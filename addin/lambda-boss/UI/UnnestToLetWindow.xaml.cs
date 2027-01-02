@@ -321,8 +321,12 @@ public partial class UnnestToLetWindow
             // the existing VMs (matched by Key) so the row list stays stable.
             var rhsByKey = newResult.Steps.ToDictionary(s => s.Key, s => s.Rhs, StringComparer.Ordinal);
             foreach (var vm in _rows)
+            {
                 if (rhsByKey.TryGetValue(vm.Key, out var rhs))
                     vm.Rhs = rhs;
+                if (newResult.Kept.ContainsKey(vm.Key))
+                    vm.Include = true;
+            }
         }
         finally
         {
@@ -330,7 +334,7 @@ public partial class UnnestToLetWindow
         }
 
         ShowFormulaRowsSoon();
-        RefreshStatusText();
+        UpdateSaveButtonEnabled(RevalidateNames());
         UpdateSelectAllState();
     }
 
@@ -359,14 +363,14 @@ public partial class UnnestToLetWindow
             else
             {
                 var shapeOk = ExcelNameValidator.Validate(vm.Name).IsValid;
-                valid = shapeOk && !dupes.Contains(vm);
+                valid = shapeOk && !dupes.Contains(vm) && !_result.NameClashes.ContainsKey(vm.Key);
                 if (!valid) allValid = false;
             }
 
             vm.IsNameValid = valid;
         }
 
-        return allValid;
+        return allValid && _result.NameClashes.Count == 0;
     }
 
     private void UpdateSaveButtonEnabled(bool allValid)
@@ -383,7 +387,13 @@ public partial class UnnestToLetWindow
     {
         if (!_namesValid)
         {
-            StatusText.Text = InvalidNameStatusText;
+            StatusText.Text = _result.NameClashes.Values.FirstOrDefault() ?? InvalidNameStatusText;
+            return;
+        }
+
+        if (_result.Kept.Count > 0)
+        {
+            StatusText.Text = NameMarks.KeptSummary(_result.Kept);
             return;
         }
 
