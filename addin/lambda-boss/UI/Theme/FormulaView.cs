@@ -154,15 +154,31 @@ internal sealed class FormulaView
         _names.Clear();
         _marked = null;
         var text = _box.Text.Replace("\r\n", "\n");
-        var lines = new Paragraph { Margin = default };
+        // A paragraph for each line, so that what wraps goes on further in than its line began.
+        var document = new FlowDocument { PagePadding = default, TextAlignment = TextAlignment.Left };
+        var line = new Paragraph { Margin = default };
+        document.Blocks.Add(line);
         foreach (var run in Runs(text))
         {
-            lines.Inlines.Add(run);
+            if (run is LineBreak)
+            {
+                document.Blocks.Add(line = new Paragraph { Margin = default });
+                continue;
+            }
+
+            if (line.Inlines.Count == 0 && run is Run start)
+            {
+                var letter = _view.FontSize * 0.55;
+                var wrapped = Math.Min(24, start.Text.Length - start.Text.TrimStart(' ').Length + 4) * letter;
+                line.Margin = new Thickness(wrapped, 0, 0, 0);
+                line.TextIndent = -wrapped;
+            }
+
+            line.Inlines.Add(run);
             if (run is Run { Tag: InkKind.LetName } name)
                 _names.Add(name);
         }
 
-        var document = new FlowDocument(lines) { PagePadding = default, TextAlignment = TextAlignment.Left };
         document.SetResourceReference(FlowDocument.FontFamilyProperty, ThemeKeys.CodeFont);
         document.FontSize = _view.FontSize;
         // A long line wraps, so none of it is off to the side.

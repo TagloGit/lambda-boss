@@ -523,6 +523,16 @@ public partial class LambdaPopup
         SearchBox.Focus();
     }
 
+    /// <summary>From the commands to the LAMBDAs with what was typed, which no command is called.</summary>
+    private void SearchFor(string words)
+    {
+        _nav.Set(PopupMode.Search);
+        SearchBox.Text = words;
+        SearchBox.CaretIndex = words.Length;
+        SwitchMode(PopupMode.Search);
+        SearchBox.Focus();
+    }
+
     /// <summary>The Library command: the library view, as the popup opened before spec 0017.</summary>
     private void ShowLibraries()
     {
@@ -580,6 +590,9 @@ public partial class LambdaPopup
                 found = rawQuery.TrimStart('/').Length > 0
                     ? CommandOrder.MarkPins(found, Settings.Current.PinnedCommands)
                     : CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, CommandUse.Read());
+            if (Theme.Options.On && rawQuery.TrimStart('/').Trim() is { Length: > 1 } words)
+                found = found.Append(new SlashCommand($"Search LAMBDAs for \u201c{words}\u201d",
+                    "Look for it in the libraries", () => SearchFor(words)) { IsSearch = true }).ToList();
             CommandsList.ItemsSource = found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
@@ -710,7 +723,10 @@ public partial class LambdaPopup
     {
         _prefixPromptActive = true;
         PrefixPanel.Visibility = Visibility.Visible;
-        PrefixBox.Text = defaultPrefix;
+        PrefixBox.Text = Theme.Options.On && (Settings.Current.LoadPrefix == "none"
+                                              || (Settings.Current.LoadPrefix == "last" && Settings.Current.LastLoadBare))
+            ? ""
+            : defaultPrefix;
         PrefixBox.Focus();
         PrefixBox.SelectAll();
         StatusText.Text = "Enter to confirm · Escape to cancel";
@@ -747,10 +763,17 @@ public partial class LambdaPopup
             request = info.IsLocal
                 ? new LibraryLoadRequest(info.LocalSourceConfig!, info.FolderName, prefix, info.DisplayName)
                 : new LibraryLoadRequest(info.RepoConfig, info.FolderName, prefix, info.DisplayName);
+            request.Lambda = lambdaItem.Name;
         }
 
         if (request == null)
             return;
+
+        if (Theme.Options.On && Settings.Current.LastLoadBare != (prefix.Length == 0))
+        {
+            Settings.Current.LastLoadBare = prefix.Length == 0;
+            Settings.Current.Save();
+        }
 
         HidePrefixPrompt();
         LibraryLoadRequested?.Invoke(this, request);
@@ -762,7 +785,7 @@ public partial class LambdaPopup
         if (CommandsList.SelectedItem is not SlashCommand cmd)
             return;
         // Next look is pressed over and over to try them, which says nothing about what is used.
-        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
+        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook && !cmd.IsSearch)
             CommandUse.Add(cmd.Name);
 
         cmd.Invoke();
@@ -772,7 +795,7 @@ public partial class LambdaPopup
     private bool TogglePin(KeyEventArgs e)
     {
         if (!Theme.Options.On || e.Key != Key.P || Keyboard.Modifiers != ModifierKeys.Control
-            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand chosen)
+            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand { IsSearch: false } chosen)
             return false;
         Settings.Current.PinnedCommands = CommandOrder.TogglePin(Settings.Current.PinnedCommands, chosen.Name);
         Settings.Current.Save();
@@ -957,6 +980,9 @@ public sealed class LibraryLoadRequest
     public string LibraryName { get; }
     public string Prefix { get; }
     public string DisplayName { get; }
+
+    /// <summary>The LAMBDA that was picked, when it wasn't the library.</summary>
+    public string? Lambda { get; set; }
 
     /// <summary>
     ///     Whether this request is for a local directory source.

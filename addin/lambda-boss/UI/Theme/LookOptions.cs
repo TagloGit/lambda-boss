@@ -67,6 +67,21 @@ internal sealed record LookOptions(
     public bool InFormula => On && !Look.IsClassic
         && (Preview == "formula" || (Preview != "below" && Look.Layout is LookLayout.Script or LookLayout.Side));
 
+    public static readonly IReadOnlyList<(string Id, string Label)> StateEnters = new[]
+    {
+        ("save", "Saves"), ("next", "Goes to the next name; on an empty one, saves")
+    };
+
+    public static readonly IReadOnlyList<(string Id, string Label)> LoadPrefixes = new[]
+    {
+        ("own", "The library's own"), ("none", "None"), ("last", "As the last time")
+    };
+
+    public static readonly IReadOnlyList<(string Id, string Label)> SettingsPages = new[]
+    {
+        ("tabs", "In tabs (Ctrl+Tab)"), ("page", "All on one page")
+    };
+
     public static readonly IReadOnlyList<(string Id, string Label)> InputRows = new[]
     {
         ("value", "The value it holds now"), ("reference", "Its address, as in the formula")

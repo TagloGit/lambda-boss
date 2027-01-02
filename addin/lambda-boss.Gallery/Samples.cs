@@ -36,6 +36,9 @@ internal static class Samples
             Call(w, "BeginLoad", true);
         }),
         new("settings", () => new SettingsWindow()),
+        new("settings-labs", () => new SettingsWindow(), w => Tab(w, "tab-labs")),
+        new("settings-sources", () => new SettingsWindow(), w => Tab(w, "tab-sources")),
+        new("settings-popup", () => new SettingsWindow(), w => Tab(w, "tab-popup")),
         new("settings-end", () => new SettingsWindow(), ScrollToEnd),
         new("gather-short", () => Gather(ShortCells(), "D5", false)),
         new("gather-long", () => Gather(LongCells(), "K20", true), w => Type(w, "LambdaNameBox", "ticketTotal")),
@@ -77,6 +80,8 @@ internal static class Samples
         new("state-long", () => State(Fold("x", "y", "facing", "fuel", "moves", "visited_squares", "last_instruction", "st"),
             "The Loops library isn't loaded: Save loads it, with no prefix.")),
         new("state-new", () => State(null)),
+        new("state-typed", () => State(Fold("n")), w => Walk.Down<TextBox>(w).First(t => t.Text.Length == 0 && t.Name.Length == 0).Text = "count"),
+        new("state-error", () => State(Fold("n")), w => Walk.Down<TextBox>(w).First(t => t.Text.Length == 0 && t.Name.Length == 0).Text = "a1"),
         new("names-define", () => NameBox(new FakeNames(FakeNames.Kind.Define))),
         new("names-taken", () => NameBox(new FakeNames(FakeNames.Kind.Taken))),
         new("names-list", () => NameBox(new FakeNames(FakeNames.Kind.List))),
@@ -281,6 +286,12 @@ internal static class Samples
 
     private static void Call(Window w, string method, params object[] args) =>
         w.GetType().GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(w, args);
+
+    private static void Tab(Window w, string id)
+    {
+        foreach (var tab in Walk.Down<RadioButton>(w).Where(t => System.Windows.Automation.AutomationProperties.GetAutomationId(t) == id))
+            tab.IsChecked = true;
+    }
 
     private static void ScrollToEnd(Window w)
     {

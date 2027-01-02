@@ -17,6 +17,7 @@ public partial class SettingsWindow
         Theme.Attach(this, onChanged: () => _look?.Show());
         InitializeComponent();
         _classicRows = Root.RowDefinitions.ToList();
+        _footer = StatusText.Text;
         _sections = Root.Children.Cast<FrameworkElement>().ToList();
         _rowStyles = RepoList.ItemContainerStyle;
         Ui.SetPlaceholder(RepoUrlBox, "https://github.com/owner/repo");
@@ -33,6 +34,9 @@ public partial class SettingsWindow
     private readonly Style _rowStyles;
     private LookSettings? _look;
     private StackPanel? _page;
+    private readonly string _footer;
+    private readonly List<(string Name, RadioButton Tab, FrameworkElement[] Parts)> _tabs = new();
+    private readonly WrapPanel _tabRow = new();
 
     /// <summary>
     ///     With look and feel on, Settings is one scrolling page that starts with the look: in the
@@ -51,19 +55,30 @@ public partial class SettingsWindow
             {
                 _look ??= new LookSettings();
                 _page = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
-                _page.Children.Add(_look);
-                foreach (var section in _sections.Where(s => !ReferenceEquals(s, StatusText)))
-                    _page.Children.Add(section);
+                MakeTabs();
+                // The sources last: once set, they are seldom touched.
+                foreach (var part in _tabs.SelectMany(t => t.Parts))
+                    _page.Children.Add(part);
+                Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
                 Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                Root.Children.Add(new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-                Grid.SetRow(StatusText, 1);
+                var scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+                Grid.SetRow(scroll, 1);
+                Root.Children.Add(scroll);
+                Root.Children.Add(_tabRow);
+                if (StatusText.Text == _footer)
+                    StatusText.Text = "";
+                Grid.SetRow(StatusText, 2);
                 Root.Children.Add(StatusText);
                 RepoList.MaxHeight = 170;
             }
             else
             {
                 _page = null;
+                foreach (var section in _sections)
+                    section.ClearValue(VisibilityProperty);
+                if (StatusText.Text.Length == 0)
+                    StatusText.Text = _footer;
                 foreach (var row in _classicRows)
                     Root.RowDefinitions.Add(row);
                 for (var i = 0; i < _sections.Count; i++)
@@ -80,8 +95,64 @@ public partial class SettingsWindow
         RepoList.ItemContainerStyle = plain ? _rowStyles : null;
         LocalSourceList.ItemContainerStyle = plain ? _rowStyles : null;
         _look?.Show();
+        ShowTab();
         if (Root.Children[0] is ScrollViewer page)
             page.ScrollToVerticalOffset(offset);
+    }
+
+    private void MakeTabs()
+    {
+        if (_tabs.Count > 0)
+            return;
+        var sources = _sections.Where(s => s != StatusText && s != ChannelPanel && s != LabsPanel).ToArray();
+        foreach (var (name, parts) in new (string, FrameworkElement[])[]
+                 {
+                     ("Look", new FrameworkElement[] { _look! }), ("Popup and hints", new FrameworkElement[] { ChannelPanel }),
+                     ("Labs", new FrameworkElement[] { LabsPanel }), ("Sources", sources)
+                 })
+        {
+            var tab = new RadioButton { Content = name, GroupName = "SettingsTab", Style = (Style)FindResource("SettingsTab"), IsChecked = _tabs.Count == 0 };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(tab, "tab-" + name.Split(' ')[0].ToLowerInvariant());
+            tab.Checked += (_, _) =>
+            {
+                ShowTab();
+                if (Root.Children[0] is ScrollViewer page)
+                    page.ScrollToTop();
+            };
+            tab.PreviewKeyDown += (_, e) =>
+            {
+                var step = e.Key switch { Key.Right or Key.Down => 1, Key.Left or Key.Up => -1, _ => 0 };
+                if (step == 0 || Keyboard.Modifiers != ModifierKeys.None)
+                    return;
+                NextTab(step);
+                e.Handled = true;
+            };
+            _tabs.Add((name, tab, parts));
+            _tabRow.Children.Add(tab);
+        }
+    }
+
+    private void NextTab(int step)
+    {
+        var next = _tabs[(_tabs.FindIndex(t => t.Tab.IsChecked == true) + step + _tabs.Count) % _tabs.Count].Tab;
+        next.IsChecked = true;
+        next.Focus();
+    }
+
+    /// <summary>Shows the chosen tab's settings, or all of them on one page (a choice in Settings).</summary>
+    private void ShowTab()
+    {
+        if (_page == null)
+            return;
+        var tabs = Settings.Current.SettingsShows != "page";
+        _tabRow.Visibility = tabs ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (_, tab, parts) in _tabs)
+        {
+            // One Tab stop for the row, as the arrows go along it.
+            tab.IsTabStop = tab.IsChecked == true;
+            foreach (var part in parts)
+                part.Visibility = !tabs || tab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     /// <summary>
@@ -97,7 +168,12 @@ public partial class SettingsWindow
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        if (_page != null && _tabRow.IsVisible && e.Key == Key.Tab && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            NextTab((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
         {
             Hide();
             e.Handled = true;
@@ -323,6 +399,8 @@ public partial class SettingsWindow
         // The look section arrives at the top of the page, and this switch is at the bottom.
         if (item.Id == Labs.LookAndFeel.Id && item.IsOn && Root.Children[0] is ScrollViewer page)
         {
+            if (_tabs.Count > 0)
+                _tabs[0].Tab.IsChecked = true;
             page.ScrollToTop();
             _look?.FocusLook();
         }

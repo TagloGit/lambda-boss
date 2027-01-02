@@ -1350,7 +1350,7 @@ public static class GatherEngine
             if (content.IsEmpty) continue;
             if (content.Text != null && !inCalc(above))
             {
-                var name = LetNameSanitizer.Sanitize(content.Text);
+                var name = LetNameSanitizer.Usable(content.Text);
                 if (name != null) return (name, above);
             }
 
@@ -1363,7 +1363,7 @@ public static class GatherEngine
             var content = source.ReadCell(left);
             if (content.Text != null && !inCalc(left))
             {
-                var name = LetNameSanitizer.Sanitize(content.Text);
+                var name = LetNameSanitizer.Usable(content.Text);
                 if (name != null) return (name, left);
             }
         }
@@ -1595,8 +1595,8 @@ public static class GatherEngine
             // ranges typically have a header above their top-left corner.
             var aboveText = range.IsExternal ? null : SafeAbove(source, range.Start);
             var leftText = range.IsExternal ? null : SafeLeft(source, range.Start);
-            var baseName = LetNameSanitizer.Sanitize(aboveText)
-                           ?? LetNameSanitizer.Sanitize(leftText);
+            var baseName = LetNameSanitizer.Usable(aboveText)
+                           ?? LetNameSanitizer.Usable(leftText);
             nameByRef[range] = AssignOne(baseName, used, ref fallbackCounter);
         }
 
@@ -1604,8 +1604,8 @@ public static class GatherEngine
         {
             var fr = RowRef(cell);
             if (nameByRef.ContainsKey(fr)) continue;
-            var baseName = LetNameSanitizer.Sanitize(cell.CellAboveText)
-                           ?? LetNameSanitizer.Sanitize(cell.CellLeftText);
+            var baseName = LetNameSanitizer.Usable(cell.CellAboveText)
+                           ?? LetNameSanitizer.Usable(cell.CellLeftText);
             nameByRef[fr] = AssignOne(baseName, used, ref fallbackCounter);
         }
 
@@ -1621,8 +1621,8 @@ public static class GatherEngine
             if (nameByRef.ContainsKey(slice.Ref)) continue;
             var anchorName = nameByRef.TryGetValue(slice.AnchorRowRef, out var an) ? an : null;
             var cellRef = slice.Ref.Start;
-            var baseName = LetNameSanitizer.Sanitize(source.GetCellAboveText(cellRef))
-                           ?? LetNameSanitizer.Sanitize(source.GetCellLeftText(cellRef))
+            var baseName = LetNameSanitizer.Usable(source.GetCellAboveText(cellRef))
+                           ?? LetNameSanitizer.Usable(source.GetCellLeftText(cellRef))
                            ?? (anchorName == null ? null : $"{anchorName}_{slice.RowMajorIndex}");
             nameByRef[slice.Ref] = AssignOne(baseName, used, ref fallbackCounter);
         }

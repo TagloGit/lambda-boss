@@ -282,6 +282,9 @@ internal sealed class NameBoxWindow : Window
         Set(_reference, view.Reference);
         Set(_warning, view.Warning);
         Set(_error, view.Error);
+        // Nothing typed yet is no mistake.
+        _error.Foreground = Theme.Options.On && _name.Text.Trim().Length == 0 ? Of(ThemeKeys.Muted) : Bad;
+        _note.Foreground = Theme.Options.On && view.Note?.Contains("replaces.") == true ? Amber : Of(ThemeKeys.Muted);
         Set(_note, view.Note);
         _footer.Text = view.Footer;
         _footer.Visibility = Visibility.Visible;

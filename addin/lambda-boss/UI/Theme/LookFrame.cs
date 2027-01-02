@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Shell;
 
 using LambdaBoss.Common;
@@ -313,8 +314,43 @@ internal sealed class LookFrame
         // By handle: until it first shows, a window can't be found from its handle through WPF.
         var hwnd = new WindowInteropHelper(_window).Handle;
         Frames[hwnd] = this;
+        if (Options.On)
+            HideUntilDrawn(hwnd);
         _window.Closed += (_, _) => Frames.TryRemove(hwnd, out _);
         HwndSource.FromHwnd(hwnd)?.AddHook(OnMessage);
+    }
+
+    /// <summary>
+    ///     Keeps the window off the screen until it has something to show: when the machine is busy,
+    ///     Windows puts up an empty white frame first. It has the keyboard meanwhile.
+    /// </summary>
+    private void HideUntilDrawn(IntPtr hwnd)
+    {
+        const int cloak = 13;
+        var hidden = true;
+        void Reveal()
+        {
+            if (!hidden)
+                return;
+            hidden = false;
+            Set(hwnd, cloak, 0);
+        }
+
+        Set(hwnd, cloak, 1);
+        _window.ContentRendered += (_, _) => _window.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Reveal));
+        // Whatever happens to the first drawing, never for long.
+        _window.IsVisibleChanged += (_, _) =>
+        {
+            if (!hidden || !_window.IsVisible)
+                return;
+            var timer = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromMilliseconds(800) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                Reveal();
+            };
+            timer.Start();
+        };
     }
 
     private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)

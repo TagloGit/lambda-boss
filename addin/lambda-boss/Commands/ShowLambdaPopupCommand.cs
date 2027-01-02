@@ -408,6 +408,19 @@ public static class ShowLambdaPopupCommand
                         if (unchanged > 0) parts.Add($"{unchanged} unchanged");
                         var summary = parts.Count > 0 ? string.Join(", ", parts) : $"{lambdas.Count} loaded";
 
+                        // The popup has closed by now, so Excel's status bar says it too, with the name to type.
+                        if (UI.Theming.Theme.Options.On)
+                        {
+                            var picked = request.Lambda is { } one
+                                ? lambdas.Select(l => l.Name).FirstOrDefault(n =>
+                                    n.Equals(one, StringComparison.OrdinalIgnoreCase)
+                                    || n.EndsWith("." + one, StringComparison.OrdinalIgnoreCase))
+                                : null;
+                            StatusNote.Show(picked is null
+                                ? $"{request.DisplayName} loaded: {summary}"
+                                : $"{picked} is ready, with the rest of {request.DisplayName} ({summary})");
+                        }
+
                         _windowDispatcher?.Invoke(() =>
                             _window?.SetStatus(loadNote is null
                                 ? $"{request.DisplayName}: {summary}"

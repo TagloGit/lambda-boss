@@ -42,7 +42,14 @@ internal static class GatherNameValidator
     public static string? Problem(string? name, IReadOnlyCollection<string> reserved)
     {
         if (!IsCanonical(name))
-            return "Fix invalid names before saving";
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return "Give every variable a name before saving";
+            var why = ExcelNameValidator.Validate(name).Error?.TrimEnd('.') ?? $"'{name}' can't be a variable's name";
+            var other = LetNameSanitizer.Usable(name);
+            return IsCanonical(other) ? $"{why}. Try {other}." : why + ".";
+        }
+
         return reserved.Contains(name!, StringComparer.OrdinalIgnoreCase)
             ? $"'{name}' is already a name in this workbook or in these formulas. Choose another."
             : null;
