@@ -46,10 +46,12 @@ internal static class GatherNameValidator
             if (string.IsNullOrWhiteSpace(name))
                 return "Give every variable a name before saving";
             var why = ExcelNameValidator.Validate(name).Error?.TrimEnd('.') ?? $"'{name}' can't be a variable's name";
-            if (why.IndexOf(name!, StringComparison.Ordinal) < 0)
+            if (name.Length > 60)
+                return why.Length < 60 ? why + "." : "One of the names can't be used. Shorten it before saving.";
+            if (why.IndexOf(name, StringComparison.Ordinal) < 0)
                 why = $"'{name}': {char.ToLowerInvariant(why[0])}{why.Substring(1)}";
             var other = LetNameSanitizer.Usable(name);
-            if (name!.Length > 60)
+            if (name!.Length > 255)
                 return "A name is too long. Shorten it before saving.";
             return IsCanonical(other) ? $"{why}. Try {other}." : why + ".";
         }

@@ -455,6 +455,10 @@ public partial class LambdaPopup
     {
         switch (e.Key)
         {
+            case Key.Enter when Theme.Options.On && e.IsRepeat:
+                e.Handled = true;
+                break;
+
             case Key.Enter:
                 ConfirmLoad();
                 e.Handled = true;
