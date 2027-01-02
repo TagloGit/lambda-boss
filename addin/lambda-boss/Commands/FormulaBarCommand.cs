@@ -703,7 +703,7 @@ internal static partial class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         var opening = new Opening();
-        FormulaBarOverlay.Opening(opening);
+        FormulaBarOverlay.Opening(opening, excelWindow);
         FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
         Post(o =>
@@ -1495,9 +1495,12 @@ internal static partial class FormulaBarCommand
             CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
-                if (ActiveSource(source) is var active && active != source)
+                // Excel can name a cell of the other workbook for a moment after the user has changed to this one.
+                var isElsewhere = FormulaBarOverlay.OpenedInAnyThread is var openedIn && FormulaBarNative.IsWindow(openedIn)
+                    && Resolve(source) is { } opened && WindowsOf(opened) is List<IntPtr> { Count: > 0 } own && !own.Contains(openedIn);
+                if (ActiveSource(source) is var active && (active != source || isElsewhere))
                 {
-                    Logger.Info($"FormulaBar: the edit opened on {source}, but the active cell is {active}: left");
+                    Logger.Info($"FormulaBar: the edit opened on {source}, but {(isElsewhere ? "it was typed in another workbook's window" : $"the active cell is {active}")}: left");
                     _wrongCell = source;
                     Post(o => o.LeaveWrongCell());
                     ReadSoon();
