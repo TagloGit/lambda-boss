@@ -651,6 +651,7 @@ public class KeyGateRandomTests
         // Excel and the overlay
         private readonly Queue<Action> _macros = new();
         private readonly Queue<Action> _posts = new();
+        private readonly ForwardedKeys _forwarded = new();
         private readonly Queue<Action> _background = new();
         private readonly List<Typed> _arrived = new();
         private readonly List<ushort> _dropped = new();
@@ -1543,13 +1544,13 @@ public class KeyGateRandomTests
                 if (owner == KeyOwner.Nobody)
                     _gate.LoseKey(key);
                 else
-                    _posts.Enqueue(() =>
+                    _posts.Enqueue(() => _forwarded.Add(() =>
                     {
                         if (_editing && !_committing)
                             Arrive(given, e.From);
                         else
                             _gate.LoseKey(key);
-                    });
+                    }, _queues[Who.Overlay].Count > 0 && _front != Who.Overlay, _background.Enqueue));
                 return;
             }
 

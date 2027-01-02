@@ -766,13 +766,25 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>An editing key reached the grid mid-edit: the hook swallowed it; the overlay applies it.</summary>
-    private static void OnForwardedKey(ForwardedKey key, string? text, int vk) => Post(o =>
+    private static readonly ForwardedKeys Forwarded = new();
+
+    private static void OnForwardedKey(ForwardedKey key, string? text, int vk) => Post(_ => Forwarded.Add(() =>
     {
-        if (key == ForwardedKey.Press)
-            o.ForwardPress(vk);
-        else
-            o.ForwardKey(key, text, vk);
-    });
+        try
+        {
+            if (Overlay is not { } o)
+                return;
+            if (key == ForwardedKey.Press)
+                o.ForwardPress(vk);
+            else
+                o.ForwardKey(key, text, vk);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/forwarded key", ex);
+        }
+    }, KeyGate.IsKeyWaiting && FormulaBarNative.GetForegroundWindow() != FormulaBarOverlay.HandleAnyThread,
+        run => _dispatcher?.BeginInvoke(DispatcherPriority.Background, run)));
 
     /// <summary>
     ///     The Excel window a grid window belongs to: the one whose <c>Hwnd</c> (its <c>XLMAIN</c>) is
