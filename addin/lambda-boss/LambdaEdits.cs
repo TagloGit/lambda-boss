@@ -94,9 +94,11 @@ internal static class LambdaEdits
             {
                 var inLet = RhsOf(let, c.OriginalBindingName);
                 var was = before?.Inputs.FirstOrDefault(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, c.OriginalBindingName));
-                // What the LET holds for it is the default, unless a call had given it: then it is that call's own value.
-                var given = was is { Default: not null, Written: null };
-                return new EditedInput(c.ParamName, null, given ? null : inLet)
+                // The LET's value is the default only if it was saved as such. One typed in the dialog, or a
+                // value that a call had given, stands for itself: then the LET's is only what this cell tries.
+                var own = c.IsOptional && inLet != null && was is not { Default: not null, Written: null }
+                          && (string.IsNullOrWhiteSpace(c.DefaultExpression) || Squash(c.DefaultExpression!.Replace("$", "")) == Squash(inLet.Replace("$", "")));
+                return new EditedInput(c.ParamName, null, own ? inLet : null)
                 {
                     InLet = c.OriginalBindingName,
                     Cell = inLet == null ? RhsOf(saved.ParsedLet, c.OriginalBindingName) : null

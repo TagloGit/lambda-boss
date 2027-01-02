@@ -235,7 +235,8 @@ public partial class LetToLambdaWindow
         {
             // A name that stands nowhere in the formula, so that it can't be taken for another there.
             var taken = new HashSet<string>(parsed.Bindings.SelectMany(b => NameMarks.Words(b.RhsText).Prepend(b.Name))
-                .Concat(NameMarks.Words(parsed.Body)), StringComparer.OrdinalIgnoreCase);
+                .Concat(NameMarks.Words(parsed.Body))
+                .Concat(edited?.Inputs.Select(i => i.Name) ?? Enumerable.Empty<string>()), StringComparer.OrdinalIgnoreCase);
             var number = 1;
             string Free()
             {

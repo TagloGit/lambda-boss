@@ -109,6 +109,17 @@ public class RoundFiveTests
     }
 
     [Fact]
+    public void An_optional_value_typed_in_the_dialog_stays_when_the_let_tries_another_cell()
+    {
+        const string cell = "[tst]Sheet1!$J$1";
+        var let = LetParser.Parse("=LET(x, A1, rate, B1, y, x * rate, y)");
+        var saved = Chosen(let, "tst_typed", new InputChoice("x", "x", true), new InputChoice("rate", "rate", true, true, "0.1"));
+        LambdaEdits.Saved(cell, "tst_typed", let, saved, null);
+        var made = LetToLambdaBuilder.Build(saved);
+        Assert.Equal("0.1", LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, rate, B2, y, x * rate, y)"), _ => made)!.Inputs[1].DefaultNow("B2"));
+    }
+
+    [Fact]
     public void An_input_renamed_in_the_dialog_and_a_cell_made_one_are_offered_again()
     {
         const string cell = "[tst]Sheet1!$I$1";
