@@ -210,6 +210,8 @@ public class SettingsTests : IDisposable
     [Theory]
     [InlineData("{ \"Repos\": [ oops")]
     [InlineData("{ \"CacheTtlMinutes\": { } }")]
+    [InlineData("{ \"LabsSwitchesOn\": null }")]
+    [InlineData("{ \"Look\": \"excel\", \"Look\": \"soft\" }")]
     public void Save_KeepsACopyOfAFileThatIsNotSettings(string text)
     {
         var path = Path.Combine(_tempDir, "broken.json");
@@ -236,5 +238,33 @@ public class SettingsTests : IDisposable
         // Not lost: the next save has it.
         settings.Save(path);
         Assert.Equal("prompt", Settings.Load(path).ExampleCheckMode);
+    }
+
+    [Fact]
+    public void Save_TwoExcelsThatBothStartedWithoutAFile()
+    {
+        var one = Settings.Load(_settingsPath);
+        var two = Settings.Load(_settingsPath);
+        one.LibraryChannel = LibraryChannel.Labs;
+        one.Save(_settingsPath);
+        two.ExampleCheckMode = "prompt";
+        two.Save(_settingsPath);
+        Assert.Equal(LibraryChannel.Labs, Settings.Load(_settingsPath).LibraryChannel);
+    }
+
+    [Fact]
+    public void Save_AFetchIsNoChangeToTheRepos()
+    {
+        new Settings { PopupShortcutMoved = true }.Save(_settingsPath);
+        var one = Settings.Load(_settingsPath);
+        var two = Settings.Load(_settingsPath);
+        two.Repos[0].LastFetched = DateTime.UtcNow;
+        one.AddRepo("https://github.com/Test/other");
+        one.Save(_settingsPath);
+        two.ExampleCheckMode = "prompt";
+        two.Save(_settingsPath);
+        var now = Settings.Load(_settingsPath);
+        Assert.Equal(2, now.Repos.Count);
+        Assert.NotNull(now.Repos[0].LastFetched);
     }
 }

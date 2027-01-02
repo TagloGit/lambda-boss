@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 using LambdaBoss.Common;
 
@@ -317,7 +318,10 @@ public sealed class Settings
             // The four 0011 state switches became one (spec 0015): whoever had any keeps the feature.
             var legacy = new[] { "state-let-to-lambda", "state-scaffold", "state-edit-lambda", "state-edit" };
             if (settings.LabsSwitchesOn.RemoveWhere(id => legacy.Contains(id, StringComparer.OrdinalIgnoreCase)) > 0)
+            {
                 settings.LabsSwitchesOn.Add("state-any-form");
+                settings.Save(filePath);
+            }
 
             // Ensure there's always at least the default repo
             if (settings.Repos.Count == 0)
@@ -335,7 +339,12 @@ public sealed class Settings
         }
     }
 
-    private static Settings Fresh() => new() { PopupShortcutMoved = true };
+    private static Settings Fresh()
+    {
+        var settings = new Settings { PopupShortcutMoved = true };
+        settings._asRead = settings.Parts();
+        return settings;
+    }
 
     /// <summary>
     ///     The one-time move of the popup's shortcut off Ctrl+Shift+L (spec 0017). True when the
@@ -360,6 +369,11 @@ public sealed class Settings
     private Dictionary<string, string> Parts() =>
         AsJson().ToDictionary(p => p.Key, p => p.Value?.ToJsonString() ?? "null");
 
+    // Fetching a library notes the time in its repo: that alone is no change to the list of repos.
+    private static string Compared(string part) => FetchTime.Replace(part, "");
+
+    private static readonly Regex FetchTime = new(@",?""LastFetched"":(null|""[^""]*"")", RegexOptions.CultureInvariant);
+
     /// <summary>
     ///     Saves to disk what has changed since these settings were read or last saved. The rest of the
     ///     file stays as it is: another Excel may have saved since, and a newer version may have
@@ -379,14 +393,20 @@ public sealed class Settings
             var mine = AsJson();
             var parts = Parts();
             foreach (var part in parts)
-                if (file != null && (_asRead == null || !_asRead.TryGetValue(part.Key, out var was) || was != part.Value))
+                if (file != null && (_asRead == null || !_asRead.TryGetValue(part.Key, out var was) || Compared(was) != Compared(part.Value)))
                     file[part.Key] = JsonNode.Parse(part.Value);
+
+            // The fetch times go to the repos that are in the file, whoever put them there.
+            foreach (var repo in Repos.Where(r => r.LastFetched != null))
+                if ((file?[nameof(Repos)] as JsonArray)?.OfType<JsonObject>()
+                    .FirstOrDefault(r => r[nameof(RepoConfig.Url)]?.ToString() == repo.Url) is { } saved)
+                    saved[nameof(RepoConfig.LastFetched)] = JsonSerializer.SerializeToNode(repo.LastFetched, JsonOptions);
 
             // Swapped in whole, so that no other Excel reads half a file.
             temporary = $"{filePath}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(temporary, (file ?? mine).ToJsonString(JsonOptions));
             if (exists)
-                File.Replace(temporary, filePath, null);
+                File.Replace(temporary, filePath, null, ignoreMetadataErrors: true);
             else
                 File.Move(temporary, filePath);
             _asRead = parts;
@@ -396,8 +416,14 @@ public sealed class Settings
             Logger.Error("Settings.Save", ex);
             try
             {
-                if (temporary != null)
-                    File.Delete(temporary);
+                // A swap that failed half way can have taken the old file away: then this is the only one.
+                if (temporary != null && File.Exists(temporary))
+                {
+                    if (File.Exists(filePath))
+                        File.Delete(temporary);
+                    else
+                        File.Move(temporary, filePath);
+                }
             }
             catch (Exception)
             {
@@ -415,10 +441,12 @@ public sealed class Settings
         var text = File.ReadAllText(filePath);
         try
         {
-            if (JsonSerializer.Deserialize<Settings>(text, JsonOptions) != null && JsonNode.Parse(text) is JsonObject file)
+            // Counting its settings finds one that is there twice.
+            if (JsonSerializer.Deserialize<Settings>(text, JsonOptions) is { Repos: not null, LocalSources: not null, LabsSwitchesOn: not null }
+                && JsonNode.Parse(text) is JsonObject { Count: >= 0 } file)
                 return file;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
             // Kept below.
         }
