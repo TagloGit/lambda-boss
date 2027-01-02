@@ -128,23 +128,14 @@ public static class LetToLambdaBuilder
         var letNames = parsed.Bindings.Select(b => b.Name).Concat(paramNames).ToList();
 
         // Internal bindings preserve source order; their RHS text has renames
-        // applied. For excluded inputs (value bindings the user chose not to
-        // keep) the RHS is hardcoded into the LAMBDA body, so cell refs are
-        // forced absolute for the same reason as optional defaults — see the
-        // note on AbsolutizeCellRefs. Calculation bindings are left untouched
-        // to preserve the author's original expression verbatim, unless they are
-        // a state step's role binding the user chose not to keep: those are
-        // excluded inputs too.
+        // applied. Every reference left in the LAMBDA, in an excluded input, a
+        // step or the result, is forced absolute for the same reason as in
+        // optional defaults: a relative one reads other cells when the LAMBDA
+        // is called from another cell (#609).
         var internalBindings = parsed.Bindings
             .Where(b => !keptNames.Contains(b.Name) && !dropped.Contains(b.Name))
-            .Select(b =>
-            {
-                var renamed = ApplyRenames(b.RhsText, renames);
-                var rhs = b.IsCalculation && !roleNames.Contains(b.Name)
-                    ? renamed
-                    : AbsolutizeCellRefs(renamed, letNames);
-                return new LetBinding(b.Name, rhs, b.IsCalculation);
-            })
+            .Select(b => new LetBinding(
+                b.Name, AbsolutizeCellRefs(ApplyRenames(b.RhsText, renames), letNames), b.IsCalculation))
             .ToList();
 
         // Optional bindings wrap each optional kept param with an
@@ -173,7 +164,7 @@ public static class LetToLambdaBuilder
             })
             .ToList();
 
-        var body = ApplyRenames(parsed.Body, renames);
+        var body = AbsolutizeCellRefs(ApplyRenames(parsed.Body, renames), letNames);
 
         // Optional params wrap their name in [] per Excel's IntelliSense
         // convention; the bare name is still used for inner-LET bindings and
@@ -299,11 +290,11 @@ public static class LetToLambdaBuilder
     ///     Forces any A1-style cell reference in <paramref name="text" /> to
     ///     fully absolute form (e.g. <c>A1</c>, <c>$A1</c>, <c>A$1</c> all
     ///     become <c>$A$1</c>). Ranges like <c>A1:B5</c> and sheet-qualified
-    ///     refs like <c>Sheet1!A1</c> are handled, and it works on whole tokens, so
+    ///     refs like <c>Sheet1!A1</c> are handled, and so are whole columns and rows
+    ///     (<c>A:B</c>, <c>1:2</c>), which shift too. It works on whole tokens, so
     ///     strings, function names (<c>LOG10(</c>), table columns and sheet names are left
-    ///     alone. Used so baked-in expressions in a registered LAMBDA (optional-param
-    ///     defaults and excluded-input RHS values) don't shift when the Name is invoked
-    ///     from a cell other than the one it was registered against.
+    ///     alone. Used so the references in a registered LAMBDA don't shift when the Name is
+    ///     invoked from a cell other than the one it was registered against.
     /// </summary>
     /// <param name="text">The expression. Text the lexer can't read comes back unchanged.</param>
     /// <param name="letNames">
@@ -324,10 +315,54 @@ public static class LetToLambdaBuilder
             // Inner names only sharpen the rewrite, and it works without a tree.
         }
 
-        return RewriteNames(text, use =>
+        return AbsolutizeLines(RewriteNames(text, use =>
             use.IsCall || (shadowed.Contains(use.Text) && !use.EndsSheetRange)
                 ? use.Text
-                : AbsolutizeReference(use.Text));
+                : AbsolutizeReference(use.Text)), shadowed);
+    }
+
+    /// <summary>
+    ///     Makes whole columns and rows absolute: <c>A:B</c>, <c>Data!$A:B</c>, <c>1:2</c>. They are
+    ///     only references in pairs, so this looks at both sides of each <c>:</c>. A LET name wins
+    ///     over a column of that spelling, except after a sheet (<c>Data!A:b</c>).
+    /// </summary>
+    private static string AbsolutizeLines(string text, ISet<string> shadowed)
+    {
+        IReadOnlyList<FormulaToken> tokens;
+        try
+        {
+            tokens = FormulaParser.Tokenize(text);
+        }
+        catch (FormatException)
+        {
+            return text;
+        }
+
+        var result = new StringBuilder();
+        var copied = 0;
+        for (var i = 1; i + 1 < tokens.Count; i++)
+        {
+            if (tokens[i] is not { Type: FormulaTokenType.Operator, Text: ":" }) continue;
+            var (left, right) = (tokens[i - 1], tokens[i + 1]);
+            if (!IsNameOrNumber(left) || !IsNameOrNumber(right)) continue;
+
+            var at = left.Text.LastIndexOf('!') + 1;
+            var (first, last) = (Bare(left.Text[at..]), Bare(right.Text));
+            var columns = FormulaScopes.IsColumn(first) && FormulaScopes.IsColumn(last)
+                && first.Length > 0 && last.Length > 0
+                && (at > 0 || !(shadowed.Contains(left.Text) || shadowed.Contains(right.Text)));
+            if (!columns && !(IsRow(first) && IsRow(last))) continue;
+
+            result.Append(text, copied, left.Start + at - copied).Append('$').Append(first);
+            result.Append(text, left.End, right.Start - left.End).Append('$').Append(last);
+            copied = right.End;
+        }
+
+        return result.Append(text, copied, text.Length - copied).ToString();
+
+        static bool IsNameOrNumber(FormulaToken t) => t.Type is FormulaTokenType.Name or FormulaTokenType.Number;
+        static string Bare(string s) => s.StartsWith("$", StringComparison.Ordinal) ? s[1..] : s;
+        static bool IsRow(string s) => s.Length is > 0 and <= 7 && s.All(c => c is >= '0' and <= '9');
     }
 
     /// <summary>

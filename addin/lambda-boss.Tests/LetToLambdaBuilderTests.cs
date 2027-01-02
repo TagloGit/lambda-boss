@@ -491,8 +491,13 @@ public class LetToLambdaBuilderTests
     [InlineData("[Book1.xlsx]Sheet1!A1", "[Book1.xlsx]Sheet1!$A$1")]
     [InlineData("t[Q1] + t[@H1]", "t[Q1] + t[@H1]")]
     [InlineData("t[[Q1]:[Q4]]", "t[[Q1]:[Q4]]")]
-    [InlineData("A:A", "A:A")]
-    [InlineData("1:1", "1:1")]
+    [InlineData("SUM(A:B) + SUM($C:D)", "SUM($A:$B) + SUM($C:$D)")]
+    [InlineData("SUM(1:2) + SUM($3:4)", "SUM($1:$2) + SUM($3:$4)")]
+    [InlineData("SUM(Data!A:B, 'Q1 data'!3:4)", "SUM(Data!$A:$B, 'Q1 data'!$3:$4)")]
+    [InlineData("A1:INDEX(B:B, 3)", "$A$1:INDEX($B:$B, 3)")]
+    [InlineData("LAMBDA(a, a:a)", "LAMBDA(a, a:a)")]
+    [InlineData("t[A]:t[B]", "t[A]:t[B]")]
+    [InlineData("rate:INDEX(A1, 1)", "rate:INDEX($A$1, 1)")]
     [InlineData("A1#", "$A$1#")]
     [InlineData("{1,\"A1\"}", "{1,\"A1\"}")]
     [InlineData("#N/A", "#N/A")]
@@ -523,6 +528,7 @@ public class LetToLambdaBuilderTests
     {
         Assert.Equal("x1 + $x$2", LetToLambdaBuilder.AbsolutizeCellRefs("x1 + x2", new[] { "X1" }));
         Assert.Equal("Sheet1!$A$1:$C$2", LetToLambdaBuilder.AbsolutizeCellRefs("Sheet1!A1:C2", new[] { "c2" }));
+        Assert.Equal("b:b + Data!$A:$b", LetToLambdaBuilder.AbsolutizeCellRefs("b:b + Data!A:b", new[] { "B" }));
     }
 
     [Theory]
@@ -666,11 +672,10 @@ public class LetToLambdaBuilderTests
     }
 
     [Fact]
-    public void CalculationBinding_CellRefsNotAbsolutized()
+    public void CalculationBinding_CellRefsAbsolutized()
     {
-        // Calculation bindings (RHS contains an operator/call that doesn't
-        // resolve to a simple value) are the author's original derived
-        // expressions and are left verbatim, unlike excluded value inputs.
+        // #609: a relative reference in a step reads other cells when the
+        // LAMBDA is called from another cell, as one in a default would.
         var result = Build("=LET(x, 1, m, MAX(A1:A10), x + m)", "Calc",
             ("x", "x", true));
 
@@ -678,8 +683,47 @@ public class LetToLambdaBuilderTests
             "=LAMBDA(",
             "    x,",
             "    LET(",
-            "        m, MAX(A1:A10),",
+            "        m, MAX($A$1:$A$10),",
             "        x + m",
+            "    )",
+            ")"), result);
+    }
+
+    [Fact]
+    public void NoInputs_StepAndResultRefsAbsolutized()
+    {
+        var result = Build("=LET(t, SUM(A1:B2), t + C$3 + Data!D4)", "Calc");
+
+        Assert.Equal(Lines(
+            "=LAMBDA(",
+            "    LET(",
+            "        t, SUM($A$1:$B$2),",
+            "        t + $C$3 + Data!$D$4",
+            "    )",
+            ")"), result);
+    }
+
+    [Fact]
+    public void ResultOnly_RefsAbsolutized()
+    {
+        Assert.Equal(Lines("=LAMBDA(", "    k,", "    k * 2 + $A$1", ")"),
+            Build("=LET(k, 3, k * 2 + A1)", "Calc", ("k", "k", true)));
+    }
+
+    // Parameters, steps and inner names that look like cells or columns, strings and tables stay.
+    [Fact]
+    public void StepRefs_LeaveNamesStringsAndTables()
+    {
+        var result = Build("=LET(x1, 5, q2, x1 * 2, n, SUM(MAP(A1:A3, LAMBDA(r1, r1 + q2))), n & \"A1\" & t[B2] & x1)",
+            "Calc", ("x1", "y1", true));
+
+        Assert.Equal(Lines(
+            "=LAMBDA(",
+            "    y1,",
+            "    LET(",
+            "        q2, y1 * 2,",
+            "        n, SUM(MAP($A$1:$A$3, LAMBDA(r1, r1 + q2))),",
+            "        n & \"A1\" & t[B2] & y1",
             "    )",
             ")"), result);
     }
