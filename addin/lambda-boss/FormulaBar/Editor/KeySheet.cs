@@ -32,7 +32,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Shift+A", "After a function's name or bracket: write its argument names"),
         new KeyEntry("Editing", "Click or drag on cells", "Type the reference (pointing)"),
         new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
-        new KeyEntry("Editing", "Ctrl+Shift+O", "Options (also the gear, or right-click)"),
+        new KeyEntry("Editing", "Ctrl+,", "Options (also on the sheet, the gear, or right-click)"),
         new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
 
         new KeyEntry("Completion list", "Ctrl+Space", "Open the list, also without typing (a table's columns, match_mode's values)"),
@@ -66,6 +66,9 @@ internal static class FormulaBarKeys
         new KeyEntry("Read-only, floating window focused", "Enter, F2", "Edit"),
         new KeyEntry("Read-only, floating window focused", "Esc", "Keyboard back to Excel")
     };
+
+    /// <summary>Ctrl+, opens the options. Ctrl+Shift+O is Excel's: it selects the cells with notes.</summary>
+    public static bool IsOptionsKey(Key key, ModifierKeys mods) => key == Key.OemComma && mods == ModifierKeys.Control;
 
     /// <summary>F1 or Ctrl+Shift+/ (the <c>/</c> key on a US layout).</summary>
     public static bool IsSheetKey(Key key, ModifierKeys mods) =>

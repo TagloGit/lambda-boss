@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 
@@ -20,34 +21,46 @@ internal sealed class OptionsWindow : Window
     private readonly FormulaBarOverlay _overlay;
     private readonly List<Action> _refresh = new();
     private readonly Button _off;
+    private readonly TextBlock _offNote;
     private bool _refreshing;
 
     public OptionsWindow(FormulaBarOverlay overlay)
     {
         _overlay = overlay;
         Title = "Formula bar options";
-        Width = 560;
-        Height = 620;
+        Width = FormulaBarTheme.OptionsWidth;
+        Height = FormulaBarTheme.OptionsHeight;
         MinWidth = 420;
         MinHeight = 300;
         WindowStyle = WindowStyle.ToolWindow;
         ShowInTaskbar = false;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        FontFamily = FormulaBarTheme.ListFont;
+        FontSize = FormulaBarTheme.ListFontSize;
         Background = FormulaBarTheme.Background;
         Foreground = FormulaBarTheme.Foreground;
         AutomationProperties.SetAutomationId(this, "FormulaBarOptions");
-        new WindowInteropHelper(this).Owner = overlay.ExcelWindow;
+        // The overlay's, not Excel's: Excel destroys its window without asking this thread.
+        new WindowInteropHelper(this).Owner = new WindowInteropHelper(overlay).EnsureHandle();
 
         _off = new Button { Content = "Turn the formula bar off", Padding = new Thickness(10, 3, 10, 3) };
-        ToolTipService.SetShowOnDisabled(_off, true);
         _off.Click += (_, _) => TurnOff();
         AutomationProperties.SetAutomationId(_off, "TurnOff");
         var close = new Button { Content = "Close", IsCancel = true, MinWidth = 80, Padding = new Thickness(10, 3, 10, 3) };
         close.Click += (_, _) => Close();
-        var bottom = new DockPanel { Margin = new Thickness(14, 8, 14, 12), LastChildFill = false };
+        var bottom = new DockPanel { Margin = new Thickness(14, 8, 14, 12) };
         DockPanel.SetDock(close, Dock.Right);
+        _offNote = new TextBlock
+        {
+            Foreground = FormulaBarTheme.HelpForeground,
+            FontSize = FormulaBarTheme.SmallFontSize,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 10, 0)
+        };
         bottom.Children.Add(_off);
         bottom.Children.Add(close);
+        bottom.Children.Add(_offNote);
 
         var list = new StackPanel { Margin = new Thickness(14, 0, 14, 8) };
         string? group = null;
@@ -58,7 +71,7 @@ internal sealed class OptionsWindow : Window
                 {
                     Text = group = option.Group,
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 14,
+                    FontSize = FormulaBarTheme.OptionsGroupFontSize,
                     Margin = new Thickness(0, 12, 0, 2)
                 });
             list.Children.Add(Row(option));
@@ -75,7 +88,7 @@ internal sealed class OptionsWindow : Window
 
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || e.OriginalSource is ComboBoxItem || e.OriginalSource is ComboBox { IsDropDownOpen: true })
+            if (!FormulaBarKeys.IsOptionsKey(e.Key, Keyboard.Modifiers))
                 return;
             e.Handled = true;
             Close();
@@ -105,9 +118,9 @@ internal sealed class OptionsWindow : Window
                 refresh();
             // Turning it off closes the overlay, and a formula being typed would go with it.
             _off.IsEnabled = !_overlay.IsEditing;
-            _off.ToolTip = _overlay.IsEditing
+            _offNote.Text = _overlay.IsEditing
                 ? "Finish or cancel the edit first."
-                : "Excel's own formula bar comes back. Turn it on again in Lambda Boss settings, under Labs.";
+                : "Excel's own bar comes back. On again: Lambda Boss settings, Labs switches.";
         }
         finally
         {
@@ -129,51 +142,79 @@ internal sealed class OptionsWindow : Window
                 Margin = new Thickness(0, 0, 6, 0)
             };
             AutomationProperties.SetAutomationId(button, "preset-" + preset.Id);
-            // Click, not Checked: the chosen one again puts its options back.
             button.Click += (_, _) => FormulaBarOptions.UsePreset(preset.Id);
             _refresh.Add(() => button.IsChecked = FormulaBarOptions.Preset == preset.Id);
             row.Children.Add(button);
         }
 
-        var note = new TextBlock { Foreground = FormulaBarTheme.HelpForeground, Margin = new Thickness(0, 4, 0, 0) };
+        var note = new TextBlock { Foreground = FormulaBarTheme.HelpForeground };
+        var reset = Link("Reset all", "ResetAll", () => FormulaBarOptions.UsePreset(FormulaBarOptions.Preset));
+        reset.Margin = new Thickness(8, 0, 0, 0);
         _refresh.Add(() =>
         {
             var changed = FormulaBarOptions.All.Count(FormulaBarOptions.IsChanged);
-            note.Text = changed == 0 ? "As the preset sets them." : $"{changed} changed (in bold). Click the preset to put them back.";
+            var preset = BarPresets.All.First(p => p.Id == FormulaBarOptions.Preset).Label;
+            note.Text = changed == 0
+                ? $"Everything is as {preset} sets it."
+                : $"{changed} changed from {preset}, in bold. Choosing a preset drops them.";
+            reset.Visibility = changed == 0 ? Visibility.Collapsed : Visibility.Visible;
         });
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        line.Children.Add(note);
+        line.Children.Add(reset);
         var panel = new StackPanel { Margin = new Thickness(14, 12, 14, 4) };
         panel.Children.Add(row);
-        panel.Children.Add(note);
+        panel.Children.Add(line);
         return panel;
     }
 
     private UIElement Row(BarOption option)
     {
         var title = new TextBlock { Text = option.Title, TextWrapping = TextWrapping.Wrap };
+        var help = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = FormulaBarTheme.HelpForeground,
+            FontSize = FormulaBarTheme.SmallFontSize
+        };
         var text = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         text.Children.Add(title);
-        if (option.Help.Length > 0)
-            text.Children.Add(new TextBlock
-            {
-                Text = option.Help,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = FormulaBarTheme.HelpForeground,
-                FontSize = 11
-            });
-        _refresh.Add(() => title.FontWeight = FormulaBarOptions.IsChanged(option) ? FontWeights.Bold : FontWeights.Normal);
+        text.Children.Add(help);
 
-        var control = option.Choices.Length == 2 && option.Accepts("on") && option.Accepts("off") ? Toggle(option) : Pick(option);
-        control.VerticalAlignment = VerticalAlignment.Top;
+        var control = option.IsSwitch ? Toggle(option) : Pick(option);
+        control.IsEnabled = !option.NotYet;
         AutomationProperties.SetName(control, option.Title);
         AutomationProperties.SetAutomationId(control, option.Id);
+        var reset = Link("Reset", "reset-" + option.Id, () => FormulaBarOptions.Set(option, option.DefaultIn(FormulaBarOptions.Preset)));
+        var choice = new StackPanel();
+        choice.Children.Add(control);
+        choice.Children.Add(reset);
+
+        _refresh.Add(() =>
+        {
+            var changed = FormulaBarOptions.IsChanged(option);
+            title.FontWeight = changed ? FontWeights.Bold : FontWeights.Normal;
+            help.Text = option.Note(_overlay.IsEditing);
+            help.Visibility = help.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            reset.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+            reset.ToolTip = "Back to: " + option.LabelOf(option.DefaultIn(FormulaBarOptions.Preset));
+        });
 
         var row = new Grid { Margin = new Thickness(0, 5, 0, 5) };
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
-        Grid.SetColumn(control, 1);
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FormulaBarTheme.OptionsChoiceWidth) });
+        Grid.SetColumn(choice, 1);
         row.Children.Add(text);
-        row.Children.Add(control);
+        row.Children.Add(choice);
         return row;
+    }
+
+    private static TextBlock Link(string text, string id, Action act)
+    {
+        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink };
+        link.Click += (_, _) => act();
+        AutomationProperties.SetAutomationId(link, id);
+        return new TextBlock(link);
     }
 
     private Control Toggle(BarOption option)
@@ -222,7 +263,7 @@ internal sealed class OptionsWindow : Window
             Settings.Current.LabsSwitchesOn.Where(id => id != Labs.FormulaBar.Id), StringComparer.OrdinalIgnoreCase);
         Settings.Current.Save();
         Logger.Info("FormulaBar: turned off from its options");
-        FormulaBarCommand.ApplySwitch();
         Close();
+        FormulaBarCommand.ApplySwitch();
     }
 }

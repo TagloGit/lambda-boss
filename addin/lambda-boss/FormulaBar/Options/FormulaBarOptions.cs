@@ -22,6 +22,23 @@ internal sealed record BarOption(
     string Standard,
     string Everything)
 {
+    /// <summary>Only read when an edit starts, so a change mid-edit waits for the next one.</summary>
+    public bool NextEdit { get; init; }
+
+    /// <summary>Declared, but nothing reads it yet: the options window shows it greyed.</summary>
+    public bool NotYet { get; init; }
+
+    public bool IsSwitch => Choices.Length == 2 && Accepts("on") && Accepts("off");
+
+    public string LabelOf(string value) => Choices.First(c => c.Id == value).Label;
+
+    /// <summary>The line under the title in the options window.</summary>
+    public string Note(bool editing)
+    {
+        var when = NotYet ? "Not in this build yet." : NextEdit && editing ? "A change counts from the next edit." : "";
+        return Help.Length == 0 ? when : when.Length == 0 ? Help : $"{Help} {when}";
+    }
+
     public string DefaultIn(string preset) => preset switch
     {
         BarPresets.Minimal => Minimal,
@@ -114,11 +131,11 @@ internal static class FormulaBarOptions
     // ---- editing
     public static readonly BarOption OpenWith = Pick("open-with", "Editing", "What opens the editor",
         "Anything else typed on the sheet stays Excel's own.", "f2-equals", "f2-equals", "f2-equals",
-        ("f2-equals", "F2 and ="), ("f2", "F2 only"), ("click", "Only a click on it"));
+        ("f2-equals", "F2 and ="), ("f2", "F2 only"), ("click", "Only a click on it")) with { NextEdit = true };
 
     public static readonly BarOption ShowFor = Pick("show-for", "Editing", "Cells it covers",
         "Numbers, text and dates are edited in Excel's own bar unless this says all.", "formulas", "formulas", "formulas",
-        ("formulas", "Formulas"), ("all", "All cells"));
+        ("formulas", "Formulas"), ("all", "All cells")) with { NextEdit = true };
 
     public static readonly BarOption Place = Pick("place", "Editing", "Where you edit",
         "Over the formula bar, or over the cell itself.", "bar", "bar", "bar",
@@ -130,7 +147,7 @@ internal static class FormulaBarOptions
 
     public static readonly BarOption Arrows = Pick("arrows", "Editing", "Arrow keys after =",
         "Excel's way: they point at cells until F2 is pressed. Or they always move the caret.", "excel", "excel", "excel",
-        ("excel", "Point at cells, F2 switches"), ("caret", "Move the caret"));
+        ("excel", "Point at cells, F2 switches"), ("caret", "Move the caret")) with { NotYet = true };
 
     public static readonly BarOption Tab = Pick("tab", "Editing", "Tab with no list open", "", "excel", "excel", "excel",
         ("excel", "Enter and move right"), ("spaces", "Two spaces"));
@@ -143,7 +160,7 @@ internal static class FormulaBarOptions
         "Typing ( adds ); typing ) steps over it. Enter closes open brackets either way.", false, false, true);
 
     public static readonly BarOption FormatOnEdit = Switch("format-on-edit", "Editing", "Lay out long formulas when you edit",
-        "One LET name per line. Ctrl+Shift+F does it on demand.", false, false, false);
+        "One LET name per line. Ctrl+Shift+F does it on demand.", false, false, false) with { NextEdit = true };
 
     public static readonly BarOption Chaining = Switch("chaining", "Editing", "Dot chaining",
         "A1:A9.UNIQUE.SORT is written as SORT(UNIQUE(A1:A9)).", false, false, true);
@@ -165,7 +182,7 @@ internal static class FormulaBarOptions
         (Off, "Off"), ("pause", "After a pause"), ("live", "As you type"));
 
     public static readonly BarOption GridColours = Switch("grid-colours", "Help while typing", "Colour the cells a formula uses",
-        "Coloured outlines on the sheet while editing, as Excel does.", true, true, true);
+        "Coloured outlines on the sheet while editing, as Excel does.", true, true, true) with { NotYet = true };
 
     // ---- results
     public static readonly BarOption F9 = Pick("f9", "Results", "F9",

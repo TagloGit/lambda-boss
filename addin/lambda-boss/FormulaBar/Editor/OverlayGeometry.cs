@@ -56,6 +56,15 @@ internal static class OverlayGeometry
         return new PixelRect(left, cell.Top, width, cell.Height);
     }
 
+    /// <summary>Where the options window opens: under the bar, at its right end, inside <paramref name="area" />.</summary>
+    public static PixelRect UnderBar(PixelRect bar, int width, int height, int gap, PixelRect area)
+    {
+        height = Math.Min(height, area.Height);
+        var left = Math.Max(area.Left, Math.Min(bar.Right, area.Right) - width);
+        var top = Math.Max(area.Top, Math.Min(bar.Bottom + gap, area.Bottom - height));
+        return new PixelRect(left, top, width, height);
+    }
+
     /// <summary>
     ///     The docked overlay's rect: the bar's left, top and width, and the taller of the bar and
     ///     <paramref name="contentDips"/> (when growing), kept above <paramref name="screenBottom"/>.

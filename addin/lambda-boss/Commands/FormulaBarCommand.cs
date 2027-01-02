@@ -428,11 +428,15 @@ internal static class FormulaBarCommand
         _readTimer = UIntPtr.Zero;
     }
 
-    /// <summary>An option changed: which cells are covered may have. Any thread.</summary>
+    /// <summary>An option changed: which cells are covered may have, or where an open edit goes. Any thread.</summary>
     private static void OnOptionsChanged() =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
-            if (_started && ExcelGate.Allows("the options") && !FormulaBarOverlay.EditingAnyThread)
+            if (!_started || !ExcelGate.Allows("the options"))
+                return;
+            if (FormulaBarOverlay.EditingAnyThread)
+                PlaceEdit();
+            else
                 ReadActiveCell();
         });
 
@@ -558,6 +562,14 @@ internal static class FormulaBarCommand
 
     private static bool OnOverlayKey(OverlayKey key)
     {
+        if (key == OverlayKey.Options)
+        {
+            if (_dispatcher is null)
+                return false;
+            Post(o => o.ToggleOptions());
+            return true;
+        }
+
         if (_readTimer != UIntPtr.Zero)
             ReadActiveCell(); // F2 straight after a move: on the cell it moved to
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
@@ -1183,11 +1195,14 @@ internal static class FormulaBarCommand
         {
             dynamic app = _app!;
             windowObject = (object)app.ActiveWindow;
-            cellObject = (object)app.ActiveCell;
+            // Mid-edit, pointing may have gone to another cell or sheet.
+            cellObject = FormulaBarOverlay.EditSourceAnyThread is { } source
+                ? (string)app.ActiveSheet.Name == source.Sheet && (string)app.ActiveWorkbook.Name == source.Workbook ? (object?)Resolve(source) : null
+                : (object?)app.ActiveCell;
             dynamic window = windowObject;
-            dynamic cell = cellObject;
-            if (InVisibleCells(window, cellObject))
+            if (cellObject is not null && InVisibleCells(window, cellObject))
             {
+                dynamic cell = cellObject;
                 paneObject = (object)window.ActivePane;
                 dynamic pane = paneObject;
                 double left = cell.Left, top = cell.Top, width = cell.Width, height = cell.Height;

@@ -61,6 +61,15 @@ internal static class FormulaBarTheme
         Frozen(0x00, 0x6D, 0xB3), Frozen(0xB0, 0x2A, 0x7C)
     };
 
+    // ---- the options window
+    public const double OptionsWidth = 620;
+    public const double OptionsHeight = 600;
+    public const double OptionsChoiceWidth = 230;
+    public const double OptionsGroupFontSize = 14;
+
+    /// <summary>The least room for editing at a narrow cell.</summary>
+    public const double CellEditMinWidth = 320;
+
     // ---- the completion list and the argument tip
     public static readonly FontFamily ListFont = new("Segoe UI");
     public const double ListFontSize = 12;

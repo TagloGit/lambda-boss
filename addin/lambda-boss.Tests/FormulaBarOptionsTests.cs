@@ -1,3 +1,4 @@
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Options;
 
 using Xunit;
@@ -21,6 +22,70 @@ public class FormulaBarOptionsTests
         var declared = typeof(FormulaBarOptions).GetFields().Where(f => f.FieldType == typeof(BarOption))
             .Select(f => (BarOption)f.GetValue(null)!);
         Assert.Empty(declared.Except(FormulaBarOptions.All));
+    }
+
+    [Fact]
+    public void TheNote_SaysWhenAChangeCounts()
+    {
+        Assert.Equal(FormulaBarOptions.Hints.Help, FormulaBarOptions.Hints.Note(editing: true));
+        Assert.Equal(FormulaBarOptions.OpenWith.Help, FormulaBarOptions.OpenWith.Note(editing: false));
+        Assert.EndsWith("from the next edit.", FormulaBarOptions.OpenWith.Note(editing: true));
+        Assert.StartsWith("Not in this build yet.", (FormulaBarOptions.Hints with { NotYet = true }).Note(editing: false));
+    }
+
+    [Fact]
+    public void APreset_DropsTheChanges_AndAResetPutsOneBack()
+    {
+        var before = Settings.Current;
+        try
+        {
+            Settings.SetCurrent(new Settings
+            {
+                FormulaBar = new FormulaBarSettings { Preset = BarPresets.Minimal, Changed = new() { ["wrap"] = "off", ["tab"] = "spaces" } }
+            });
+            FormulaBarOptions.Set(FormulaBarOptions.Wrap, FormulaBarOptions.Wrap.DefaultIn(BarPresets.Minimal));
+            Assert.False(FormulaBarOptions.IsChanged(FormulaBarOptions.Wrap));
+            Assert.True(FormulaBarOptions.IsChanged(FormulaBarOptions.Tab));
+            FormulaBarOptions.UsePreset(BarPresets.Everything);
+            Assert.DoesNotContain(FormulaBarOptions.All, FormulaBarOptions.IsChanged);
+            Assert.True(FormulaBarOptions.IsOn(FormulaBarOptions.Minimap));
+        }
+        finally
+        {
+            Settings.SetCurrent(before);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, false, false, "Covered")]
+    [InlineData(false, false, false, false, "Excels")]
+    [InlineData(false, false, false, true, "Covered")]
+    [InlineData(false, true, false, true, "Spilled")]
+    [InlineData(true, false, true, true, "Excels")]
+    public void TheCellsCovered(bool formula, bool spilled, bool array, bool all, string expected) =>
+        Assert.Equal(expected, CellViews.Of(formula, spilled, array, all).ToString());
+
+    [Fact]
+    public void TheWindow_OpensUnderTheBar_InsideTheScreen()
+    {
+        var screen = new PixelRect(0, 0, 1000, 700);
+        Assert.Equal(new PixelRect(400, 138, 600, 500), OverlayGeometry.UnderBar(new PixelRect(100, 100, 900, 30), 600, 500, 8, screen));
+        Assert.Equal(new PixelRect(0, 0, 600, 700), OverlayGeometry.UnderBar(new PixelRect(0, 100, 300, 30), 600, 900, 8, screen));
+    }
+
+    [Fact]
+    public void AtTheCell_IsWideEnough_AndStaysInTheWindow()
+    {
+        Assert.Equal(new PixelRect(200, 300, 320, 20), OverlayGeometry.AtCell(new PixelRect(200, 300, 64, 20), 320, 0, 1000));
+        Assert.Equal(new PixelRect(680, 300, 320, 20), OverlayGeometry.AtCell(new PixelRect(900, 300, 64, 20), 320, 0, 1000));
+    }
+
+    [Fact]
+    public void CtrlComma_OpensTheOptions()
+    {
+        Assert.Equal(OverlayKey.Options, OverlayKeys.Classify(OverlayKeys.VkComma, true, false, false, -1, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(OverlayKeys.VkComma, false, false, false, -1, true));
+        Assert.Equal(OverlayKey.None, OverlayKeys.Classify(OverlayKeys.VkComma, true, true, false, -1, true));
     }
 
     [Fact]

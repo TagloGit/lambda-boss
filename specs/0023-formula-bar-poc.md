@@ -128,7 +128,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference |
-| Editing | Ctrl+Shift+O | options |
+| Sheet, editing | Ctrl+, | options (Ctrl+Shift+O is Excel's: it selects the cells with notes) |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -301,5 +301,7 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
 
 `FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three
 presets: **Minimal** (Excel's own bar, with colours), **Standard** and **Everything**. The options
-window (Ctrl+Shift+O, the gear, or right-click) is built from that list. `settings.json` keeps the preset and only what differs from it. A
-change applies at once.
+window (Ctrl+, the gear, or right-click) is built from that list. `settings.json` keeps the preset and
+only what differs from it. A change applies at once, in an open edit too, except the few the window
+marks as counting from the next edit. An option marked `NotYet` is declared but nothing reads it: the
+window shows it greyed.

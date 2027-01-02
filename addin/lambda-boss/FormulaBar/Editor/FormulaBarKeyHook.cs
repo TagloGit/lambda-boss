@@ -16,13 +16,17 @@ internal enum OverlayKey
     F2,
 
     /// <summary>The <c>=</c> key: start a new formula (option <c>open-with</c>).</summary>
-    Equals
+    Equals,
+
+    /// <summary>Ctrl+, : the options window.</summary>
+    Options
 }
 
 /// <summary>Which keys open the overlay. Pure.</summary>
 internal static class OverlayKeys
 {
     public const int VkF2 = 0x71;
+    public const int VkComma = 0xBC;
 
     /// <summary>
     ///     The overlay key for a key-down of <paramref name="vk"/> with these modifiers.
@@ -33,6 +37,8 @@ internal static class OverlayKeys
     {
         if (vk == VkF2 && !ctrl && !shift && !alt)
             return OverlayKey.F2;
+        if (vk == VkComma && ctrl && !shift && !alt)
+            return OverlayKey.Options;
 
         if (equalsEnabled && equalsScan != -1 && vk == (equalsScan & 0xFF))
         {
