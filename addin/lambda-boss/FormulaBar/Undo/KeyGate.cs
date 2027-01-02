@@ -735,7 +735,7 @@ internal static class KeyGate
     public static Action<bool>? OnOverlay { get; set; }
 
     /// <summary>A play-back that waits looks again, on the thread now running.</summary>
-    public static void LookSoon() => SetTimer(IntPtr.Zero, UIntPtr.Zero, LookMs, LookProc);
+    public static void LookSoon() => StartTimer(LookMs, LookProc);
 
     /// <summary>The mouse was pressed in a window of ours: see <see cref="GateKeeper.NoteClick" />. Any thread.</summary>
     public static void NoteClick()

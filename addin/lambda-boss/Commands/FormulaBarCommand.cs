@@ -287,7 +287,7 @@ internal static partial class FormulaBarCommand
         if (FormulaBarNative.GetForegroundWindow() != overlay)
             return;
         var excel = FormulaBarNative.RootOwnerOf(overlay);
-        if (excel == overlay || ExcelEditCommit.HasDialog(excel))
+        if (excel == overlay || !FormulaBarNative.IsWindowVisible(excel) || ExcelEditCommit.HasDialog(excel))
             return;
         if (!ExcelEditCommit.FocusGrid(excel))
             Logger.Info("FormulaBar: stopping, the sheet didn't get the keyboard");
