@@ -265,6 +265,8 @@ taste decides, both ways exist behind an option.
   stays open and says how many are gone. The pause counts from the last key or click, and only once Excel's
   thread and the overlay's have both had nothing waiting: a busy Excel can have older keys to come. All ways
   to lose keys go through `GateKeeper.Lose`.
+  The open entry stays marked after the pause, until it ends: its first Enter (or Tab, or in Excel's own edit an
+  arrow) is kept with a message, and the next one is meant. A second Esc within a burst always gets through.
   With another program in front, kept keys wait, however long, for the cell they were typed for. They are
   given up if the user comes back by clicking or to another workbook window. What is typed in the other
   program is never kept.

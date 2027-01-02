@@ -69,7 +69,17 @@ internal static class FormulaBarNative
     public static IntPtr TopLevelOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
 
     /// <summary>The same, and from there on to its owner: for the overlay or a dialog, the workbook's window.</summary>
-    public static IntPtr RootOwnerOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, 3); // GA_ROOTOWNER
+    public static IntPtr RootOwnerOf(IntPtr hwnd)
+    {
+        // Not GA_ROOTOWNER: it only knows the owner of a popup window, and the overlay isn't one.
+        var top = TopLevelOf(hwnd);
+        for (var i = 0; i < 10 && GetWindow(top, 4) is var owner && owner != IntPtr.Zero; i++) // GW_OWNER
+            top = owner;
+        return top;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
 
     private const uint GaRoot = 2;
 

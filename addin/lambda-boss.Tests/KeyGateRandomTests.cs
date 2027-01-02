@@ -64,14 +64,22 @@ public class KeyGateRandomTests
         Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "no pause yet: dropped");
         world.Now += 500;
         gate.LookForPause();
-        Assert.True(gate.IgnoresKeys, "after a pause the next key is an ordinary one");
-        Assert.True(world.LostKeys == 3, $"{world.LostKeys} lost");
+        Assert.True(!gate.Takes(new KeyStroke('C', false), ours: false), "after a pause the next key is an ordinary one");
+        Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "but the entry still misses some: its first Enter is kept");
+        Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "held down it repeats: kept too");
+        Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkEscape, false), ours: false), "Esc is dropped once");
+        Assert.True(!gate.Takes(new KeyStroke(CommitKeys.VkEscape, false), ours: false), "and the second time it is meant");
+        world.Now += 500;
+        gate.LookForPause();
+        Assert.True(gate.IgnoresKeys, "the next Enter enters");
+        Assert.True(world.KeptFor == 3, $"{world.KeptFor} lost");
     }
 
     /// <summary>Nothing happens in it, and no key waits.</summary>
     private sealed class StillWorld : IKeyWorld
     {
-        public int LostKeys { get; private set; }
+        public int KeptFor { get; private set; }
+        public bool IsEntryOpen => true;
         public int Now { get; set; } = 1000;
         public bool OnExcelThread => true;
         public FrontWindow Front => FrontWindow.Ours;
@@ -86,7 +94,8 @@ public class KeyGateRandomTests
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack) => keys.Count;
         public void LookAgainIn(int ms) { }
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why) { }
-        public void Lost(int keys, bool afterEnter) => LostKeys = keys;
+        public void Lost(int keys, bool afterEnter) { }
+        public void Kept(int missing) => KeptFor = missing;
         public void Log(string message) { }
     }
 
@@ -273,6 +282,9 @@ public class KeyGateRandomTests
                 return;
             }
 
+            if (why != GateKeeper.Refused)
+                HasHole();
+
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == "refused" && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
@@ -287,6 +299,7 @@ public class KeyGateRandomTests
 
         public long Window => 1;
         public bool IsSettled => !_opening && !_committing;
+        public bool IsEntryOpen => _excelEdits || _opening || _editing;
         public int ExcelFreeAt { get; private set; }
         public int OverlayFreeAt { get; private set; }
 
@@ -296,7 +309,33 @@ public class KeyGateRandomTests
             // Those that went to another program: the gate never had them.
             foreach (var i in _elsewhere)
                 LoseAt(i);
+            if (_elsewhere.Count > 0)
+                HasHole();
             _elsewhere.Clear();
+        }
+
+        public void Kept(int missing)
+        {
+            Note($"Enter kept for {missing}");
+            _keptAt = _typed.Count - 1;
+        }
+
+        /// <summary>How many were typed when an Enter of this entry was kept for its missing keys; -1: none since the last loss.</summary>
+        private int _keptAt = -1;
+
+        /// <summary>Excel refused it: the text is whole, but the keys typed on are gone.</summary>
+        private bool _isRefused;
+
+        private void HasHole()
+        {
+            _keptAt = -1;
+            _isRefused = false;
+        }
+
+        private void NewEntry()
+        {
+            _entry.Clear();
+            HasHole();
         }
 
         // ------------------------------------------------------------ nothing of a burst runs on once a key of it is lost
@@ -346,8 +385,9 @@ public class KeyGateRandomTests
 
         private void CheckEntry()
         {
-            if (_lost >= 0 && PausedBetween(_lost, _typed.Count - 1))
-                return; // the user has seen what is left
+            // Told of it, and then a pause: this Enter is meant.
+            if ((_isRefused && PausedBetween(_lost, _typed.Count - 1)) || (_keptAt >= 0 && PausedBetween(_keptAt, _typed.Count - 1)))
+                return;
             // One of the formulas typed has just these letters.
             var letters = new List<ushort>();
             foreach (var t in _typed)
@@ -458,6 +498,14 @@ public class KeyGateRandomTests
                             Key(Letter()); // the other program's
                             _script.Enqueue((_random.Next(600), () => { }));
                             AltTab();
+                            if (_random.Next(2) == 0)
+                            {
+                                // Back, a look, and Enter: some of it can be gone.
+                                Pause();
+                                Key(Enter);
+                                n = 1;
+                            }
+
                             break;
                         case 35:
                             // Both Shifts, and two capitals under one.
@@ -503,6 +551,8 @@ public class KeyGateRandomTests
                         Key(Enter, _usesAltGr ? LShift : LCtrl);
                         break;
                     case 2:
+                        if (_random.Next(3) == 0)
+                            Key(Esc);
                         Key(Esc);
                         break;
                     default:
@@ -728,7 +778,7 @@ public class KeyGateRandomTests
                 {
                     _leaveNext = false;
                     _excelEdits = true; // the overlay doesn't take it: Excel's own edit
-                    _entry.Clear();
+                    NewEntry();
                     _expected = Who.Excel;
                     return;
                 }
@@ -787,7 +837,7 @@ public class KeyGateRandomTests
                                 _arrived.Add(key);
                                 _editing = true;
                                 _committing = false;
-                                _entry.Clear();
+                                NewEntry();
                                 return;
                             }
 
@@ -926,7 +976,8 @@ public class KeyGateRandomTests
             {
                 Note("refused");
                 _committing = false;
-                _entry.Clear();
+                NewEntry();
+                _isRefused = true;
                 _lost = Math.Max(_lost, _typed.Count - 1);
                 Focus(Who.Overlay);
                 _opening = false;
