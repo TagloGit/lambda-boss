@@ -48,9 +48,11 @@ public class RoundFiveTests
     [Fact]
     public void An_input_the_cell_gave_as_a_calculation_can_be_an_input_again()
     {
-        var made = LetToLambdaBuilder.Build(new LambdaGenerationRequest("F", LetParser.Parse("=LET(a, A1, b, B1+2, a*b)"),
+        var made = LetToLambdaBuilder.Build(new LambdaGenerationRequest("F",
+            LambdaEdits.WithInputs(LetParser.Parse("=LET(a, A1, b, B1+2, c, 3*2, a*b*c)"),
+                new EditedLambda("F", new[] { new EditedInput("a", null), new EditedInput("b", null) })),
             new[] { new InputChoice("a", "a", true), new InputChoice("b", "b", true) }));
-        Assert.Equal("=LAMBDA(a,b,a*b)", string.Concat(made.Where(c => !char.IsWhiteSpace(c))));
+        Assert.Equal("=LAMBDA(a,b,LET(c,3*2,a*b*c))", string.Concat(made.Where(c => !char.IsWhiteSpace(c))));
     }
 
     private static NativeMethods.Rect Box(int left, int top, int right, int bottom) =>

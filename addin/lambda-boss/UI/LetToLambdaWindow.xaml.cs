@@ -202,6 +202,8 @@ public partial class LetToLambdaWindow
             Status = StatusText
         });
         LookFrame.Attach(this, "let-to-lambda", l => LookFrame.DialogSize(l, hasResult: false), layout.Arrange);
+        if (edited != null)
+            parsed = LambdaEdits.WithInputs(parsed, edited);
         _parsed = parsed;
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;
@@ -210,7 +212,7 @@ public partial class LetToLambdaWindow
 
         var rowBindings = stateStep != null
             ? StateStepParser.DialogBindings(parsed, stateStep)
-            : parsed.Bindings.Where(b => !b.IsCalculation || Was(b.Name) != null).ToList();
+            : parsed.Bindings.Where(b => !b.IsCalculation).ToList();
 
         _rows = new ObservableCollection<LetInputRow>(
             rowBindings.Select((b, i) => new LetInputRow

@@ -35,6 +35,16 @@ internal static class LambdaEdits
             : null)).ToList());
 
     /// <summary>
+    ///     The LET with every input of the LAMBDA as one again: a cell may have given it as a
+    ///     calculation, as in <c>F(A1, B1+2)</c>, and a calculation is otherwise a step.
+    /// </summary>
+    public static ParsedLet WithInputs(ParsedLet let, EditedLambda edited) => let with
+    {
+        Bindings = let.Bindings.Select(b =>
+            edited.Inputs.Any(i => FormulaScopes.NameEquals(i.Name, b.Name)) ? b with { IsCalculation = false } : b).ToList()
+    };
+
+    /// <summary>
     ///     What saving over a LAMBDA does to the cells that call it, or null if they all still work:
     ///     a call gives its inputs by place, so their number and order count, not their names.
     /// </summary>
