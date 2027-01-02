@@ -74,4 +74,10 @@ public class RoundThreeTests
         Assert.Contains(LookOptions.LoadPrefixes, c => c.Id == settings.LoadPrefix);
         Assert.Contains(LookOptions.SettingsPages, c => c.Id == settings.SettingsShows);
     }
+
+    [Theory]
+    [InlineData(0x001C0001, false)]
+    [InlineData(0x401C0001, true)]
+    public void WasDown_ReadsTheKeyMessage(int lParam, bool expected) =>
+        Assert.Equal(expected, RowKeys.WasDown(new IntPtr(lParam)));
 }

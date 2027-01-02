@@ -480,7 +480,7 @@ public partial class StateWindow
             GoToName(e.Key == Key.Up ? -1 : 1);
             e.Handled = true;
         }
-        else if (EnterGoesOn && e is { Key: Key.Enter, IsRepeat: true })
+        else if (EnterGoesOn && e.Key == Key.Enter && RowKeys.IsHeld())
         {
             // Held a little long, it would save from the next, empty row.
             e.Handled = true;

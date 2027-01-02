@@ -54,13 +54,23 @@ internal static class RowKeys
         box.PreviewKeyDown += (_, e) =>
         {
             // Not a key still held from the popup, nor on an empty box: a second Enter would save unseen.
-            if (!Theme.Options.On || e.Key != Key.Enter || e.IsRepeat || Keyboard.Modifiers != ModifierKeys.None
+            if (!Theme.Options.On || e.Key != Key.Enter || IsHeld() || Keyboard.Modifiers != ModifierKeys.None
                 || box.Text.Trim().Length == 0 || !button.IsEnabled || warned())
                 return;
             e.Handled = true;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         };
     }
+
+    /// <summary>Whether the key being handled was already down: Windows repeats a key that is held.</summary>
+    /// <remarks>
+    ///     Not WPF's own <c>IsRepeat</c>. It asks whether this is the same key as the last one it saw go
+    ///     down and not up, so after an Enter that closed a window the next Enter reads as a repeat.
+    /// </remarks>
+    public static bool IsHeld() => WasDown(System.Windows.Interop.ComponentDispatcher.CurrentKeyboardMessage.lParam);
+
+    /// <summary>Bit 30 of a key message: the key was down before it.</summary>
+    internal static bool WasDown(IntPtr keyMessage) => (keyMessage.ToInt64() & (1L << 30)) != 0;
 
     // The next row from there that has a name to edit.
     private static bool Go(ItemsControl rows, int at, int step)

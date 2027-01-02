@@ -415,7 +415,7 @@ public partial class LambdaPopup
                 break;
 
             // Held from the row before, it would run on through the prefix and the load.
-            case Key.Enter when Theme.Options.On && e.IsRepeat:
+            case Key.Enter when Theme.Options.On && RowKeys.IsHeld():
                 e.Handled = true;
                 break;
 
@@ -455,7 +455,7 @@ public partial class LambdaPopup
     {
         switch (e.Key)
         {
-            case Key.Enter when Theme.Options.On && e.IsRepeat:
+            case Key.Enter when Theme.Options.On && RowKeys.IsHeld():
                 e.Handled = true;
                 break;
 
