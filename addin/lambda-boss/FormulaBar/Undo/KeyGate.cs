@@ -539,6 +539,8 @@ internal static class KeyGate
 
         public long WindowBefore => NoteWindow().Before.ToInt64();
 
+        public int WindowBeforeSince => NoteWindow().BeforeSince;
+
         public bool IsSettled => !FormulaBarOverlay.OpeningAnyThread && !ExcelEditCommit.IsRunning;
 
         // Excel's own mode only on its thread, and only what may be asked at any time.
@@ -624,19 +626,20 @@ internal static class KeyGate
     private static IntPtr _window;
     private static IntPtr _windowBefore;
     private static int _windowSince;
+    private static int _windowBeforeSince;
 
     /// <summary>
     ///     Looks which of Excel's windows is in front, or last was, since when, and which before it. Any
     ///     thread: the overlay's does while Excel is busy.
     /// </summary>
-    private static (IntPtr Last, int Since, IntPtr Before) NoteWindow()
+    private static (IntPtr Last, int Since, IntPtr Before, int BeforeSince) NoteWindow()
     {
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
             if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
-                (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
-            return (_window, _windowSince, _windowBefore);
+                (_windowBefore, _windowBeforeSince, _window, _windowSince) = (_window, _windowSince, now, Environment.TickCount);
+            return (_window, _windowSince, _windowBefore, _windowBeforeSince);
         }
     }
 

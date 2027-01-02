@@ -31,20 +31,17 @@ public class KeyGateRandomTests
     public void AnotherWorkbookInFront_GetsNoneOfACommitsKeys() => AllGoRight(gaps: false, books: true);
 
     /// <summary>
-    ///     Known to go wrong now and then, and counted here so that it doesn't grow: to the other workbook and
-    ///     back, typing in both, before the keys of the first have been played; and typing on right after a
-    ///     click that led to the other workbook.
+    ///     To the other workbook and back, typing in both, before the keys of the first have been played; and
+    ///     typing on right after a click that led to the other workbook. What can't be told apart is dropped.
     /// </summary>
     [Fact]
-    public void ThereAndBackBetweenWorkbooks_SeldomGoesWrong() => AllGoRight(gaps: false, thereAndBack: true, allowed: KnownFaults);
+    public void ThereAndBackBetweenWorkbooks_NothingGoesIntoTheWrongOne() => AllGoRight(gaps: false, thereAndBack: true);
 
-    private const int KnownFaults = 2; // of 6000; 7 of 20,000
-
-    private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0)
+    private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false)
     {
         var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books, thereAndBack: thereAndBack).Run())).Where(r => r.fault is not null).ToList();
 
-        Assert.True(faults.Count <= allowed, $"{faults.Count} of 6000 typings went wrong, {allowed} known, first:\n"
+        Assert.True(faults.Count == 0, $"{faults.Count} of 6000 typings went wrong, first:\n"
                                              + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
     }
 
@@ -224,6 +221,7 @@ public class KeyGateRandomTests
         public long LastWindow => Window;
         public int WindowSince { get; set; }
         public long WindowBefore => 0;
+        public int WindowBeforeSince => 0;
         public bool IsSettled => true;
         public int ExcelFreeAt => Now;
         public int OverlayFreeAt => Now;
@@ -361,6 +359,7 @@ public class KeyGateRandomTests
         /// <summary>Of Excel's two workbooks the one in front, and the one of the formula.</summary>
         private int _book = 1;
         private int _bookSince;
+        private int _bookBeforeSince;
         private int _editIn = 1;
 
         /// <summary>The workbook a formula just entered by a click leads to.</summary>
@@ -441,7 +440,7 @@ public class KeyGateRandomTests
         /// <param name="swallows">Kept keys are swallowed, not emptied (<see cref="KeyGate.Swallow" />): goes wrong.</param>
         /// <param name="gaps">The user does something just as our keys are sent.</param>
         /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
-        /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_SeldomGoesWrong" />.</param>
+        /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_NothingGoesIntoTheWrongOne" />.</param>
         public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false)
         {
             _books = books;
@@ -538,6 +537,7 @@ public class KeyGateRandomTests
         public long LastWindow => _book;
         public int WindowSince => _bookSince;
         public long WindowBefore => _bookSince == 0 ? 0 : 3 - _book;
+        public int WindowBeforeSince => _bookBeforeSince;
         public bool IsOverlayOpen => (_opening || _editing) && !_committing;
         public bool IsSettled => !_opening && !_committing;
         public bool IsEntryOpen => _excelEdits || _opening || _editing;
@@ -620,7 +620,7 @@ public class KeyGateRandomTests
         {
             if (_book == book)
                 return;
-            (_book, _bookSince) = (book, Now);
+            (_book, _bookSince, _bookBeforeSince) = (book, Now, _bookSince);
             _switchedBook = true;
         }
 
@@ -702,19 +702,24 @@ public class KeyGateRandomTests
                 return;
             // One of the formulas typed has just these letters.
             var letters = new List<ushort>();
+            var withClicks = new List<ushort>(); // clicked before this formula, or in it: nobody can tell
             foreach (var (t, at) in _typed.Select((t, at) => (t, at)))
                 if (_ignored.Contains(at))
                     continue;
                 else if (t.Vk is Enter or Esc || _enterClicks.Contains(at))
                 {
-                    if (letters.SequenceEqual(_entry))
+                    if (letters.SequenceEqual(_entry) || withClicks.SequenceEqual(_entry))
                         return;
                     letters.Clear();
+                    withClicks.Clear();
                 }
                 else if (t.Vk != Equal)
+                {
                     letters.Add(t.Vk);
+                    withClicks.Add(t.Vk);
+                }
                 else if (letters.All(l => l == Click.Vk))
-                    letters.Clear(); // clicked before this formula
+                    letters.Clear();
             _hole ??= $"entered with only {(_entry.Count == 0 ? "=" : string.Join(" ", _entry.Select(Name)))}";
         }
 
@@ -1716,7 +1721,7 @@ public class KeyGateRandomTests
                 return "DROPPED " + _wrongDrop;
             if ((_wentElsewhere || _typedOn) && (_arrived.Count == 0 || _arrived[_arrived.Count - 1].Vk != _typed[_typed.Count - 1].Vk))
                 return "DEAD: the last key didn't arrive";
-            if (!_wentElsewhere && !(_typedOn ? _typed.Select(t => t.Vk).OrderBy(v => v).SequenceEqual(_arrived.Select(t => t.Vk).Concat(_dropped).OrderBy(v => v)) : Interleaved()))
+            if (!_wentElsewhere && !(_typedOn || _lostClick ? _typed.Select(t => t.Vk).OrderBy(v => v).SequenceEqual(_arrived.Select(t => t.Vk).Concat(_dropped).OrderBy(v => v)) : Interleaved()))
                 return $"KEYS: typed {string.Join(" ", _typed.Select(Show))}\n  arrived {string.Join(" ", _arrived.Select(Show))}\n  dropped {_dropped.Count}";
             if (_onSheet is not null && !_wentElsewhere)
                 return $"LOOSE: {_onSheet} came outside any edit";
