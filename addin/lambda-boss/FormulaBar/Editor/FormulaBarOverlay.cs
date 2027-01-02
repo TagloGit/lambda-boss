@@ -69,6 +69,7 @@ internal sealed class FormulaBarOverlay : Window
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
     private bool _returnAfterClick;
+    private bool _clickedBox;
 
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
@@ -209,8 +210,12 @@ internal sealed class FormulaBarOverlay : Window
             }
         };
         Deactivated += (_, _) => _keySheet.Close();
-        Activated += (_, _) => NoteClick();
-        PreviewMouseDown += (_, _) => NoteClick();
+        Activated += (_, _) =>
+        {
+            if (IsMouseDown())
+                NoteClick(null);
+        };
+        PreviewMouseDown += (_, e) => NoteClick(e.OriginalSource as DependencyObject);
         AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
@@ -724,22 +729,25 @@ internal sealed class FormulaBarOverlay : Window
     private static bool IsMouseDown() =>
         (GetAsyncKeyState(VkLButton) & 0x8000) != 0 || (GetAsyncKeyState(VkRButton) & 0x8000) != 0;
 
-    private void NoteClick()
+    private void NoteClick(DependencyObject? on)
     {
-        if (!IsEditing && IsMouseDown())
-            _returnAfterClick = true;
+        _returnAfterClick = !IsEditing;
+        _clickedBox = false;
+        for (; on is not null && !_clickedBox; on = on is Visual ? VisualTreeHelper.GetParent(on) : LogicalTreeHelper.GetParent(on))
+            _clickedBox = on is TextBox;
     }
 
     /// <summary>
-    ///     A click outside an edit never keeps the keyboard: keys belong to the sheet. Except in a box
-    ///     to type in (the debugger's), which gives it back itself.
+    ///     A click outside an edit never keeps the keyboard: keys belong to the sheet. Except one in
+    ///     a box to type in (the debugger's), which gives it back itself. What has the focus doesn't
+    ///     tell: coming back to the window, that is the box used last, wherever the click was.
     /// </summary>
     private void ReturnKeyboardAfterClick()
     {
         if (!_returnAfterClick || IsMouseDown())
             return;
         _returnAfterClick = false;
-        if (!IsEditing && IsActive && Keyboard.FocusedElement is not TextBox)
+        if (!IsEditing && IsActive && !_clickedBox)
             FocusExcel();
     }
 
