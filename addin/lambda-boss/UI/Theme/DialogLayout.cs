@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace LambdaBoss.UI.Theming;
 
@@ -28,6 +29,14 @@ internal sealed class DialogParts
 
     /// <summary>What you will get.</summary>
     public FrameworkElement? Result { get; init; }
+
+    /// <summary>It opens almost empty and fills as you work: room for that from the start, as it never resizes itself.</summary>
+    public bool Grows { get; init; }
+
+    /// <summary>The least height of the list and of the result.</summary>
+    public double EditRoom(double usual) => Grows ? Math.Max(usual, 190 * Theme.Options.TextScale) : usual;
+
+    public double ResultRoom(double usual) => Grows ? Math.Max(usual, 210 * Theme.Options.TextScale) : usual;
 
     public FrameworkElement Footer { get; init; } = null!;
 
@@ -60,7 +69,14 @@ internal sealed class DialogLayout
         _rows = parts.Root.RowDefinitions.ToList();
         _children = parts.Root.Children.Cast<FrameworkElement>().Select(e => (e, Grid.GetRow(e))).ToList();
         _caps = parts.Capped.Select(e => (e, e.MaxHeight)).ToList();
-        parts.Root.Loaded += (_, _) => Balance();
+        parts.Root.Loaded += (_, _) =>
+        {
+            Balance();
+            // That room decides the height it opens at. After that it may shrink, or on a small
+            // screen the buttons would be pushed off the bottom.
+            if (parts.Grows)
+                parts.Root.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Relax));
+        };
     }
 
     /// <summary>
@@ -78,7 +94,7 @@ internal sealed class DialogLayout
             return Math.Max(40, e.DesiredSize.Height);
         }
 
-        double edit = Needs(_parts.Edit), result = Needs(_parts.Result);
+        double edit = _parts.EditRoom(Needs(_parts.Edit)), result = _parts.ResultRoom(Needs(_parts.Result));
         // A very long one doesn't starve the other.
         edit = Math.Min(edit, result * 3);
         result = Math.Min(result, edit * 2);
@@ -87,6 +103,14 @@ internal sealed class DialogLayout
         rows[Grid.GetRow(_parts.Result)].Height = Star(result);
         _parts.Edit.InvalidateMeasure();
         _parts.Result.InvalidateMeasure();
+    }
+
+    private void Relax()
+    {
+        if (_layout == LookLayout.Classic || _parts.Result == null || _made.Count > 0)
+            return;
+        _parts.Root.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = 56;
+        _parts.Root.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
     }
 
     public void Arrange(LookLayout layout)
@@ -160,11 +184,11 @@ internal sealed class DialogLayout
         }
 
         Add(root, _parts.EditLabel, GridLength.Auto, 3);
-        Add(root, _parts.Edit, Star(3), 3, 56);
+        Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)
             Add(root, e, GridLength.Auto, 3);
         if (_parts.Result != null)
-            Add(root, _parts.Result, Star(2), 3, 80);
+            Add(root, _parts.Result, Star(2), 3, _parts.ResultRoom(80));
         Add(root, _parts.Footer, GridLength.Auto, 3);
     }
 
@@ -224,11 +248,11 @@ internal sealed class DialogLayout
         }
 
         Add(root, _parts.EditLabel, GridLength.Auto);
-        Add(root, _parts.Edit, Star(3), min: 56);
+        Add(root, _parts.Edit, Star(3), min: _parts.EditRoom(56));
         foreach (var e in _parts.Extras)
             Add(root, e, GridLength.Auto);
         if (_parts.Result != null)
-            Add(root, _parts.Result, Star(2), min: 80);
+            Add(root, _parts.Result, Star(2), min: _parts.ResultRoom(80));
         Add(root, _parts.Footer, GridLength.Auto);
     }
 
