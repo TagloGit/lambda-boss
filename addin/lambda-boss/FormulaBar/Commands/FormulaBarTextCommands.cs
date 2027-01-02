@@ -40,14 +40,6 @@ internal sealed class FormulaBarTextCommands
     /// <summary>How long Enter waits for this edit's names before writing the text as typed.</summary>
     internal static readonly TimeSpan NamesWait = TimeSpan.FromMilliseconds(300);
 
-    /// <summary>A names read of the same workbook younger than this is reused, not read again.</summary>
-    private static readonly TimeSpan NamesReuse = TimeSpan.FromSeconds(5);
-
-    // The last read (Excel's thread only): the workbook, when, and what.
-    private static string? _readBook;
-    private static DateTime _readUtc;
-    private static ChainNames? _readNames;
-
     // This edit's names (window thread): the generation they were read for, null if the read failed.
     private int _generation;
     private int _namesGeneration = -1;
@@ -113,6 +105,7 @@ internal sealed class FormulaBarTextCommands
         _editor.PreviewKeyDown += OnPreviewKeyDown;
         overlay.PreviewMouseLeftButtonDown += OnWindowMouseDown;
         overlay.EditStarted += (_, _) => OnEditStarted();
+        overlay.EditSettled += (_, _) => CaptureNames(_generation, _overlay.Source?.Workbook);
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.SourceChanged += (_, _) => UpdateFoldings();
         overlay.OptionsApplied += (_, _) => UpdateMinimap();
@@ -135,7 +128,6 @@ internal sealed class FormulaBarTextCommands
         _namesGivenUp = false;
         _namesTimer.Stop();
         _generation++;
-        CaptureNames(_generation, _overlay.Source?.Workbook);
         UpdateMinimap();
 
         // After BeginEdit has set the text (a typed "=") and placed the caret.
@@ -338,6 +330,7 @@ internal sealed class FormulaBarTextCommands
                     LambdaBoss.FormulaBar.Undo.KeyGate.Hold(); // typed from here on is for the next cell
                     _namesTimer.Stop();
                     _namesTimer.Start();
+                    Assist.WorkbookNames.Hurry(NamesWait);
                     _overlay.SetStatus("Reading the workbook's names…");
                     return null;
                 case ChainCommitKind.Refuse:
@@ -551,14 +544,19 @@ internal sealed class FormulaBarTextCommands
     private void CaptureNames(int generation, string? workbook)
     {
         var dispatcher = _editor.Dispatcher;
-        ExcelAsyncUtil.QueueAsMacro(() =>
+        if (workbook is null)
         {
-            if (!ExcelGate.Allows("the chain names read"))
-                return;
+            NamesArrived(generation, null);
+            return;
+        }
+
+        Assist.WorkbookNames.Read(workbook, parts =>
+        {
             ChainNames? names = null;
             try
             {
-                names = ReadNames(workbook);
+                if (parts is not null)
+                    names = new ChainNames(parts.Names.Select(r => (r.Name, r.RefersTo)).ToList(), parts.Tables.Select(t => t.Name).ToList(), LambdaHints.Catalog.Names());
             }
             catch (Exception ex)
             {
@@ -597,95 +595,6 @@ internal sealed class FormulaBarTextCommands
 
         _overlay.SetStatus(null);
         _overlay.RetryCommit();
-    }
-
-    /// <summary>
-    ///     Macro context: the workbook's defined names (with what they refer to), its tables, and the
-    ///     library LAMBDAs. Its own snapshot: Check Formula's is left alone.
-    /// </summary>
-    private static ChainNames ReadNames(string? workbook)
-    {
-        // Every COM object fetched here is released before returning: left to the finalizer, an
-        // object read late in the session could keep an automation-started Excel alive after Quit.
-        dynamic app = ExcelDnaUtil.Application;
-        object? books = null;
-        object? wb = null;
-        try
-        {
-            if (workbook is not null)
-            {
-                try
-                {
-                    books = (object)app.Workbooks;
-                    wb = (object)((dynamic)books)[workbook];
-                }
-                catch (System.Runtime.InteropServices.COMException)
-                {
-                    wb = null;
-                }
-            }
-
-            wb ??= (object?)app.ActiveWorkbook;
-            if (wb == null)
-                return new ChainNames(Array.Empty<(string, string)>(), Array.Empty<string>(), LambdaHints.Catalog.Names());
-
-            dynamic book = wb;
-            string fullName = book.FullName;
-            if (_readNames is not null && _readBook == fullName && DateTime.UtcNow - _readUtc < NamesReuse)
-                return _readNames;
-
-            // By index: a foreach over a COM collection through dynamic can fail to cast to IEnumerable.
-            var pairs = new List<(string Name, string RefersTo)>();
-            ForEachItem((object)book.Names, n => pairs.Add(((string)((dynamic)n).Name, (string)((dynamic)n).RefersTo)),
-                skipBroken: true);
-            var tables = new List<string>();
-            ForEachItem((object)book.Worksheets, ws =>
-                ForEachItem((object)((dynamic)ws).ListObjects, lo => tables.Add((string)((dynamic)lo).Name)));
-
-            var result = new ChainNames(pairs, tables, LambdaHints.Catalog.Names());
-            _readBook = fullName;
-            _readUtc = DateTime.UtcNow;
-            _readNames = result;
-            return result;
-        }
-        finally
-        {
-            Evaluation.HiddenSheetEvaluator.Release(wb);
-            Evaluation.HiddenSheetEvaluator.Release(books);
-        }
-    }
-
-    /// <summary>Runs <paramref name="each" /> over a COM collection by index, releasing every item and the collection.</summary>
-    private static void ForEachItem(object? collection, Action<object> each, bool skipBroken = false)
-    {
-        if (collection is null)
-            return;
-        try
-        {
-            dynamic items = collection;
-            int count = items.Count;
-            for (var i = 1; i <= count; i++)
-            {
-                object? item = null;
-                try
-                {
-                    item = (object)items.Item(i);
-                    each(item);
-                }
-                catch when (skipBroken)
-                {
-                    // A broken name: skip it.
-                }
-                finally
-                {
-                    Evaluation.HiddenSheetEvaluator.Release(item);
-                }
-            }
-        }
-        finally
-        {
-            Evaluation.HiddenSheetEvaluator.Release(collection);
-        }
     }
 
     // ------------------------------------------------------------ helpers

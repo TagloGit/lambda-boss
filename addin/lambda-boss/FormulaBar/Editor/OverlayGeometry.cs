@@ -26,6 +26,18 @@ internal static class OverlayGeometry
     public static double ToDips(int pixels, double scale) => scale <= 0 ? pixels : pixels / scale;
 
     /// <summary>
+    ///     The rows <paramref name="lines" /> lines take, from the height the editor gives them: fewer when
+    ///     some are folded away and, only when it wraps, more.
+    /// </summary>
+    public static int Rows(int lines, double height, double lineHeight, bool wrap)
+    {
+        if (!(height > 0) || !(lineHeight > 0))
+            return lines;
+        var rows = Math.Max(1, (int)Math.Ceiling(height / lineHeight - 0.01));
+        return wrap ? rows : Math.Min(lines, rows);
+    }
+
+    /// <summary>
     ///     The editor's height in DIPs for <paramref name="lineCount"/> lines, capped at
     ///     <see cref="MaxEditLines"/>, plus the space the window adds around the text and the panels
     ///     under it (<paramref name="extraDips"/>).

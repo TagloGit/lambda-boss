@@ -54,6 +54,14 @@ internal sealed class FormulaBarOverlay : Window
     // The floating window's place, kept for the session (also across a switch off and on).
     private static Rect? _floatingRect;
 
+    /// <summary>
+    ///     From taking the keyboard to <see cref="EditSettled" />. Keys typed while the overlay opens may
+    ///     still be waiting for Excel's thread to pass them on, and come out of order if it's busy with
+    ///     our work by then (=SUM as =UsM). This makes that rarer; it doesn't rule it out.
+    /// </summary>
+    private static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(60);
+
+    private readonly DispatcherTimer _settle;
     private readonly DispatcherTimer _poll;
     private readonly FormulaColorizer _colorizer = new();
     private readonly BracketHighlightRenderer _brackets = new();
@@ -69,6 +77,8 @@ internal sealed class FormulaBarOverlay : Window
     private CellView _view = CellView.Excels;
     private bool _barThere;
     private OptionsWindow? _options;
+    private int _rowsShown;
+    private bool _layoutPending;
     private string _shownText = "";
     private PointedReference? _pointed;
     private bool _committing;
@@ -106,7 +116,7 @@ internal sealed class FormulaBarOverlay : Window
             ShowLineNumbers = true,
             LineNumbersForeground = FormulaBarTheme.LineNumbers,
             IsReadOnly = true,
-            WordWrap = false,
+            WordWrap = Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.Wrap),
             Padding = new Thickness(2, 1, 2, 1),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
@@ -119,6 +129,7 @@ internal sealed class FormulaBarOverlay : Window
         Editor.TextArea.TextView.CurrentLineBackground = FormulaBarTheme.CurrentLine;
         Editor.TextArea.TextView.CurrentLineBorder = null;
         Editor.TextArea.TextView.LineTransformers.Add(_colorizer);
+        LongLineText.Attach(Editor, _colorizer);
         Editor.TextArea.TextView.BackgroundRenderers.Add(_brackets);
         Editor.TextArea.Caret.PositionChanged += (_, _) => UpdateBrackets();
         Editor.TextChanged += (_, _) =>
@@ -127,6 +138,18 @@ internal sealed class FormulaBarOverlay : Window
             UpdateLineNumbers();
             if (IsEditing)
                 RequestLayout();
+        };
+        // A line wrapped, or unwrapped: the docked window follows once the lines are laid out.
+        Editor.TextArea.TextView.VisualLinesChanged += (_, _) =>
+        {
+            if (!IsEditing || _rowsShown == VisibleRowCount() || _layoutPending)
+                return;
+            _layoutPending = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _layoutPending = false;
+                RequestLayout();
+            }), DispatcherPriority.Render);
         };
         Editor.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -266,6 +289,13 @@ internal sealed class FormulaBarOverlay : Window
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
 
+        _settle = new DispatcherTimer(DispatcherPriority.Normal) { Interval = SettleDelay };
+        _settle.Tick += (_, _) =>
+        {
+            _settle.Stop();
+            if (IsEditing)
+                EditSettled?.Invoke(this, EventArgs.Empty);
+        };
         _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(PollMs) };
         _poll.Tick += (_, _) => Poll();
     }
@@ -322,6 +352,10 @@ internal sealed class FormulaBarOverlay : Window
     public event EventHandler? OptionsApplied;
 
     public event EventHandler? EditStarted;
+
+    /// <summary>A moment after an edit began: work for Excel's thread starts here, not at <see cref="EditStarted" />.</summary>
+    public event EventHandler? EditSettled;
+
     public event EventHandler? EditEnded;
 
     /// <summary>The shown cell changed (selection moved, or a commit re-read the cell).</summary>
@@ -434,6 +468,7 @@ internal sealed class FormulaBarOverlay : Window
         _options?.Close();
         _keySheet.Close();
         _poll.Stop();
+        _settle.Stop();
         _editingFlag = false;
         _openingFlag = false;
         _canTakeKeysFlag = false;
@@ -506,7 +541,9 @@ internal sealed class FormulaBarOverlay : Window
         if (Source is null || (!IsEditing && _view == CellView.Spilled && initialText is null))
             return false;
 
-        if (!IsEditing)
+        var starting = !IsEditing;
+        Assist.KeyTrace.Step("opening");
+        if (starting)
         {
             IsEditing = true;
             UpdateColours();
@@ -528,6 +565,7 @@ internal sealed class FormulaBarOverlay : Window
             Editor.Document.UndoStack.ClearAll(); // Ctrl+Z mustn't bring the old formula back
         }
 
+        Assist.KeyTrace.Step("text set");
         if (!IsVisible)
         {
             _lastRect = null;
@@ -536,8 +574,15 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         Activate();
+        Assist.KeyTrace.Step("in front");
         Editor.Focus();
         Keyboard.Focus(Editor.TextArea);
+        if (starting)
+        {
+            _settle.Stop();
+            _settle.Start();
+        }
+
         if (caretAtEnd || initialText is not null)
         {
             Editor.CaretOffset = Editor.Document.TextLength;
@@ -545,7 +590,43 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         RequestLayout();
+        Assist.KeyTrace.Step("open");
         return true;
+    }
+
+    /// <summary>
+    ///     Types into the editor once, before the user does: the first key and the first drawing of a
+    ///     session load code and fonts for a quarter of a second, which the first edit would wait for.
+    ///     All in one go, so nothing of it is drawn on the screen.
+    /// </summary>
+    public void WarmUp(string sample)
+    {
+        if (IsEditing)
+            return;
+        var text = Editor.Text;
+        try
+        {
+            _ = InputMethod.Current;
+            Editor.IsReadOnly = false;
+            foreach (var example in new[] { sample, sample + "+" + string.Concat(Enumerable.Repeat(sample.Substring(1) + "+", 12)) + "1" })
+            {
+                Editor.Document.Text = example;
+                Editor.CaretOffset = example.Length;
+                Editor.TextArea.PerformTextInput("(");
+                Editor.TextArea.PerformTextInput(")");
+                System.Windows.Documents.EditingCommands.Backspace.Execute(null, Editor.TextArea);
+                Editor.TextArea.Caret.BringCaretToView();
+                UpdateLayout();
+            }
+        }
+        finally
+        {
+            Editor.IsReadOnly = true;
+            Editor.Document.Text = text;
+            Editor.Document.UndoStack.ClearAll();
+            Editor.CaretOffset = 0;
+            Editor.ScrollToHome();
+        }
     }
 
     /// <summary>The write worked: leave edit mode. Excel has the keyboard, and the cell to show comes next.</summary>
@@ -692,6 +773,7 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing)
             return;
         IsEditing = false;
+        _settle.Stop();
         _committing = false;
         _pointed = null;
         _refocusWhenMouseUp = false;
@@ -1013,8 +1095,8 @@ internal sealed class FormulaBarOverlay : Window
             extra += panel.DesiredSize.Height;
         }
 
-        var lines = IsEditing ? VisibleLineCount(lineHeight) : 1;
-        return OverlayGeometry.ContentHeight(lines, lineHeight, extra);
+        _rowsShown = IsEditing ? VisibleRowCount() : 1;
+        return OverlayGeometry.ContentHeight(_rowsShown, lineHeight, extra);
     }
 
     /// <summary>Room for the longest line, the line numbers and the buttons, in DIPs.</summary>
@@ -1024,14 +1106,11 @@ internal sealed class FormulaBarOverlay : Window
         return Math.Max(MinCellEditDips, (longest + 4) * Editor.TextArea.TextView.WideSpaceWidth + 90);
     }
 
-    /// <summary>The document's lines less those hidden in folded sections.</summary>
-    private int VisibleLineCount(double lineHeight)
+    /// <summary>The rows the text takes: its lines, a wrapped one as many as it fills, less those folded away.</summary>
+    private int VisibleRowCount()
     {
-        var count = Editor.Document.LineCount;
-        var height = Editor.TextArea.TextView.DocumentHeight;
-        if (height > 0 && lineHeight > 0)
-            count = Math.Min(count, Math.Max(1, (int)Math.Ceiling(height / lineHeight - 0.01)));
-        return count;
+        var view = Editor.TextArea.TextView;
+        return OverlayGeometry.Rows(Editor.Document.LineCount, view.DocumentHeight, view.DefaultLineHeight, Editor.WordWrap);
     }
 
     private void ShowOverlay()

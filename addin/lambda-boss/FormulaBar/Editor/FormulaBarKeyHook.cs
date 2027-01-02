@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -175,6 +176,7 @@ internal static class FormulaBarKeyHook
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
+        using var quiet = QuietWaits.Begin();
         try
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).

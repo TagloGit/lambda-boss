@@ -1,5 +1,6 @@
 using LambdaBoss.FormulaBar.Assist;
 using LambdaBoss.FormulaBar.Commands;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Text;
 using Xunit;
 
@@ -170,10 +171,10 @@ public class FormulaBarTypingTests
         Assert.Equal("=Sales[Amount|", Accepted("=Sales[Am|", "Amount", brackets: false));
     }
 
-    private static bool Enter(string marked, string selected, bool moved = false, AssistCatalog? catalog = null)
+    private static bool Enter(string marked, string selected, bool moved = false, AssistCatalog? catalog = null, string option = "tab-enter")
     {
         var items = Items(marked, catalog);
-        return CompletionSource.EnterAccepts(Spot(marked, catalog)!, items, items.First(i => i.Text == selected), moved);
+        return CompletionSource.EnterAccepts(option, Spot(marked, catalog)!, items, items.First(i => i.Text == selected), moved);
     }
 
     private static AssistCatalog WithName(string name)
@@ -192,7 +193,7 @@ public class FormulaBarTypingTests
         Assert.True(Enter("=XLOOKUP(a,b,c,,|", "-1", moved: true));
     }
 
-    [Theory] // whatever is selected, also picked with the arrows
+    [Theory]
     [InlineData("=XLOOKUP(a,b,c)*x|", "XLOOKUP")]
     [InlineData("=SUM(xt|", "xt")]
     [InlineData("=LET(x1y, 5, t, 2, t|", "TEXT")]
@@ -201,12 +202,42 @@ public class FormulaBarTypingTests
     public void Enter_NeverChangesAWordThatMeansSomething(string marked, string selected)
     {
         Assert.False(Enter(marked, selected, moved: false, WithName("x")));
-        Assert.False(Enter(marked, selected, moved: true, WithName("x")));
+    }
+
+    [Fact]
+    public void Enter_TakesAnArrowPick_AlsoOverAFinishedWord()
+    {
+        Assert.True(Enter("=WEEKDAY(A1,1|", "11", moved: true));
+        Assert.False(Enter("=WEEKDAY(A1,1|", "1"));
+        Assert.True(Enter("=LET(a1, 5, a12, 2, a1|", "a12", moved: true));
+    }
+
+    [Fact]
+    public void Enter_InStandard_TakesOnlyAnArrowPick()
+    {
+        Assert.Equal("tab-pick", FormulaBarOptions.Accept.Standard);
+        Assert.Equal("tab", FormulaBarOptions.Accept.Minimal);
+        Assert.True(Enter("=WEEKDAY(A1,1|", "11", moved: true, option: "tab-pick"));
+        Assert.False(Enter("=ROU|", "ROUND", option: "tab-pick"));
+        Assert.False(Enter("=WEEKDAY(A1,1|", "11", moved: true, option: "tab"));
+    }
+
+    [Fact]
+    public void List_APickThatHasLeftTheListIsGone()
+    {
+        // =A, Down to ABS, then 1: only a1b is left.
+        var abs = Items("=LET(a1b,1,A|").First(i => i.Text == "ABS");
+        Assert.Equal(-1, CompletionPopup.IndexOf(Items("=LET(a1b,1,A1|"), abs));
+        Assert.True(CompletionPopup.IndexOf(Items("=LET(a1b,1,AB|"), abs) >= 0);
     }
 
     [Fact]
     public void List_OneLetterNameOfYourOwnComesFirst() =>
         Assert.Equal("x", Items("=XLOOKUP(a,b,c)*x|", WithName("x"))[0].Text);
+
+    [Fact]
+    public void List_RandComesBeforeRank() =>
+        Assert.Equal("RAND", Items("=EXPON.DIST(1,RAN|")[0].Text);
 
     [Fact]
     public void List_TheWordBeingTypedIsntAUseOfIt()
@@ -234,6 +265,7 @@ public class FormulaBarTypingTests
     [InlineData("=CEILING.M|ATH(1)", "CEILING.MATH", "=CEILING.MATH(|1)")]
     [InlineData("=BYROW(r,LEN|", "LEN", "=BYROW(r,LEN|")]
     [InlineData("=BYROW(r,LAM|", "LAMBDA", "=BYROW(r,LAMBDA(|)")]
+    [InlineData("=EXPON.DIST(1,RAN|", "RAND", "=EXPON.DIST(1,RAND(|)")]
     [InlineData("=REDUCE(0,r,SU|)", "SUM", "=REDUCE(0,r,SUM|)")]
     public void Accept_LeavesTheNextLinkAndAFunctionGivenByName(string marked, string item, string expected)
     {

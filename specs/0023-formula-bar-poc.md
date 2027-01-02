@@ -134,7 +134,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Ctrl+Space | open the list (also with it closed) |
 | List open | Up, Down, PgUp, PgDn | move |
 | List open | Tab | insert the selected item |
-| List open | Enter | close the list and commit what's typed; with `accept` on `tab-enter`, finish a half-typed word or insert an item picked with the arrows |
+| List open | Enter | close the list and commit what's typed; with `accept` on `tab-pick` (Standard) or `tab-enter`, insert an item picked with the arrows; on `tab-enter` also finish a half-typed word |
 | List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
@@ -284,6 +284,16 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   formula's own names, then what the formula and the workbook use, then everyday functions.
 - **Tables:** inside `[ ]` the columns, `@`, `#Headers` and so on. Arguments with fixed values
   (match_mode, GROUPBY's function) list them with their meanings (`Assist/ArgumentValues.cs`).
+- **Long lines wrap** (`wrap`, on in every preset); Up, Down, Home and End go by rows, and the docked
+  bar grows with them. A line over 400 characters is drawn by `Editor/LongLineText.cs`, one run per
+  colour: the editor's own way took over 100 ms a key at 5,000 characters.
+- **The names are read after typing starts:** 60 ms after the editor has the keyboard
+  (`EditSettled`), in slices of 8 ms (`Assist/WorkbookNames.cs`), at once if Enter waits for them.
+  Sheets and tables come with them; formulas follow, a block of rows at a time, for 40 ms in all.
+  While Excel's thread is busy it can't pass on keys it still holds. This makes a changed key order
+  rarer; `KeyGate` is what has to rule it out.
+- **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
+  the bar's own code is compiled on a background thread (`Precompile.cs`).
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 
