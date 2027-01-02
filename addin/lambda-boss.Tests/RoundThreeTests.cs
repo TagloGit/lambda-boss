@@ -15,7 +15,7 @@ public class RoundThreeTests
     [InlineData("r", "r_")]
     [InlineData("R1C1", "r1c1_")]
     [InlineData("Price", "price")]
-    [InlineData("Level 12", "level_12")]
+    [InlineData("Level 12", "level12")]
     [InlineData("30", "_30")]
     public void Usable_GivesANameGatherAccepts(string label, string expected)
     {

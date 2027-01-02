@@ -46,6 +46,8 @@ internal static class GatherNameValidator
             if (string.IsNullOrWhiteSpace(name))
                 return "Give every variable a name before saving";
             var why = ExcelNameValidator.Validate(name).Error?.TrimEnd('.') ?? $"'{name}' can't be a variable's name";
+            if (why.IndexOf(name!, StringComparison.Ordinal) < 0)
+                why = $"'{name}': {char.ToLowerInvariant(why[0])}{why.Substring(1)}";
             var other = LetNameSanitizer.Usable(name);
             return IsCanonical(other) ? $"{why}. Try {other}." : why + ".";
         }
