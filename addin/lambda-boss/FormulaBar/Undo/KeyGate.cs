@@ -451,9 +451,28 @@ internal static class KeyGate
         return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
     }
 
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
+
+    /// <summary>Test build only: the time Windows gives in the hook, and now, for each thread; never which key.</summary>
+    private static void LogTimes(int code, IntPtr lParam)
+    {
+        var up = (lParam.ToInt64() & 0x80000000L) != 0;
+        var ours = ScanOf(lParam) is BatchScan or LetGoScan || IsPlayBackScan(ScanOf(lParam));
+        LogTimes(code, (up ? "key up" : "key down") + (ours ? " of ours" : ""));
+    }
+
+    private static int _timesLogged;
+
+    /// <summary>For the mouse hook too.</summary>
+    public static void LogTimes(int code, string what) =>
+        Log($"FormulaBar/hook times {Interlocked.Increment(ref _timesLogged)}: {(FormulaBarNative.GetCurrentThreadId() == _excelThread ? "Excel's" : "editor's")} thread, {what}, "
+            + $"{(code == 0 ? "taken" : code == 3 ? "looked at" : "code " + code)}, time {GetMessageTime()}, now {Environment.TickCount}, keeping {!Keeper.IsIdle}");
+
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
         using var quiet = QuietWaits.Begin();
+        LogTimes(code, lParam);
         try
         {
             if (code == 0)

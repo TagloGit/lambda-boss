@@ -87,6 +87,8 @@ internal static class FormulaBarMouseHook
         using var quiet = QuietWaits.Begin();
         try
         {
+            if (wParam.ToInt64() is WmLButtonDown)
+                KeyGate.LogTimes(code, "click");
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
                 KeyGate.NoteClick();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmNcLButtonDown or WmNcLButtonUp)
