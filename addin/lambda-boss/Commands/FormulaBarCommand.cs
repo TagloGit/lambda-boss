@@ -106,9 +106,12 @@ internal static partial class FormulaBarCommand
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             _namesWarmed = false;
+            _warmUp = null;
             Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(FormulaBarTheme), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
                 typeof(FormulaBar.Assist.FormulaBarAssist), typeof(FormulaBar.Assist.WorkbookNames), typeof(FormulaBar.Commands.FormulaBarTextCommands),
-                typeof(FormulaBarResults), typeof(FormulaBarDebugger));
+                typeof(FormulaBarResults), typeof(FormulaBarDebugger),
+                typeof(ExcelEditCommit), typeof(EditCommit), typeof(ClipboardKeeper), typeof(CommitRoute), typeof(CommitCheck), typeof(CommitTimes),
+                typeof(DialogText), typeof(DirectUndo), typeof(GateKeeper), typeof(EnterSteps), typeof(FormulaBarKeyHook), typeof(FormulaBarNative));
 
             var xlMain = new IntPtr(_app.Hwnd);
             ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
@@ -180,6 +183,7 @@ internal static partial class FormulaBarCommand
         _started = false;
         FormulaBarOptions.Changed -= OnOptionsChanged;
         StopReadTimer();
+        StopWarmUp();
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
         ExcelEditCommit.Abandon();
@@ -574,6 +578,10 @@ internal static partial class FormulaBarCommand
             {
                 Logger.Info($"FormulaBar: reading ahead failed ({ex.Message})");
             }
+            finally
+            {
+                StartWarmUp();
+            }
         });
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
@@ -762,6 +770,7 @@ internal static partial class FormulaBarCommand
     /// <summary>Runs a step of a commit, and tells the overlay and the key gate how it came out. Excel's thread.</summary>
     private static void EndCommit(Func<CommitEnd> step)
     {
+        string? how = null;
         var own = _ownSelection;
         _ownSelection = true;
         try
@@ -782,12 +791,15 @@ internal static partial class FormulaBarCommand
                 case CommitEnd.Written written:
                     AfterCommit(written.Window, written.Request);
                     written.Last?.Invoke();
+                    how = "written, and the next cell shown,";
                     break;
                 case CommitEnd.Refused refused:
                     Refuse(refused.Message);
+                    how = "refused";
                     break;
                 case CommitEnd.ExcelCloses:
                     KeyGate.Drop("Excel is closing");
+                    how = "given up";
                     break;
             }
         }
@@ -798,6 +810,8 @@ internal static partial class FormulaBarCommand
         finally
         {
             _ownSelection = own;
+            if (how is not null && CommitTimes.Current.End(how) is { } times)
+                KeyGate.Log($"FormulaBar: commit {times}{(_warmUp is { IsFinished: false } some ? $"; only {some.Done} of {some.Count} steps warmed up" : "")}");
         }
     }
 
@@ -805,40 +819,44 @@ internal static partial class FormulaBarCommand
     /// <param name="again">The selection had moved before Excel's edit opened: the second try.</param>
     private static CommitEnd Commit(CommitRequest request, bool again)
     {
+        CommitTimes.Current.Step("Excel's turn");
         var source = request.Source;
         if (_wrongCell == source)
             return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
 
-        var cell = Resolve(source);
+        // As objects, not dynamic: a call with a dynamic argument is itself worked out at its first use.
+        object? cell = Resolve(source);
         if (cell is null)
             return new CommitEnd.Refused($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
 
-        object cellObject = cell;
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        object app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
         var fills = request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
+        CommitTimes.Current.Step("cell found");
         if (OtherWorkbookInFront(cell) is { } own)
         {
             // Selecting the cell would pull the user back.
             if (fills && _editSelection is { } noted && noted.Source == source)
-                request = request with { Fill = cell.Worksheet.Range[noted.Address] };
+                request = request with { Fill = ((dynamic)cell).Worksheet.Range[noted.Address] };
             return WriteInstead(request, own, "another workbook is in front", tell: true);
         }
 
         SelectIfMoved(cell, source);
         if (fills)
-            request = request with { Fill = app.ActiveWindow.RangeSelection };
+            request = request with { Fill = ((dynamic)app).ActiveWindow.RangeSelection };
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
-        if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
+        if (IsLocked(cell))
         {
             return request.Unchanged
-                ? WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving")
+                ? WriteInstead(request, WindowOf(app), "a locked cell, not changed: only moving")
                 : new CommitEnd.Refused($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard.");
         }
 
-        var window = new IntPtr((int)app.Hwnd);
+        var window = WindowOf(app);
+        CommitTimes.Current.Step("window and selection checked");
         string before = CellText(cell);
         var why = CommitRoute.WhyDirect(request.Text, FormulaBarOptions.Get(FormulaBarOptions.Commit), LocaleOf(app),
-            cell.NumberFormat as string ?? "");
+            FormatOf(cell));
+        CommitTimes.Current.Step("cell read");
         if (why is null)
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
@@ -847,7 +865,7 @@ internal static partial class FormulaBarCommand
                 {
                     try
                     {
-                        return CellText((dynamic)cellObject);
+                        return CellText(cell);
                     }
                     catch (COMException ex) when (ex.HResult == unchecked((int)0x800A01A8))
                     {
@@ -886,6 +904,12 @@ internal static partial class FormulaBarCommand
         return WriteInstead(request, window, why);
     }
 
+    private static bool IsLocked(dynamic cell) => (bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit;
+
+    private static IntPtr WindowOf(dynamic app) => new((int)app.Hwnd);
+
+    private static string FormatOf(dynamic cell) => cell.NumberFormat as string ?? "";
+
     /// <summary>The window of the cell's workbook, when another workbook's is in front; else null.</summary>
     private static IntPtr? OtherWorkbookInFront(dynamic cell)
     {
@@ -922,6 +946,7 @@ internal static partial class FormulaBarCommand
             try
             {
                 undo = WriteDirectly(cell, request);
+                CommitTimes.Current.Step("written directly");
             }
             catch (COMException ex)
             {
@@ -1178,18 +1203,7 @@ internal static partial class FormulaBarCommand
         try
         {
             dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-            bool excelMoves = true;
-            int direction = XlDown;
-            try
-            {
-                excelMoves = (bool)app.MoveAfterReturn;
-                direction = (int)app.MoveAfterReturnDirection;
-            }
-            catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
-            {
-                // Can't read Excel's option: down, as its default.
-            }
-
+            var (excelMoves, direction) = EnterOption((object)app);
             var (dr, dc) = EnterStep(finish, excelMoves, direction);
             if (dr == 0 && dc == 0)
                 return;
@@ -1239,6 +1253,19 @@ internal static partial class FormulaBarCommand
         {
             for (var i = fetched.Count - 1; i >= 0; i--)
                 HiddenSheetEvaluator.Release(fetched[i]);
+        }
+    }
+
+    /// <summary>Whether and where Excel's Enter moves; down, its default, when it doesn't say.</summary>
+    private static (bool Moves, int Direction) EnterOption(dynamic app)
+    {
+        try
+        {
+            return ((bool)app.MoveAfterReturn, (int)app.MoveAfterReturnDirection);
+        }
+        catch (Exception ex) when (ex is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        {
+            return (true, XlDown);
         }
     }
 
@@ -1468,18 +1495,9 @@ internal static partial class FormulaBarCommand
 
     private static void SelectIfMoved(dynamic cell, SourceCell source)
     {
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        dynamic active = app.ActiveCell;
         var selected = _editSelection is { } noted && noted.Source == source ? noted.Address : null;
-        if (active != null)
-        {
-            dynamic ws = active.Worksheet;
-            if ((string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
-                                                         && (string)active.Address(false, false) == source.Address
-                                                         && (selected is null || SelectionAddress() == selected)
-                                                         && CellsSelected())
-                return;
-        }
+        if (IsSelected(source, selected))
+            return;
 
         dynamic sheet = cell.Worksheet;
         sheet.Parent.Activate();
@@ -1492,6 +1510,20 @@ internal static partial class FormulaBarCommand
 
         sheet.Range[selected].Select();
         cell.Activate();
+    }
+
+    /// <summary>The cell is active, with these cells (null: any) selected around it. Only reads.</summary>
+    private static bool IsSelected(SourceCell source, string? selected)
+    {
+        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        dynamic active = app.ActiveCell;
+        if (active == null)
+            return false;
+        dynamic ws = active.Worksheet;
+        return (string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
+                                                         && (string)active.Address(false, false) == source.Address
+                                                         && (selected is null || SelectionAddress() == selected)
+                                                         && CellsSelected();
     }
 
     /// <summary>Cells are selected, not a shape or a chart (which would take the keys).</summary>

@@ -254,6 +254,9 @@ internal static class KeyGate
     /// <summary>A key waits for this thread to take it.</summary>
     private static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
+    /// <summary>A key or a click waits for this thread to take it.</summary>
+    public static bool IsInputWaiting => GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0;
+
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
     ///     or another program in front. Any thread.
@@ -616,7 +619,7 @@ internal static class KeyGate
         }
 
         NoteFront();
-        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+        if (IsInputWaiting)
             return;
         if (onExcel)
             _excelFree = Environment.TickCount;

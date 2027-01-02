@@ -902,12 +902,19 @@ internal sealed class FormulaBarOverlay : Window
     public void RetryCommit()
     {
         if (IsEditing)
-            Commit(_finish);
+            Commit(_finish, waited: true);
     }
 
-    private void Commit(FinishKey finish)
+    /// <param name="waited">The key came earlier, and its time counts from then.</param>
+    private void Commit(FinishKey finish, bool waited = false)
     {
-        if (_committing || Source is null || Pointing?.KeepsWaiting(finish) == true)
+        if (_committing || Source is null)
+            return;
+        if (waited)
+            Undo.CommitTimes.Current.Step("waited");
+        else
+            Undo.CommitTimes.Current.Start();
+        if (Pointing?.KeepsWaiting(finish) == true)
             return;
         _finish = finish;
         CommitStarting?.Invoke(this, EventArgs.Empty);
@@ -927,11 +934,12 @@ internal sealed class FormulaBarOverlay : Window
         KeyGate.Hold();
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
+        Undo.CommitTimes.Current.Step("text checked");
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
     }
 
     /// <summary>The reference an Enter waited for is in: commit now.</summary>
-    internal void FinishWaitingCommit(FinishKey finish) => Commit(finish);
+    internal void FinishWaitingCommit(FinishKey finish) => Commit(finish, waited: true);
 
     private void Cancel()
     {

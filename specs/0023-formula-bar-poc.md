@@ -385,7 +385,13 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   While Excel's thread is busy it can't pass on keys it still holds. This makes a changed key order
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
-  the bar's own code is compiled on a background thread (`Precompile.cs`).
+  the bar's own code is compiled on a background thread (`Precompile.cs`). Then the first commit's reads
+  from Excel are done once ahead (`FormulaBarCommand.WarmUp.cs`), one small step per turn, only while
+  Excel is in front with no edit, no dialog, and no key or mouse for 300 ms. They go through the
+  commit's own methods, because .NET works out each `dynamic` call separately, and they only read.
+  Not warmed, since it would touch something: the clipboard, Excel's own edit, and our undo's offer.
+- **Time of a commit:** one log line per commit, each step from the finishing key on (`Undo/CommitTimes.cs`).
+  "Excel says changed" is the value going in.
 - **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
   its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.
 - **Protected View:** the bar stays away, and an edit under way waits for its own window.

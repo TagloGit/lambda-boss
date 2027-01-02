@@ -105,7 +105,12 @@ internal static class ExcelEditCommit
     public static bool IsRunning => _job is not null;
 
     /// <summary>Excel says a cell on the sheet changed: the formula is in.</summary>
-    public static void NoteChange() => _changed = true;
+    public static void NoteChange()
+    {
+        if (!_changed)
+            CommitTimes.Current.Step("Excel says changed");
+        _changed = true;
+    }
 
     /// <summary>
     ///     Asked as Excel takes the F2, and only then. A click on a sheet tab, or a macro, can have moved the
@@ -119,7 +124,9 @@ internal static class ExcelEditCommit
         if (!FormulaBarKeyHook.IsExcelReady())
             return _f2Again; // the first one has opened the edit after all: this one only switches its mode
         var clock = Stopwatch.StartNew();
+        CommitTimes.Current.Step("F2 taken");
         var onCell = job.IsOnCell();
+        CommitTimes.Current.Step("cell checked");
         _cellMs = clock.Elapsed.TotalMilliseconds;
         if (!onCell)
             KeyGate.Log($"FormulaBar: not on the formula's cell as Excel takes F2: kept from it (looked in {_cellMs:0.0} ms)");
@@ -154,6 +161,7 @@ internal static class ExcelEditCommit
         {
             clipboard = new ClipboardKeeper();
             clipboard.Borrow(job.Text); // busy: there is time until Excel's edit is open
+            CommitTimes.Current.Step("clipboard");
         }
 
         if (!FocusGrid(job.ExcelWindow))
@@ -170,6 +178,7 @@ internal static class ExcelEditCommit
             return false;
         }
 
+        CommitTimes.Current.Step("F2 sent");
         _job = job;
         _clipboard = clipboard;
         _content = content;
@@ -362,6 +371,7 @@ internal static class ExcelEditCommit
                 }
 
                 _opening = false;
+                CommitTimes.Current.Step("edit open");
                 _notDelivered = 0;
                 KeyGate.HoldOn(); // after a long wait for Alt it may have opened
                 if (_content == CommitKeys.Content.Unchanged)
@@ -484,6 +494,7 @@ internal static class ExcelEditCommit
         if (KeyGate.SendBatch(keys(Down(modifiers)), modifiers, job.ExcelWindow))
         {
             _filling = !entering;
+            CommitTimes.Current.Step(!entering ? "paste sent" : _opening ? "F2 sent again" : "finishing key sent");
             return;
         }
 
@@ -524,12 +535,14 @@ internal static class ExcelEditCommit
     private static void End(bool written)
     {
         StopTimer();
+        CommitTimes.Current.Step("outcome seen");
         var job = _job;
         _job = null;
         _clipboard?.Restore();
         _clipboard = null;
         if (job is null)
             return;
+        CommitTimes.Current.Step("clipboard given back");
         if (_backTo != IntPtr.Zero && FormulaBarNative.GetForegroundWindow() == job.ExcelWindow)
             FormulaBarNative.SetForegroundWindow(_backTo);
         Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : _away && !_isAnswered ? "interrupted" : "refused")} in {_clock.ElapsedMilliseconds} ms "
