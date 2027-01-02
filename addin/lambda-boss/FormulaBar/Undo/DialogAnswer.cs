@@ -26,10 +26,11 @@ internal static class DialogAnswer
     ///     Excel refuses a formula while its own edit is still open. A save question, a macro's message or
     ///     an add-in's dialog comes when it isn't.
     /// </summary>
+    /// <param name="excels">One of Excel's own message boxes, and not one that only warns.</param>
     /// <param name="editOpen">Excel says it is still editing the cell.</param>
     /// <param name="enterSent">The edit was filled, and Enter sent.</param>
     /// <param name="announced">Since the commit began Excel has said that it closes or saves a workbook.</param>
-    public static bool IsRefusal(bool editOpen, bool enterSent, bool announced) => editOpen && enterSent && !announced;
+    public static bool IsRefusal(bool excels, bool editOpen, bool enterSent, bool announced) => excels && editOpen && enterSent && !announced;
 
     /// <summary>What to do next about a refusal.</summary>
     /// <param name="tries">How often this was asked for the dialog before.</param>

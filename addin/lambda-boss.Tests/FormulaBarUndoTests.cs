@@ -165,12 +165,12 @@ public class DialogAnswerTests
 
     /// <summary>What a dialog gets, in order, until it's closed or left to the user.</summary>
     private static List<DialogAnswer.Act> Sent(bool editOpen, int? buttons, bool enterSent = true, bool announced = false,
-        bool pressWorks = true, bool escCloses = true)
+        bool pressWorks = true, bool escCloses = true, bool excels = true)
     {
         var sent = new List<DialogAnswer.Act>();
         for (var tries = 0; tries < 50; tries++)
         {
-            if (!DialogAnswer.IsRefusal(editOpen, enterSent, announced))
+            if (!DialogAnswer.IsRefusal(excels, editOpen, enterSent, announced))
                 return sent;
             switch (DialogAnswer.Next(tries, sent.Count(a => a == Esc), sent.Contains(DialogAnswer.Act.No), buttons))
             {
@@ -208,6 +208,7 @@ public class DialogAnswerTests
         foreach (var buttons in new int?[] { null, 1, 2, 3 })
         {
             Assert.Empty(Sent(editOpen: false, buttons: buttons, pressWorks: pressWorks, escCloses: false));
+            Assert.Empty(Sent(editOpen: true, buttons: buttons, excels: false, pressWorks: pressWorks, escCloses: false));
             Assert.Empty(Sent(editOpen: true, buttons: buttons, enterSent: false, pressWorks: pressWorks, escCloses: false));
         }
     }

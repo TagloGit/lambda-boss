@@ -90,6 +90,10 @@ internal static class ExcelEditCommit
     /// <summary>A dialog that is the user's is up, or was until just now.</summary>
     private static bool _isLeft;
 
+    /// <summary>A dialog that isn't ours to close is up: keys pressed now are the user's answer to it. Excel's thread.</summary>
+    public static bool IsTheirDialogUp => _isLeft && _job is { } job && IsWindow(job.ExcelWindow) && !IsWindowEnabled(job.ExcelWindow);
+
+    private static IntPtr _dialog; // the last one seen; what follows is about it
     private static int _dialogTries;
     private static bool _saidNo;
 
@@ -146,7 +150,7 @@ internal static class ExcelEditCommit
     ///     fine: with another program in front, Excel's keys still go where they went. Only Windows is asked.
     /// </summary>
     public static bool HasKeyboard() =>
-        _job is { } job && FormulaBarNative.TopLevelOf(FormulaBarNative.GetFocus()) is var top && (top == IntPtr.Zero || top == job.ExcelWindow);
+        _job is { } job && IsWindowEnabled(job.ExcelWindow) && FormulaBarNative.TopLevelOf(FormulaBarNative.GetFocus()) is var top && (top == IntPtr.Zero || top == job.ExcelWindow);
 
     private static bool IsOtherWorkbook(IntPtr front, EditCommit job) =>
         KeyGate.IsOurs(front) && FormulaBarNative.RootOwnerOf(front) != job.ExcelWindow
@@ -191,6 +195,7 @@ internal static class ExcelEditCommit
         _opening = true;
         _ticks = _quietTicks = _escapes = _notDelivered = _sentAgain = _dialogTries = 0;
         _announced = _isLeft = _saidNo = false;
+        _dialog = IntPtr.Zero;
         _changed = _refused = _away = _isAnswered = _filling = _fillWaits = _wasInEdit = false;
         _editBefore = null;
         _verdict = CommitCheck.Verdict.Done;
@@ -437,19 +442,29 @@ internal static class ExcelEditCommit
     {
         var dialog = Dialog(job.ExcelWindow);
         var mode = ReadEdit().Mode;
-        if (!DialogAnswer.IsRefusal(mode != 0, !_opening && !_filling, _announced))
+        var isNew = dialog != _dialog;
+        if (isNew)
+        {
+            // Esc that closed the one before says nothing about this one.
+            _dialog = dialog;
+            _escapes = _dialogTries = _quietTicks = 0;
+            _saidNo = false;
+        }
+
+        var text = isNew || _reason is null ? DialogText.Of(dialog) : _reason;
+        // Excel draws its own message boxes; a macro's or an add-in's, and the one to pick a file, are of other classes.
+        var isExcels = FormulaBarNative.ClassOf(dialog) == "NUIDialog";
+        var isWarning = text?.IndexOf("circular reference", StringComparison.OrdinalIgnoreCase) >= 0; // to be read: the formula goes in
+        if (!DialogAnswer.IsRefusal(isExcels && !isWarning, mode != 0, !_opening && !_filling, _announced))
         {
             LeaveDialog(dialog, mode);
             return;
         }
 
-        if (_reason is null || !_refused)
-        {
-            _reason = DialogText.Of(dialog);
-            if (!_refused)
-                Logger.Info($"FormulaBar: Excel answered with a dialog ({FormulaBarNative.ClassOf(dialog)}, edit mode {mode}): {_reason}");
-            _refused = _isAnswered = true;
-        }
+        _reason ??= text;
+        if (isNew)
+            Logger.Info($"FormulaBar: Excel answered with a dialog ({FormulaBarNative.ClassOf(dialog)}, edit mode {mode}): {text}");
+        _refused = _isAnswered = true;
 
         if (_quietTicks++ % 5 != 0)
             return; // give the last Esc time
@@ -478,12 +493,23 @@ internal static class ExcelEditCommit
                     + $"{(_announced ? ", Excel closes or saves" : "")}): left to the user");
         _isLeft = _isAnswered = true;
         _clipboard?.Restore();
+        KeyGate.NoteTheirDialog();
         KeyGate.Drop("a dialog came up");
     }
 
     /// <summary>Once the user has answered: the cell tells whether the formula is in. If not, the overlay keeps it.</summary>
     private static void AfterTheirDialog(EditCommit job)
     {
+        if (!IsWindow(job.ExcelWindow))
+        {
+            // Closed by that answer. Excel had said the cell changed: then it went with the workbook.
+            var wasIn = _changed && !_opening && !_filling;
+            if (!wasIn)
+                _notIn = "its window was closed";
+            End(wasIn);
+            return;
+        }
+
         if (!IsWindowEnabled(job.ExcelWindow))
             return;
         _ticks++;
@@ -668,6 +694,9 @@ internal static class ExcelEditCommit
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowEnabled(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool EnumThreadWindows(uint thread, EnumProc proc, IntPtr param);
