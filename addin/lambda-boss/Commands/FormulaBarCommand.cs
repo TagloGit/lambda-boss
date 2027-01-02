@@ -106,7 +106,7 @@ internal static partial class FormulaBarCommand
             KeyGate.OnOverlay = takeKeyboard => Post(o =>
             {
                 if (takeKeyboard)
-                    o.FinishPointing();
+                    o.TakeKeyboardBack();
                 KeyGate.LookSoon();
             });
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks

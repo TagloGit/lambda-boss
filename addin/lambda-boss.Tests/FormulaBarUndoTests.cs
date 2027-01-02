@@ -274,6 +274,7 @@ public class CloseHoldTests
     [InlineData(100, false, true)] // a double click
     [InlineData(600, false, false)]
     [InlineData(600, true, true)] // Alt+F4 held down
+    [InlineData(6000, true, false)]
     [InlineData(600000, false, false)]
     public void StillEditing_ClosingAgainGivesItUp(int later, bool isRepeat, bool held)
     {

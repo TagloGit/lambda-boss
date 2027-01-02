@@ -244,8 +244,10 @@ public class KeyGateRandomTests
     }
 
     /// <summary>The release never comes, whatever the reason: the user is told, and the keyboard is theirs.</summary>
-    [Fact]
-    public void KeysThatNothingTakes_AreGivenUpAfterFiveSeconds()
+    [Theory]
+    [InlineData(false, 49)]
+    [InlineData(true, 200)] // one more, as it starts to hang: the editor's thread hangs
+    public void KeysThatNothingTakes_AreGivenUp(bool hung, int ticks)
     {
         var world = new StillWorld();
         var gate = new GateKeeper(world);
@@ -253,14 +255,14 @@ public class KeyGateRandomTests
         gate.Takes(new KeyStroke('A', false), ours: false);
         world.Front = FrontWindow.Other;
         for (var i = 0; i < 200; i++)
-            gate.LookForStall(busy: false); // the user is away
+            gate.LookForStall(busy: false, hung: false); // the user is away
         world.Front = FrontWindow.Ours;
         for (var i = 0; i < 200; i++)
-            gate.LookForStall(busy: true);
-        for (var i = 0; i < 49; i++)
-            gate.LookForStall(busy: false);
+            gate.LookForStall(busy: true, hung: false);
+        for (var i = 0; i < ticks; i++)
+            gate.LookForStall(busy: false, hung);
         Assert.Equal((0, false), (world.LostKeys, gate.IsIdle));
-        gate.LookForStall(busy: false);
+        gate.LookForStall(busy: false, hung);
         Assert.Equal((1, true), (world.LostKeys, gate.IsIdle));
     }
 
@@ -1726,7 +1728,7 @@ public class KeyGateRandomTests
             else if (Now - _stallAt >= 100)
             {
                 _stallAt = Now;
-                _gate.LookForStall(_committing || Now - _overlayRan > 500);
+                _gate.LookForStall(_committing, hung: Now - _overlayRan > 500);
             }
 
             if (_queues[_running].Count == 0 && !(_running == Who.Overlay && _inHand is not null))

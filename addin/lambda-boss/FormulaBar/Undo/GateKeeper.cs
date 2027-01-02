@@ -568,7 +568,8 @@ internal sealed class GateKeeper
     }
 
     private const int StallTicks = 50;
-    private (int Hold, int Sends) _stallMark;
+    private const int HungTicks = 200;
+    private (int Hold, int Sends, bool Hung) _stallMark;
     private int _sends;
     private int _stalls;
 
@@ -580,21 +581,22 @@ internal sealed class GateKeeper
     ///     up, with the message. Not counted: another program in front, a click's turn and a held Alt, which have
     ///     limits of their own, and <paramref name="busy" />.
     /// </summary>
-    /// <param name="busy">A commit runs, a dialog is the user's to answer, or the overlay's thread doesn't come round (a slow first edit).</param>
-    public void LookForStall(bool busy)
+    /// <param name="busy">A commit is on its way, or a dialog is the user's to answer.</param>
+    /// <param name="hung">The overlay's thread doesn't come round. A slow first edit takes 8 s at times, so this gets 20 s.</param>
+    public void LookForStall(bool busy, bool hung)
     {
-        if (IsIdle || busy || _turn != 0 || _world.Front != FrontWindow.Ours || IsSwitching || _stallMark != (HoldNumber, _sends))
+        if (IsIdle || busy || _turn != 0 || _world.Front != FrontWindow.Ours || IsSwitching || _stallMark != (HoldNumber, _sends, hung))
         {
-            _stallMark = (HoldNumber, _sends);
+            _stallMark = (HoldNumber, _sends, hung);
             _stalls = 0;
             return;
         }
 
-        if (++_stalls < StallTicks)
+        if (++_stalls < (hung ? HungTicks : StallTicks))
             return;
         _stalls = 0;
-        _world.Log($"FormulaBar: keys kept for 5 s: {State}");
-        GiveUp(Stalled);
+        _world.Log(hung ? $"FormulaBar: the editor's thread hangs, keys kept for 20 s: {State}" : $"FormulaBar: keys kept for 5 s: {State}");
+        GiveUp(hung ? "the editor's thread hangs" : Stalled);
     }
 
     /// <summary>A release that had to wait looks again.</summary>

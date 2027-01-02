@@ -43,7 +43,8 @@ internal sealed class CloseHold
             return false;
         if (_toldOfEdit is not { } told || unchecked(typedAt - told) > 0)
             _toldOfEdit = told = now;
-        return isRepeat || unchecked(now - told) < SeenMs;
+        // A macro that closes again and again never lets Excel hear of the key's release.
+        return unchecked(now - told) < (isRepeat ? LongestMs : SeenMs);
     }
 
     /// <summary>Another edit begins: nobody has been told about that one.</summary>

@@ -272,6 +272,23 @@ internal static class KeyGate
         return window != IntPtr.Zero && process == OwnProcess;
     }
 
+    /// <summary>The overlay or a workbook's window is in front, with no dialog, and a key goes to the cells or the overlay. Any thread.</summary>
+    public static bool IsInCells
+    {
+        get
+        {
+            var front = FormulaBarNative.GetForegroundWindow();
+            if (front == FormulaBarOverlay.HandleAnyThread)
+                return true;
+            if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
+                return false;
+            // The grid, the edit in the cell and the one in the formula bar: EXCEL7, EXCEL6, EXCEL<. Not the Name Box or a pane.
+            var focus = FormulaBarNative.FocusOf(_excelThread);
+            return focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is var name
+                && (name.StartsWith("EXCEL", StringComparison.Ordinal) || name.StartsWith("XL", StringComparison.Ordinal));
+        }
+    }
+
     /// <summary>The batch's keys have all reached Excel.</summary>
     public static bool BatchDelivered => Keeper.BatchDelivered;
 
@@ -572,21 +589,7 @@ internal static class KeyGate
             FormulaBarNative.GetForegroundWindow() is var front && front == IntPtr.Zero ? FrontWindow.None
             : IsOurs(front) ? FrontWindow.Ours : FrontWindow.Other;
 
-        public bool IsInCells
-        {
-            get
-            {
-                var front = FormulaBarNative.GetForegroundWindow();
-                if (front == FormulaBarOverlay.HandleAnyThread)
-                    return true;
-                if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
-                    return false;
-                // The grid, the edit in the cell and the one in the formula bar: EXCEL7, EXCEL6, EXCEL<. Not the Name Box or a pane.
-                var focus = FormulaBarNative.FocusOf(_excelThread);
-                return focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is var name
-                    && (name.StartsWith("EXCEL", StringComparison.Ordinal) || name.StartsWith("XL", StringComparison.Ordinal));
-            }
-        }
+        public bool IsInCells => KeyGate.IsInCells;
 
         public int ExcelRunsSince => Environment.TickCount - _excelRan > ExcelGapMs ? Environment.TickCount : _excelBack;
 
@@ -754,7 +757,8 @@ internal static class KeyGate
             _overlayRan = Environment.TickCount;
         if (onExcel && IsKeeping)
             using (Gate.Enter())
-                Keeper.LookForStall(ExcelEditCommit.IsRunning || ExcelEditCommit.IsTheirDialogUp || Environment.TickCount - _overlayRan > 500);
+                Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
+                    hung: Environment.TickCount - _overlayRan > 500);
         if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
             return;
         if (onExcel)
@@ -785,7 +789,7 @@ internal static class KeyGate
             return;
         _holdSaid = true;
         var front = FormulaBarNative.GetForegroundWindow();
-        Log($"FormulaBar: keys kept for 3 s: {Keeper.State}, opening {FormulaBarOverlay.OpeningAnyThread}, editing {FormulaBarOverlay.EditingAnyThread}, "
+        Log($"FormulaBar: keys kept for 3 s: {Keeper.State}, opening {FormulaBarOverlay.OpeningAnyThread} ({FormulaBarOverlay.OpeningState}), editing {FormulaBarOverlay.EditingAnyThread}, editor's thread {Environment.TickCount - _overlayRan} ms ago, "
             + $"committing {ExcelEditCommit.IsRunning}, timer {_timer != UIntPtr.Zero}, looks {_looks}, key waiting {IsKeyWaiting}, Alt or Win {IsSwitching}, "
             + $"front {FormulaBarNative.ClassOf(front)} ours {IsOurs(front)} overlay {front == FormulaBarOverlay.HandleAnyThread}");
     }
