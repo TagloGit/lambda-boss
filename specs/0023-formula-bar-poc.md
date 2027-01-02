@@ -281,6 +281,9 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
   the bar's own code is compiled on a background thread (`Precompile.cs`).
+- **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
+  its scaling before they're shown (`OverlayGeometry.Waiting`). Not tried on two real screens.
+- **Protected View:** the bar stays away, and an edit under way waits for its own window.
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 
