@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using ExcelDna.Integration;
 
 using LambdaBoss.UI;
+using LambdaBoss.UI.Theming;
 
 using LambdaBoss.Common;
 
@@ -20,6 +21,7 @@ public static class ShowLambdaPopupCommand
     private static Dispatcher? _windowDispatcher;
     private static Thread? _windowThread;
     private static bool _hasBeenPositioned;
+    private static bool _placedByLook;
     private static LibraryProvider? _provider;
     private static bool _dataLoaded;
 
@@ -58,6 +60,7 @@ public static class ShowLambdaPopupCommand
             var loaded = ScanLoadedLibraries();
 
             EnsureWindowThread();
+            RefreshLook();
 
             _windowDispatcher?.Invoke(() =>
             {
@@ -72,11 +75,14 @@ public static class ShowLambdaPopupCommand
                 }
                 else
                 {
-                    if (!_hasBeenPositioned)
+                    // A look has its own place for the popup, so it goes there each time (#584).
+                    // With the looks switched off again it goes back to the middle once.
+                    if (!_hasBeenPositioned || Theme.Options.On || _placedByLook)
                     {
                         var wpfHwnd = new WindowInteropHelper(_window).EnsureHandle();
                         WindowPositioner.CenterOnExcel(excelHwnd, wpfHwnd);
                         _hasBeenPositioned = true;
+                        _placedByLook = Theme.Options.On;
                     }
 
                     // Always refresh loaded state from Name Manager
@@ -107,6 +113,7 @@ public static class ShowLambdaPopupCommand
             var excelHwnd = new IntPtr(app.Hwnd);
 
             EnsureWindowThread();
+            RefreshLook();
 
             _windowDispatcher?.Invoke(() =>
             {
@@ -164,8 +171,31 @@ public static class ShowLambdaPopupCommand
     public static void InvokeOnWindowThread(Action<Dispatcher> action)
     {
         EnsureWindowThread();
+        RefreshLook();
         if (_windowDispatcher != null)
             action(_windowDispatcher);
+    }
+
+    /// <summary>
+    ///     Before a window opens: the look may follow Windows' light or dark, and may place windows
+    ///     beside the active cell, which only Excel's thread can find (#584).
+    /// </summary>
+    private static void RefreshLook()
+    {
+        Theme.Refresh();
+        LookFrame.ActiveCell = null;
+        if (!Theme.Options.On || Environment.CurrentManagedThreadId != ExcelDnaUtil.MainManagedThreadId)
+            return;
+        try
+        {
+            var app = (Microsoft.Office.Interop.Excel.Application)ExcelDnaUtil.Application;
+            if (app.ActiveCell is { } cell)
+                LookFrame.ActiveCell = NameSelectionReader.ScreenRect(app, cell);
+        }
+        catch (Exception ex)
+        {
+            Logger.Info($"Look: no active cell to open beside ({ex.GetBaseException().Message})");
+        }
     }
 
     private static readonly object WindowThreadGate = new();

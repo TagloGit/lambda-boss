@@ -1,3 +1,5 @@
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.Common;
 
 internal static class WindowPositioner
@@ -9,6 +11,12 @@ internal static class WindowPositioner
     /// </summary>
     public static void CenterOnExcel(IntPtr excelHwnd, IntPtr wpfHwnd)
     {
+        // Look and feel (Labs, #584): the look or the settings may say where.
+        if (LookFrame.TryPlace(excelHwnd, wpfHwnd))
+        {
+            return;
+        }
+
         if (!NativeMethods.GetWindowRect(excelHwnd, out var excelRect))
         {
             return;

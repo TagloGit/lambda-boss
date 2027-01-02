@@ -132,7 +132,8 @@ internal static class GatherCommand
                     }
 
                     var window = new GatherWindow(
-                        result, Recompute, gatherNext, resolveExisting, sinkTargets, firstSinkOffset);
+                        result, Recompute, gatherNext, resolveExisting, sinkTargets, firstSinkOffset,
+                        cells => GatherValues.Describe(cells, source, source.ReadValues));
                     var wpfHwnd = new WindowInteropHelper(window).EnsureHandle();
                     WindowPositioner.CenterOnExcel(excelHwnd, wpfHwnd);
 
