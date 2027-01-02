@@ -178,6 +178,7 @@ internal static class FormulaEvaluator
     internal static EvalResult Evaluate(Excel.Application app, Excel.Workbook wb, string formula, string? sheetName,
         string? sourceAddress, bool asked, bool? mayClearUndo = null)
     {
+        formula = TableRefs.OutsideTable(wb, formula, sheetName, sourceAddress);
         if (SheetEvaluator.TryEvaluate(wb, formula, sheetName, sourceAddress, out var why) is { } result)
             return result;
         // Before the question: a yes that clears the undo list must not end in a wrong value.
