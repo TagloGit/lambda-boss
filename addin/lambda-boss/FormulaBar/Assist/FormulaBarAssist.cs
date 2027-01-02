@@ -781,11 +781,18 @@ internal sealed class FormulaBarAssist
         public double Longest;
     }
 
+    /// <summary>Macro context: one turn of the read, so that its code is loaded before the first edit.</summary>
+    internal static void ReadFormulasOnce(string workbook)
+    {
+        var reading = new FormulaReading();
+        ReadFormulas(workbook, reading, _ => { }, oneTurn: true);
+    }
+
     /// <summary>
     ///     Macro context: a share of the workbook's formulas, a block of rows in each turn, until the turns
     ///     have taken <see cref="MostReadTime" /> together.
     /// </summary>
-    private static void ReadFormulas(string workbook, FormulaReading reading, Action<IReadOnlyList<string>> done)
+    private static void ReadFormulas(string workbook, FormulaReading reading, Action<IReadOnlyList<string>> done, bool oneTurn = false)
     {
         object? books = null;
         object? wb = null;
@@ -822,7 +829,7 @@ internal sealed class FormulaBarAssist
         }
 
         reading.Longest = Math.Max(reading.Longest, (reading.Busy.Elapsed - before).TotalMilliseconds);
-        if (more && reading.Busy.Elapsed < MostReadTime)
+        if (more && !oneTurn && reading.Busy.Elapsed < MostReadTime)
         {
             WorkbookNames.Later(() => ReadFormulas(workbook, reading, done));
             return;

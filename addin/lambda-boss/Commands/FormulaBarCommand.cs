@@ -447,6 +447,7 @@ internal static class FormulaBarCommand
                     return;
                 FormulaBar.Assist.FormulaBarAssist.NamesFrom(source, parts);
                 SelectionAddress();
+                FormulaBar.Assist.FormulaBarAssist.ReadFormulasOnce(source.Workbook);
             }
             catch (Exception ex)
             {
