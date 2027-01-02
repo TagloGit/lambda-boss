@@ -6,6 +6,8 @@ using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Undo;
 
+using Excel = Microsoft.Office.Interop.Excel;
+
 namespace LambdaBoss.Commands;
 
 /// <summary>
@@ -80,11 +82,10 @@ internal static partial class FormulaBarCommand
     private static IReadOnlyList<(string, Func<bool>)> WarmUpList()
     {
         // Each step finds the active cell for itself: the user may have moved on, or closed the workbook.
-        static (string, Func<bool>) OnCell(string name, Action<object, SourceCell> read) => (name, () =>
+        static (string, Func<bool>) OnCell(string name, Action<Excel.Range, SourceCell> read) => (name, () =>
         {
-            if (ActiveSource() is not { } source || Resolve(source) is not { } found)
+            if (ActiveSource() is not { } source || Resolve(source) is not { } cell)
                 return false;
-            object cell = found;
             try
             {
                 read(cell, source);

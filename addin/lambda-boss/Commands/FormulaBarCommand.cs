@@ -900,22 +900,21 @@ internal static partial class FormulaBarCommand
         if (_wrongCell == source)
             return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
 
-        // As objects, not dynamic: a call with a dynamic argument is itself worked out at its first use.
-        object? cell = Resolve(source);
+        var cell = Resolve(source);
         if (cell is null)
             return new CommitEnd.Refused($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
 
-        object app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        var app = App;
         StepTimes.Commit.Step("cell found");
         if (OtherWorkbookInFront(cell) is { } own)
             return WriteFromElsewhere(cell, request, own); // selecting the cell would pull the user back
 
         SelectIfMoved(cell, source);
-        var fill = request.Fills ? ((dynamic)app).ActiveWindow.RangeSelection : null;
+        var fill = request.Fills ? app.ActiveWindow.RangeSelection : null;
         var window = OwnWindow(cell, out var isActive);
         // The user can have gone to another workbook since: then Excel's window and selection are that one's.
         // Another window on the same workbook has an active cell of its own, so the keys aren't for that either.
-        if (!isActive || window != _editWindow || OtherWorkbookInFront(cell) is not null || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
+        if (!isActive || window != _editWindow || OtherWorkbookInFront(cell) is not null || (fill is not null && BookOf(fill.Worksheet).Name != source.Workbook))
             return WriteFromElsewhere(cell, request, window);
 
         if (fill is not null)
@@ -980,12 +979,12 @@ internal static partial class FormulaBarCommand
         return WriteInstead(request, window, why);
     }
 
-    private static bool IsLocked(dynamic cell) => (bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit;
+    private static bool IsLocked(Excel.Range cell) => cell.Worksheet.ProtectContents && !cell.AllowEdit;
 
-    private static string FormatOf(dynamic cell) => cell.NumberFormat as string ?? "";
+    private static string FormatOf(Excel.Range cell) => cell.NumberFormat as string ?? "";
 
     /// <summary>The window of the cell's workbook, when another workbook's is in front; else null.</summary>
-    private static IntPtr? OtherWorkbookInFront(dynamic cell)
+    private static IntPtr? OtherWorkbookInFront(Excel.Range cell)
     {
         var front = FormulaBarNative.GetForegroundWindow();
         if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
@@ -995,12 +994,12 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The windows of the cell's workbook.</summary>
-    private static List<IntPtr> WindowsOf(dynamic cell)
+    private static List<IntPtr> WindowsOf(Excel.Range cell)
     {
-        dynamic windows = cell.Worksheet.Parent.Windows;
+        var windows = BookOf(cell.Worksheet).Windows;
         var all = new List<IntPtr>();
-        for (var i = 1; i <= (int)windows.Count; i++)
-            all.Add(new IntPtr((int)windows[i].Hwnd));
+        for (var i = 1; i <= windows.Count; i++)
+            all.Add(new IntPtr(windows[i].Hwnd));
         return all;
     }
 
@@ -1009,20 +1008,20 @@ internal static partial class FormulaBarCommand
     ///     says is its window can already be another workbook's while its active cell isn't.
     /// </summary>
     /// <param name="isActive">Excel's own window is one of the workbook's.</param>
-    private static IntPtr OwnWindow(dynamic cell, out bool isActive)
+    private static IntPtr OwnWindow(Excel.Range cell, out bool isActive)
     {
         List<IntPtr> own = WindowsOf(cell);
-        var active = new IntPtr((int)((dynamic)(_app ?? (Excel.Application)ExcelDnaUtil.Application)).Hwnd);
+        var active = new IntPtr(App.Hwnd);
         isActive = own.Contains(active);
         var front = FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow());
         return own.Contains(front) ? front : isActive ? active : own.FirstOrDefault();
     }
 
     /// <summary>Writes directly, without selecting anything: the user is in another workbook.</summary>
-    private static CommitEnd WriteFromElsewhere(dynamic cell, CommitRequest request, IntPtr window)
+    private static CommitEnd WriteFromElsewhere(Excel.Range cell, CommitRequest request, IntPtr window)
     {
         // What was typed since is for where the edit began, not for the window the user has gone to.
-        if (((List<IntPtr>)WindowsOf(cell)).Contains(_editWindow))
+        if (WindowsOf(cell).Contains(_editWindow))
             window = _editWindow;
         if (request.Fills && _editSelection is { } noted && noted.Source == request.Source)
             request = request with { Fill = cell.Worksheet.Range[noted.Address] };
@@ -1216,13 +1215,13 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>How this Excel reads typed text.</summary>
-    private static TypingLocale LocaleOf(dynamic app)
+    private static TypingLocale LocaleOf(Excel.Application app)
     {
-        const int xlDecimalSeparator = 3, xlListSeparator = 5, xlR1C1 = -4150, msoLanguageIdUi = 2, english = 9;
+        const int xlDecimalSeparator = 3, xlListSeparator = 5, xlR1C1 = -4150, english = 9;
         try
         {
             return new TypingLocale((string)app.International[xlListSeparator], (string)app.International[xlDecimalSeparator],
-                (int)app.ReferenceStyle == xlR1C1, ((int)app.LanguageSettings.LanguageID[msoLanguageIdUi] & 0x3FF) == english);
+                (int)app.ReferenceStyle == xlR1C1, (app.LanguageSettings.LanguageID[Microsoft.Office.Core.MsoAppLanguageID.msoLanguageIDUI] & 0x3FF) == english);
         }
         catch (Exception ex)
         {
@@ -1303,7 +1302,7 @@ internal static partial class FormulaBarCommand
         try
         {
             dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-            var (excelMoves, direction) = EnterOption((object)app);
+            var (excelMoves, direction) = EnterOption(App);
             var (dr, dc) = EnterStep(finish, excelMoves, direction);
             if (dr == 0 && dc == 0)
                 return;
@@ -1357,7 +1356,7 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>Whether and where Excel's Enter moves; down, its default, when it doesn't say.</summary>
-    private static (bool Moves, int Direction) EnterOption(dynamic app)
+    private static (bool Moves, int Direction) EnterOption(Excel.Application app)
     {
         try
         {
@@ -1421,14 +1420,20 @@ internal static partial class FormulaBarCommand
         return (dialog is null ? "Excel didn't accept the formula." : $"Excel didn't accept the formula: {dialog}") + Tail;
     }
 
+    /// <summary>
+    ///     Excel. What a key or a commit reads goes through its types, not <c>dynamic</c>: each <c>dynamic</c>
+    ///     call takes long at its first use, with the user waiting.
+    /// </summary>
+    private static Excel.Application App => _app ?? (Excel.Application)ExcelDnaUtil.Application;
+
+    private static Excel.Workbook BookOf(Excel.Worksheet sheet) => (Excel.Workbook)sheet.Parent;
+
     /// <summary>The source cell's range, or null when its workbook or sheet is gone. Macro context.</summary>
-    private static dynamic? Resolve(SourceCell source)
+    private static Excel.Range? Resolve(SourceCell source)
     {
         try
         {
-            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-            dynamic ws = app.Workbooks[source.Workbook].Worksheets[source.Sheet];
-            return ws.Range[source.Address];
+            return ((Excel.Worksheet)App.Workbooks[source.Workbook].Worksheets[source.Sheet]).Range[source.Address];
         }
         catch (COMException)
         {
@@ -1542,16 +1547,17 @@ internal static partial class FormulaBarCommand
     /// <summary>The active cell; null when there is none.</summary>
     private static SourceCell? ActiveSource()
     {
-        object? cell = null, sheet = null, book = null;
+        Excel.Range? cell = null;
+        Excel.Worksheet? sheet = null;
+        Excel.Workbook? book = null;
         try
         {
-            dynamic app = _app!;
-            cell = (object?)app.ActiveCell;
+            cell = App.ActiveCell;
             if (cell is null)
                 return null;
-            sheet = (object)((dynamic)cell).Worksheet;
-            book = (object)((dynamic)sheet).Parent;
-            return new SourceCell((string)((dynamic)book).Name, (string)((dynamic)sheet).Name, (string)((dynamic)cell).Address(false, false));
+            sheet = cell.Worksheet;
+            book = BookOf(sheet);
+            return new SourceCell(book.Name, sheet.Name, cell.Address[false, false]);
         }
         finally
         {
@@ -1563,12 +1569,11 @@ internal static partial class FormulaBarCommand
 
     private static string SelectionAddress()
     {
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        dynamic window = app.ActiveWindow;
-        dynamic range = window.RangeSelection;
-        string address = range.Address(false, false);
-        HiddenSheetEvaluator.Release((object)range);
-        HiddenSheetEvaluator.Release((object)window);
+        var window = App.ActiveWindow;
+        var range = window.RangeSelection;
+        var address = range.Address[false, false];
+        HiddenSheetEvaluator.Release(range);
+        HiddenSheetEvaluator.Release(window);
         return address;
     }
 
@@ -1581,13 +1586,7 @@ internal static partial class FormulaBarCommand
     {
         try
         {
-            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-            dynamic active = app.ActiveCell;
-            if (active is null)
-                return false; // a chart sheet
-            dynamic ws = active.Worksheet;
-            return (string)ws.Name == source.Sheet && (string)ws.Parent.Name == source.Workbook
-                                                   && (string)active.Address(false, false) == source.Address;
+            return ActiveSource() == source; // null on a chart sheet
         }
         catch (Exception ex) // any: what goes up from here lets the F2 through
         {
@@ -1618,15 +1617,7 @@ internal static partial class FormulaBarCommand
     /// <summary>The cell is active, with these cells (null: any) selected around it. Only reads.</summary>
     private static bool IsSelected(SourceCell source, string? selected)
     {
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        dynamic active = app.ActiveCell;
-        if (active == null)
-            return false;
-        dynamic ws = active.Worksheet;
-        return (string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
-                                                         && (string)active.Address(false, false) == source.Address
-                                                         && (selected is null || SelectionAddress() == selected)
-                                                         && CellsSelected();
+        return ActiveSource() == source && (selected is null || SelectionAddress() == selected) && CellsSelected();
     }
 
     /// <summary>Cells are selected, not a shape or a chart (which would take the keys).</summary>
@@ -1635,9 +1626,8 @@ internal static partial class FormulaBarCommand
         object? selection = null;
         try
         {
-            dynamic app = _app!;
-            selection = (object?)app.Selection;
-            return selection is not null && IsRange(selection);
+            selection = App.Selection;
+            return selection is Excel.Range;
         }
         catch (Exception ex)
         {
@@ -1647,21 +1637,6 @@ internal static partial class FormulaBarCommand
         finally
         {
             HiddenSheetEvaluator.Release(selection);
-        }
-    }
-
-    /// <summary>A Range, not a shape or a chart.</summary>
-    private static bool IsRange(object selection)
-    {
-        try
-        {
-            dynamic d = selection;
-            _ = (string)d.Address(false, false);
-            return true;
-        }
-        catch
-        {
-            return false;
         }
     }
 

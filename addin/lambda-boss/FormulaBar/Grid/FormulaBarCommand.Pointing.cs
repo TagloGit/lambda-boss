@@ -332,19 +332,19 @@ internal static partial class FormulaBarCommand
     {
         var then = _afterPointedCommit;
         _afterPointedCommit = null;
-        object? cell = null;
+        Microsoft.Office.Interop.Excel.Range? cell = null;
         var own = _ownSelection;
         _ownSelection = true;
         try
         {
-            cell = (object?)Resolve(source);
+            cell = Resolve(source);
             if (cell is null || then is null)
                 return;
             var window = then.Window;
             if (window == IntPtr.Zero)
             {
                 // An arrow moves on from the cell. The user has gone to another window since: nothing to move there.
-                window = OwnWindow(cell, out bool isActive);
+                window = OwnWindow(cell, out var isActive);
                 if (!isActive || window != _editWindow || OtherWorkbookInFront(cell) is not null)
                     return;
             }
