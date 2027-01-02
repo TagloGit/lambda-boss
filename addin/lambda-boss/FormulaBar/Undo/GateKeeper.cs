@@ -796,7 +796,8 @@ internal sealed class GateKeeper
         {
             if (!ours && !key.Up && IsLetter(key.Vk))
                 NoteWindow(0);
-            (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
+            (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel,
+                noAlt: !withAlt && !key.Up && !CommitKeys.IsModifier(key.Vk));
             if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
                 _turned.Add(key.Vk);
             if (!ours && !key.Up && _playedUp.Contains(key.Vk))
@@ -1412,6 +1413,7 @@ internal sealed class GateKeeper
                 _held.Add(new KeyStroke(m, true), _world.OnExcelThread == _fromExcel);
         }
 
+        _held.LetAltGo(CommitKeys.DownAfter(_downAtFirst, _heldAgain));
         var click = _clicks.Count > 0;
         var first = _held.TakeWhile(k => k != CommitKeys.Click).ToList();
         var held = _heldAgain.Concat(first).ToList();
