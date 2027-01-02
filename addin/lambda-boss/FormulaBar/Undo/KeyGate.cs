@@ -29,6 +29,9 @@ internal static class KeyGate
     /// <summary>The right Shift's: the hook only says Shift, and tells the two apart by scan code.</summary>
     private const ushort PlayBackRightShiftScan = 0x62;
 
+    /// <summary>Modifiers let go for another program: no gate or hook of ours counts them.</summary>
+    private const ushort LetGoScan = 0x63;
+
     /// <summary>A hold this old was forgotten.</summary>
     public const int ForgottenMs = GateKeeper.ForgottenMs;
 
@@ -431,6 +434,8 @@ internal static class KeyGate
                 if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     _emptyNext = false;
                 var scan = ScanOf(lParam);
+                if (scan == LetGoScan)
+                    return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
                 var withAlt = (lParam.ToInt64() & 0x20000000L) != 0;
                 if (scan == BatchScan)
                 {
@@ -601,6 +606,8 @@ internal static class KeyGate
 
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack) => KeyGate.Send(keys, playBack ? PlayBackScan : BatchScan);
 
+        public void LetGo(IReadOnlyList<KeyStroke> keys) => KeyGate.Send(keys, LetGoScan);
+
         // A timer of this thread: the one that gets the keys is to send them.
         public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
 
@@ -755,6 +762,9 @@ internal static class KeyGate
             NoteLongHold();
         else
             _overlayRan = Environment.TickCount;
+        if (IsKeeping)
+            using (Gate.Enter())
+                Keeper.LookAway();
         if (onExcel && IsKeeping)
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
