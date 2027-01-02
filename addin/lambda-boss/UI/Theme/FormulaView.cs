@@ -27,7 +27,7 @@ internal sealed class FormulaView
     private string? _marked;
 
     // A longer formula takes long enough to colour that it waits for a pause in the typing.
-    private const int QuickToColour = 1500;
+    private const int QuickToColour = 400;
 
     // A second formula, or a note and one, after a blank line: "Written to D5: =FARE(B5)", "STEP =\nLAMBDA(…)".
     private static readonly Regex NextFormula = new(@"\n\n(?=\S+ =\n|[^\n=""(]+: =)", RegexOptions.CultureInvariant);

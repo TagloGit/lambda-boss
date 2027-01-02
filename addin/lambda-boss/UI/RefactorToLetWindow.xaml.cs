@@ -215,8 +215,14 @@ public partial class RefactorToLetWindow
     ///     the Promote toggle (which has just been processed by the engine),
     ///     so a wholesale rebuild is safe.
     /// </summary>
+    private IReadOnlyList<RefactorPromotableRow>? _promotablesShown;
+
     private void UpdatePromotables(IReadOnlyList<RefactorPromotableRow> promotables)
     {
+        // A rename doesn't change them, and hundreds of rows built again at every letter hold up typing.
+        if (_promotablesShown?.SequenceEqual(promotables) == true && _promotables.All(p => !p.Promote))
+            return;
+        _promotablesShown = promotables;
         _suppressRecompute = true;
         try
         {
