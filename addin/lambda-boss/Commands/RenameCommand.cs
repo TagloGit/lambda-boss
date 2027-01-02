@@ -35,6 +35,7 @@ public static class RenameCommand
 
     private static void Open(bool namesWindow)
     {
+        var turn = 0;
         try
         {
             if (!NamesCommand.Enabled)
@@ -48,6 +49,7 @@ public static class RenameCommand
             var wb = app.ActiveWorkbook;
             if (wb is null)
                 return;
+            turn = ShowLambdaPopupCommand.HoldKeys(new IntPtr(app.Hwnd));
             object activeSheet = app.ActiveSheet;
             var ws = activeSheet as Excel.Worksheet;
 
@@ -133,6 +135,10 @@ public static class RenameCommand
         catch (Exception ex)
         {
             Logger.Error("Names.Rename", ex);
+        }
+        finally
+        {
+            ShowLambdaPopupCommand.KeysOver(turn);
         }
     }
 

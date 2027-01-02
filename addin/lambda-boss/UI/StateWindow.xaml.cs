@@ -379,6 +379,8 @@ public partial class StateWindow
         if (result.Error != null) lines.Add(result.Error);
         lines.AddRange(result.Blockers);
         lines.AddRange(result.Notes);
+        if (Theme.Options.On && result.Error == null && AnswerLetBox.IsChecked == true && AnswerKeys().Count == 0)
+            lines.Add("LET names writes out the answer, so tick the variables it should have (Alt+A).");
 
         var dropping = _engine.IsDebug && DebugBox.IsChecked != true && _engine.DebugKeys.Count > 0;
         DebugText.Text = "Debug outputs, not state variables: " + string.Join(", ", _engine.DebugKeys)

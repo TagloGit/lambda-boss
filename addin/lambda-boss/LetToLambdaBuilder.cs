@@ -430,7 +430,7 @@ public static class LetToLambdaBuilder
     ///     parsed, every token spelled like one of <paramref name="names" />, or like a name the
     ///     text binds itself, is taken for it.
     /// </summary>
-    private static Func<int, bool> BoundNames(
+    internal static Func<int, bool> BoundNames(
         string text, IReadOnlyList<FormulaToken> tokens, IReadOnlyCollection<string> names)
     {
         var head = names.Count == 0 ? "" : "LET(" + string.Concat(names.Select(n => n + ",0,"));
