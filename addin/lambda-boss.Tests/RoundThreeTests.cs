@@ -71,6 +71,7 @@ public class RoundThreeTests
         Assert.Equal("save", settings.StateEnter);
         Assert.Equal("own", settings.LoadPrefix);
         Assert.Contains(LookOptions.StateEnters, c => c.Id == settings.StateEnter);
+        Assert.Contains(LookOptions.CheckEnters, c => c.Id == settings.CheckEnter);
         Assert.Contains(LookOptions.LoadPrefixes, c => c.Id == settings.LoadPrefix);
         Assert.Contains(LookOptions.SettingsPages, c => c.Id == settings.SettingsShows);
     }

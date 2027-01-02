@@ -26,6 +26,12 @@ public partial class SettingsWindow
         RefreshRepoList();
         RefreshLocalSourceList();
         RefreshChannelAndLabs();
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+                CatchUp();
+        };
+        Activated += (_, _) => CatchUp();
         PreviewKeyDown += OnPreviewKeyDown;
     }
 
@@ -293,6 +299,21 @@ public partial class SettingsWindow
     }
 
     // --- Library channel and Labs switches ---
+
+    /// <summary>
+    ///     The window is made once and kept, and a switch can be turned off elsewhere (the formula
+    ///     bar's own button), so it reads the settings again when it is shown or comes to the front.
+    ///     Only if something differs: new rows under the pointer would swallow the click that
+    ///     brought the window to the front.
+    /// </summary>
+    private void CatchUp()
+    {
+        var shown = LabsSwitchList.ItemsSource as IEnumerable<LabsSwitchDisplayItem>;
+        var stale = shown == null || shown.Any(i => i.IsOn != Settings.Current.LabsSwitchesOn.Contains(i.Id))
+                    || (ChannelLabsRadio.IsChecked == true) != (Settings.Current.LibraryChannel == LibraryChannel.Labs);
+        if (stale)
+            RefreshChannelAndLabs();
+    }
 
     private void RefreshChannelAndLabs()
     {

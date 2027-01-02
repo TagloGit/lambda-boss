@@ -31,6 +31,8 @@ public partial class LambdaPopup
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewTextInput += OnPreviewTextInput;
         foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
+            DoubleClick.Attach(list, RunRow);
+        foreach (var list in new[] { LibraryList, LambdaList, CommandsList })
         {
             _classicRows[list] = list.ItemTemplate;
             list.SelectionChanged += (_, _) => ShowDetail();
@@ -793,6 +795,15 @@ public partial class LambdaPopup
         HidePrefixPrompt();
         LibraryLoadRequested?.Invoke(this, request);
         Hide();
+    }
+
+    /// <summary>What Enter does on the chosen row.</summary>
+    private void RunRow()
+    {
+        if (_mode == PopupMode.Commands)
+            ExecuteSelectedCommand();
+        else
+            BeginLoad(fromSearchBox: false);
     }
 
     private void ExecuteSelectedCommand()

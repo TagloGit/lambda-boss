@@ -266,6 +266,10 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string StateEnter { get; set; } = "save";
 
+    /// <summary>Enter in Check Formula when it offers one fix: "close" or "fix" (use it). Tab, Enter uses it either way.</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CheckEnter { get; set; } = "close";
+
     /// <summary>The prefix offered when loading a library: "own" (the library's), "none" or "last" (none if the last one was loaded without).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string LoadPrefix { get; set; } = "own";

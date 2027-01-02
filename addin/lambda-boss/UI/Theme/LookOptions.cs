@@ -72,6 +72,11 @@ internal sealed record LookOptions(
         ("save", "Saves"), ("next", "Next name; saves on an empty one")
     };
 
+    public static readonly IReadOnlyList<(string Id, string Label)> CheckEnters = new[]
+    {
+        ("close", "Closes"), ("fix", "Uses the fix, when there is just one")
+    };
+
     public static readonly IReadOnlyList<(string Id, string Label)> LoadPrefixes = new[]
     {
         ("own", "The library's own"), ("none", "None"), ("last", "As the last time")
