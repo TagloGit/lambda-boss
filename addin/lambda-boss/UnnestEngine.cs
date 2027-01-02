@@ -113,6 +113,19 @@ public static class UnnestEngine
         {
             var result = DecomposeOnce(formula, rowStates, definedNames, out var taken);
             if (taken == null) return result with { Kept = kept, NameClashes = clashes };
+            if (taken.Unread)
+            {
+                // As first shown, every step keeps its name and its place.
+                var first = DecomposeOnce(formula, null, definedNames, out _);
+                if (result.Steps.Select(s => (s.Key, s.Name, s.Include))
+                    .SequenceEqual(first.Steps.Select(s => (s.Key, s.Name, s.Include))))
+                    return result;
+                return result with
+                {
+                    SynthesisedLet = formula, Body = null,
+                    NameClashes = new Dictionary<string, string> { [""] = NameMarks.UnreadReason }
+                };
+            }
 
             // A step whose text can't go where its name is stays a step; a new name that is
             // taken gives way to the old one. Then it's all read again (#621).

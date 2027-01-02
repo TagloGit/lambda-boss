@@ -153,6 +153,20 @@ public static class RefactorEngine
                 NameClashes = clashes
             };
             if (taken == null) return result;
+            if (taken.Unread)
+            {
+                // As first shown, no input has a new name or place.
+                if (rowStates == null) return result;
+                var first = RefactorInternal(formula, activeSheet, null, context);
+                if (rows.All(r => r.IsIncluded)
+                    && result.Inputs.Select(i => (i.Key, i.Name)).SequenceEqual(first.Inputs.Select(i => (i.Key, i.Name))))
+                    return result;
+                return result with
+                {
+                    SynthesisedLet = formula,
+                    NameClashes = new Dictionary<string, string> { [""] = NameMarks.UnreadReason }
+                };
+            }
 
             // An input whose text can't go where its name is stays an input; a new name that is
             // taken gives way to the old one. Then it's all done again (#621).
@@ -954,7 +968,7 @@ public static class RefactorEngine
         foreach (var token in FormulaParser.Tokenize(plain))
         {
             if (token.Type != FormulaTokenType.Name || !FormulaScopes.IsPlainName(token.Text)
-                || written.Contains(token.Start) || (token.Start > 0 && NameMarks.IsMark(text[token.Start - 1])))
+                || written.Contains(token.Start) || (token.Start > 0 && marks.IsMark(text[token.Start - 1])))
                 continue;
 
             uses.TryGetValue(token.Start, out var use);

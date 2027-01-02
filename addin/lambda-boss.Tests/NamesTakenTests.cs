@@ -21,6 +21,8 @@ public class NamesTakenTests
     [InlineData("=LET(a, SUM(B:B), MAP(C1:C3, LAMBDA(b, a*b)))", "'B'")]
     [InlineData("=LET(x, B1, a, x+1, LET(x, 5, a*x))", "'x'")]
     [InlineData("=LET(a, rate*2, rate, 5, a+rate)", "'rate'")]
+    [InlineData("=LET(x, B1, a, x+1, t, SUM(D1:.D9), MAP(C1:C3, LAMBDA(x, a*x+t)))", "'x'")]
+    [InlineData("=LET(x, B1, a, x+1, MAP(C1:C3, LAMBDA(x, a*x)))+SUM(D1.:.D9)+SUM(B1:@INDEX(B:B, 2))", "'x'")]
     [InlineData("=LET(a, myfn(2), MAP(C1:C3, LAMBDA(myfn, a*myfn)))", "'myfn'")]
     public void Unnest_StepWhoseNamesAreTakenWhereItWouldGo_Stays(string formula, string name)
     {
@@ -81,6 +83,25 @@ public class NamesTakenTests
     [Fact]
     public void Unnest_PrivateCharactersInAString_ComeBack() =>
         Assert.Contains("\"\uE001\"", Unnest("=LET(a, \"\uE001\"&B1, a&\"x\")", new[] { "a" }).SynthesisedLet);
+
+    // A DDE link can't be read. What is first shown is safe; a change can't be checked.
+    [Fact]
+    public void AFormulaThatCantBeRead_TakesNoChanges()
+    {
+        const string formula = "=LET(x, B1, a, x+1, MAP(C1:C3, LAMBDA(x, a*x)))+app|topic!item";
+
+        Assert.Empty(Unnest(formula, Array.Empty<string>()).NameClashes);
+        foreach (var result in new[] { Unnest(formula, new[] { "a" }), Unnest(formula, Array.Empty<string>(), "a", "q") })
+        {
+            Assert.Equal(formula, result.SynthesisedLet);
+            Assert.Equal(NameMarks.UnreadReason, Assert.Single(result.NameClashes).Value);
+        }
+
+        Assert.Empty(Refactor(formula, Array.Empty<string>()).NameClashes);
+        var refactored = Refactor(formula, new[] { "x" });
+        Assert.Equal(formula, refactored.SynthesisedLet);
+        Assert.Equal(NameMarks.UnreadReason, Assert.Single(refactored.NameClashes).Value);
+    }
 
     [Fact]
     public void Refactor_InputWhoseNameIsTakenWhereItWouldGo_Stays()
