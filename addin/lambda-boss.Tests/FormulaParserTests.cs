@@ -74,6 +74,7 @@ public class FormulaParserTests
     [InlineData("=A1+B1*C1")]
     [InlineData("=2^3^2")]
     [InlineData("=-A1^2")]
+    [InlineData("=2 ^ - A1 ^ +B1 %")]
     [InlineData("=A1&B1&C1")]
     [InlineData("=A1<=B1")]
     [InlineData("=A1<>B1")]
@@ -233,12 +234,23 @@ public class FormulaParserTests
     }
 
     [Fact]
-    public void Parse_UnaryMinusIsLooserThanExponent()
+    public void Parse_SignIsTighterThanExponentAndPercent()
     {
-        // -A1^2 == -(A1^2).
-        var unary = Assert.IsType<UnaryNode>(Root("=-A1^2"));
-        Assert.Equal("-", unary.Operator);
-        Assert.IsType<BinaryNode>(unary.Operand);
+        // In Excel -3^2 is 9, so -A1^2 == (-A1)^2 (#620).
+        var power = Assert.IsType<BinaryNode>(Root("=-A1^2"));
+        Assert.Equal("^", power.Operator);
+        Assert.IsType<UnaryNode>(power.Left);
+
+        Assert.IsType<UnaryNode>(Assert.IsType<PostfixNode>(Root("=-A1%")).Operand);
+        Assert.IsType<UnaryNode>(Assert.IsType<BinaryNode>(Root("=-A1*2")).Left);
+    }
+
+    [Fact]
+    public void Parse_ExponentCanBeSigned()
+    {
+        // 2^-A1^2 == (2^-A1)^2.
+        var outer = Assert.IsType<BinaryNode>(Root("=2^-A1^2"));
+        Assert.IsType<UnaryNode>(Assert.IsType<BinaryNode>(outer.Left).Right);
     }
 
     [Fact]

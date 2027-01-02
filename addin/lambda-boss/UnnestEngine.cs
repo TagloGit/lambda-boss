@@ -609,15 +609,14 @@ public static class UnnestEngine
         string Operand(FormulaNode operand, Func<int, bool> splits)
         {
             var text = Render(operand, nameOf, included, isRoot: false, bindings);
-            return PutBack(operand, bindings) is { } root && splits(Strength(root, included, bindings))
+            return PutBack(operand, bindings) is { } root && splits(Strength(root, bindings))
                 ? "(" + text + ")"
                 : text;
         }
     }
 
     // How tightly Excel holds an expression together, loosest first. A sign binds tighter than
-    // % and ^: -3^2 is 9. FormulaParser reads it the other way round, so a sign next to ^ gets
-    // brackets, which both read alike.
+    // % and ^: -3^2 is 9. Most people read that as -9, so a sign put back next to ^ gets brackets.
     private const int Compare = 1, Concat = 2, Add = 3, Multiply = 4, Power = 5, Percent = 6, Sign = 7,
         Intersect = 8, Range = 9, Atom = 10;
 
@@ -633,7 +632,7 @@ public static class UnnestEngine
     };
 
     // Operators of one strength run left to right, so an equal one is safe on the left.
-    // Two powers get brackets either way: -a^3 would take the sign inside a^2.
+    // Two powers get brackets all the same: (2 ^ 3) ^ 2 is easier to read than 2 ^ 3 ^ 2.
     private static int LeftNeeds(string op) => op == "^" ? Percent : StrengthOf(op);
 
     // On the right an equal one is split, even in a + (b + c), where the last digit can differ.
@@ -647,22 +646,18 @@ public static class UnnestEngine
             : null;
 
     /// <summary>The strength of <paramref name="node" /> as it will be rendered: a name or a call is <see cref="Atom" />.</summary>
-    private static int Strength(
-        FormulaNode node, ISet<FormulaNode> included, IReadOnlyDictionary<string, BindingStep>? bindings)
+    private static int Strength(FormulaNode node, IReadOnlyDictionary<string, BindingStep>? bindings)
     {
         switch (node)
         {
             case LeafNode:
-                return PutBack(node, bindings) is { } root ? Strength(root, included, bindings) : Atom;
+                return PutBack(node, bindings) is { } root ? Strength(root, bindings) : Atom;
             case BinaryNode b:
                 return StrengthOf(b.Operator);
             case PostfixNode p:
                 return p.Operator == "#" ? Range : Percent;
-            case UnaryNode u:
-                // -B1^2 parses as a sign over a power, but to Excel it's a power.
-                return included.Contains(u.Operand) || PutBack(u.Operand, bindings) is not null
-                    ? Sign
-                    : Math.Min(Sign, Strength(u.Operand, included, bindings));
+            case UnaryNode:
+                return Sign;
             default:
                 return Atom;
         }
