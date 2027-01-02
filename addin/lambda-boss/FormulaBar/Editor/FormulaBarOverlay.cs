@@ -148,6 +148,7 @@ internal sealed class FormulaBarOverlay : Window
             UpdateLineNumbers();
             if (IsEditing)
                 RequestLayout();
+            NoteFirstKey();
         };
         // A line wrapped, or unwrapped: the docked window follows once the lines are laid out.
         Editor.TextArea.TextView.VisualLinesChanged += (_, _) =>
@@ -622,7 +623,6 @@ internal sealed class FormulaBarOverlay : Window
             _lastOpening = null;
 
         var starting = !IsEditing;
-        Assist.KeyTrace.Step("opening");
         if (starting)
         {
             IsEditing = true;
@@ -638,6 +638,7 @@ internal sealed class FormulaBarOverlay : Window
             EditStarted?.Invoke(this, EventArgs.Empty);
         }
 
+        StepTimes.Opening.Step("edit begun");
         if (initialText is not null)
         {
             Editor.Document.Text = initialText;
@@ -648,7 +649,7 @@ internal sealed class FormulaBarOverlay : Window
             Pointing?.BeginTyped();
         }
 
-        Assist.KeyTrace.Step("text set");
+        StepTimes.Opening.Step("text set");
         if (opening?.TakeKeyboard() == false)
             return false;
         if (!IsVisible)
@@ -656,12 +657,14 @@ internal sealed class FormulaBarOverlay : Window
             _lastRect = null;
             Poll(); // in its place first
             ShowOverlay();
+            StepTimes.Opening.Step("shown");
         }
 
         Activate();
-        Assist.KeyTrace.Step("in front");
+        StepTimes.Opening.Step("in front");
         Editor.Focus();
         Keyboard.Focus(Editor.TextArea);
+        StepTimes.Opening.Step("keyboard");
         if (starting)
         {
             _settle.Stop();
@@ -675,7 +678,8 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         RequestLayout();
-        Assist.KeyTrace.Step("open");
+        StepTimes.Opening.Step("open");
+        _waitsForKey = starting;
         return true;
     }
 
@@ -742,6 +746,24 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     private string? _keysMessage;
+
+    /// <summary>The edit is open, and nothing has been typed in it yet.</summary>
+    private bool _waitsForKey;
+
+    private void NoteFirstKey()
+    {
+        if (!_waitsForKey)
+            return;
+        _waitsForKey = false;
+        StepTimes.Opening.Step("first key in the text");
+        // Loaded comes straight after the drawing.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            StepTimes.Opening.Step("drawn");
+            if (StepTimes.Opening.End("first key drawn") is { } times)
+                Logger.Info($"FormulaBar: {times}");
+        }), DispatcherPriority.Loaded);
+    }
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -914,9 +936,9 @@ internal sealed class FormulaBarOverlay : Window
         if (_committing || Source is null)
             return;
         if (waited)
-            Undo.CommitTimes.Current.Step("waited");
+            StepTimes.Commit.Step("waited");
         else
-            Undo.CommitTimes.Current.Start();
+            StepTimes.Commit.Start();
         if (Pointing?.KeepsWaiting(finish) == true)
             return;
         _finish = finish;
@@ -937,7 +959,7 @@ internal sealed class FormulaBarOverlay : Window
         KeyGate.Hold();
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
-        Undo.CommitTimes.Current.Step("text checked");
+        StepTimes.Commit.Step("text checked");
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
     }
 

@@ -390,7 +390,8 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   Excel is in front with no edit, no dialog, and no key or mouse for 300 ms. They go through the
   commit's own methods, because .NET works out each `dynamic` call separately, and they only read.
   Not warmed, since it would touch something: the clipboard, Excel's own edit, and our undo's offer.
-- **Time of a commit:** one log line per commit, each step from the finishing key on (`Undo/CommitTimes.cs`).
+- **Where the time goes:** one log line per edit from F2 or `=` to the first key drawn, and one per commit
+  from the finishing key on, step by step (`StepTimes.cs`).
   "Excel says changed" is the value going in.
 - **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
   its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.

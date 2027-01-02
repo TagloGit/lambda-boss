@@ -1,15 +1,19 @@
 using System.Diagnostics;
 using System.Globalization;
 
-namespace LambdaBoss.FormulaBar.Undo;
+namespace LambdaBoss.FormulaBar;
 
 /// <summary>
-///     Where the time of a commit goes, from Enter in the overlay to the value in the cell: each step
-///     notes when it's done, and the log gets one line. Any thread.
+///     Where the time goes between a key and what the user waits for: each step notes when it's done, and
+///     the log gets one line. Any thread.
 /// </summary>
-internal sealed class CommitTimes
+internal sealed class StepTimes
 {
-    public static readonly CommitTimes Current = new();
+    /// <summary>From F2 or = in the grid to the first key drawn in the overlay.</summary>
+    public static readonly StepTimes Opening = new();
+
+    /// <summary>From Enter in the overlay to the value in the cell.</summary>
+    public static readonly StepTimes Commit = new();
 
     private readonly Func<double> _now;
     private readonly object _lock = new();
@@ -18,10 +22,10 @@ internal sealed class CommitTimes
     private bool _running;
 
     /// <param name="now">A clock in milliseconds.</param>
-    public CommitTimes(Func<double>? now = null) =>
+    public StepTimes(Func<double>? now = null) =>
         _now = now ?? (() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency);
 
-    /// <summary>The finishing key. An earlier one that came to nothing is forgotten.</summary>
+    /// <summary>The key. An earlier one that came to nothing is forgotten.</summary>
     public void Start()
     {
         lock (_lock)
@@ -32,7 +36,7 @@ internal sealed class CommitTimes
         }
     }
 
-    /// <summary><paramref name="what" /> is done; nothing when no commit runs.</summary>
+    /// <summary><paramref name="what" /> is done; nothing when none was started.</summary>
     public void Step(string what)
     {
         lock (_lock)
@@ -40,7 +44,7 @@ internal sealed class CommitTimes
                 _steps.Add((what, _now()));
     }
 
-    /// <summary>The line for the log, each step with the time since the one before; null when no commit ran.</summary>
+    /// <summary>The line for the log, each step with the time since the one before; null when none was started.</summary>
     public string? End(string how)
     {
         lock (_lock)

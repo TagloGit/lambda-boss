@@ -53,10 +53,10 @@ public class FormulaBarWarmUpTests
     }
 
     [Fact]
-    public void CommitTimes_SayEachStepSinceTheOneBefore()
+    public void StepTimes_SayEachStepSinceTheOneBefore()
     {
         var clock = 100.0;
-        var times = new CommitTimes(() => clock);
+        var times = new StepTimes(() => clock);
         times.Start();
         clock = 103;
         times.Step("text checked");
@@ -68,10 +68,10 @@ public class FormulaBarWarmUpTests
     }
 
     [Fact]
-    public void CommitTimes_ForgetAKeyThatCameToNothing_AndStepsOutsideACommit()
+    public void StepTimes_ForgetAKeyThatCameToNothing_AndStepsOutsideACommit()
     {
         var clock = 0.0;
-        var times = new CommitTimes(() => clock);
+        var times = new StepTimes(() => clock);
         times.Step("stray");
         Assert.Null(times.End("written"));
         times.Start();
@@ -86,7 +86,7 @@ public class FormulaBarWarmUpTests
     /// <summary>Compiling must not run anything, and Windows' own functions are only looked up.</summary>
     [Fact]
     public void Precompile_TakesTheCommitClasses() =>
-        Assert.True(Precompile.Run(new[] { typeof(ExcelEditCommit), typeof(ClipboardKeeper), typeof(CommitTimes) }) > 50);
+        Assert.True(Precompile.Run(new[] { typeof(ExcelEditCommit), typeof(ClipboardKeeper), typeof(StepTimes) }) > 50);
 
     private static bool Add(List<string> to, string what)
     {

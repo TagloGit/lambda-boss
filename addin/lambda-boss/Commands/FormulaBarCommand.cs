@@ -110,7 +110,7 @@ internal static partial class FormulaBarCommand
             Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(FormulaBarTheme), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
                 typeof(FormulaBar.Assist.FormulaBarAssist), typeof(FormulaBar.Assist.WorkbookNames), typeof(FormulaBar.Commands.FormulaBarTextCommands),
                 typeof(FormulaBarResults), typeof(FormulaBarDebugger),
-                typeof(ExcelEditCommit), typeof(EditCommit), typeof(ClipboardKeeper), typeof(CommitRoute), typeof(CommitCheck), typeof(CommitTimes),
+                typeof(ExcelEditCommit), typeof(EditCommit), typeof(ClipboardKeeper), typeof(CommitRoute), typeof(CommitCheck), typeof(StepTimes),
                 typeof(DialogText), typeof(DirectUndo), typeof(GateKeeper), typeof(EnterSteps), typeof(FormulaBarKeyHook), typeof(FormulaBarNative));
 
             var xlMain = new IntPtr(_app.Hwnd);
@@ -627,6 +627,7 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        StepTimes.Opening.Start();
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
@@ -638,9 +639,10 @@ internal static partial class FormulaBarCommand
         var opening = new Opening();
         FormulaBarOverlay.Opening(opening);
         FormulaBarKeyHook.LeaveNextToExcel = false;
-        FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
+        StepTimes.Opening.Step("key taken");
         Post(o =>
         {
+            StepTimes.Opening.Step("overlay's turn");
             if (!opening.Start())
                 return; // too late: Excel has the keys
             var opened = false;
@@ -670,7 +672,13 @@ internal static partial class FormulaBarCommand
             FormulaBarOverlay.Opened();
             if (opening.IsOpen)
             {
-                Post(_ => release());
+                StepTimes.Opening.Step("Excel sees it open");
+                Post(_ =>
+                {
+                    StepTimes.Opening.Step("keys let go");
+                    release();
+                    StepTimes.Opening.Step("played back");
+                });
                 return;
             }
 
@@ -810,7 +818,7 @@ internal static partial class FormulaBarCommand
         finally
         {
             _ownSelection = own;
-            if (how is not null && CommitTimes.Current.End(how) is { } times)
+            if (how is not null && StepTimes.Commit.End(how) is { } times)
                 KeyGate.Log($"FormulaBar: commit {times}{(_warmUp is { IsFinished: false } some ? $"; only {some.Done} of {some.Count} steps warmed up" : "")}");
         }
     }
@@ -819,7 +827,7 @@ internal static partial class FormulaBarCommand
     /// <param name="again">The selection had moved before Excel's edit opened: the second try.</param>
     private static CommitEnd Commit(CommitRequest request, bool again)
     {
-        CommitTimes.Current.Step("Excel's turn");
+        StepTimes.Commit.Step("Excel's turn");
         var source = request.Source;
         if (_wrongCell == source)
             return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
@@ -830,7 +838,7 @@ internal static partial class FormulaBarCommand
             return new CommitEnd.Refused($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
 
         object app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        CommitTimes.Current.Step("cell found");
+        StepTimes.Commit.Step("cell found");
         if (OtherWorkbookInFront(cell) is { } own)
             return WriteFromElsewhere(cell, request, own); // selecting the cell would pull the user back
 
@@ -852,11 +860,11 @@ internal static partial class FormulaBarCommand
                 : new CommitEnd.Refused($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard.");
         }
 
-        CommitTimes.Current.Step("window and selection checked");
+        StepTimes.Commit.Step("window and selection checked");
         string before = CellText(cell);
         var why = CommitRoute.WhyDirect(request.Text, FormulaBarOptions.Get(FormulaBarOptions.Commit), LocaleOf(app),
             FormatOf(cell));
-        CommitTimes.Current.Step("cell read");
+        StepTimes.Commit.Step("cell read");
         if (why is null)
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
@@ -967,7 +975,7 @@ internal static partial class FormulaBarCommand
             try
             {
                 undo = WriteDirectly(cell, request);
-                CommitTimes.Current.Step("written directly");
+                StepTimes.Commit.Step("written directly");
             }
             catch (COMException ex)
             {
