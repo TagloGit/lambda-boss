@@ -765,7 +765,9 @@ internal sealed class GateKeeper
     }
 
     /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
-    public List<ushort> UpsHeldBack() => CommitKeys.UpsHeldBack(_heldAgain.Concat(_held));
+    public List<ushort> UpsHeldBack() => _isOrderLost
+        ? _heldAgain.Concat(_held).Where(k => k.Up && CommitKeys.IsModifier(k.Vk) && !_world.IsDown(k.Vk)).Select(k => k.Vk).Distinct().ToList()
+        : CommitKeys.UpsHeldBack(_heldAgain.Concat(_held));
 
     /// <summary>A key, not of a batch, reached this thread. True: the gate keeps it.</summary>
     /// <param name="key">Which.</param>

@@ -52,6 +52,12 @@ public partial class KeyGateRandomTests
     ///     one dealt with; in one both threads hang for seconds.
     /// </summary>
     private const int KnownPulledBack = 4;
+
+    /// <summary>
+    ///     Of 6000: lost with the message though the user hasn't changed windows, as an opening failed or a click came
+    ///     within milliseconds of the key. None when typing straight on: see <see cref="Keys" />.
+    /// </summary>
+    private const int KnownUntold = 12;
     private const string PulledBack = "and was pulled back";
 
     /// <summary>
@@ -104,6 +110,8 @@ public partial class KeyGateRandomTests
 
         var pulledBack = faults.RemoveAll(f => f.fault!.Contains(PulledBack));
         Assert.True(pulledBack <= KnownPulledBack, $"{pulledBack} of 6000 times the user was pulled back to the formula's workbook, {KnownPulledBack} known");
+        var untold = faults.RemoveAll(f => f.fault!.Contains(GateKeeper.OrderUnknown) && f.fault.StartsWith("DROPPED"));
+        Assert.True(untold <= KnownUntold, $"{untold} of 6000 times keys were lost for their order, {KnownUntold} known");
         Assert.True(faults.Count <= allowed, $"{faults.Count} of 6000 typings went wrong, {allowed} known, first:\n"
                                              + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
     }
@@ -779,15 +787,12 @@ public partial class KeyGateRandomTests
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == GateKeeper.Refused && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
-                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && !(why == GateKeeper.OrderUnknown && (_bookSince != 0 || _clicked || _moved > 0 || _isStrict == 0)) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
+                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && !(why == GateKeeper.OrderUnknown && (_bookSince != 0 || _clicked || _moved > 0)) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why is GateKeeper.Refused or ClickFailed && !_wentElsewhere && Seen - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
                 _wrongDrop ??= "other keys than those typed since the refused Enter, or the click";
         }
-
-        /// <summary>1: keys whose order can't be told are only accepted after a change of window or with a click.</summary>
-        private static readonly int _isStrict = Environment.GetEnvironmentVariable("LAX") == "1" ? 0 : 1;
 
         private const string ClickFailed = "after a click that couldn't be done";
 
@@ -809,7 +814,7 @@ public partial class KeyGateRandomTests
         });
 
         public bool IsEntryOpen => _excelEdits || _opening || _editing;
-        private static readonly int FreeMs = int.Parse(Environment.GetEnvironmentVariable("FREE") ?? "30");
+        private const int FreeMs = 30;
         public int ExcelFreeAt { get; private set; }
         public int OverlayFreeAt { get; private set; }
 

@@ -12,14 +12,14 @@ public partial class KeyGateRandomTests
 {
     private const int Tries = 1000;
 
-    /// <summary>The order of keys on two threads. Meant to come: nothing wrong in any of them.</summary>
+    /// <summary>The order of keys on two threads: nothing wrong in any of them.</summary>
     [Theory]
     [InlineData(Scene.StraightOn, 0, 0)]
     [InlineData(Scene.StraightOnFast, 0, 0)]
     [InlineData(Scene.StraightOnBusy, 0, 0)]
     [InlineData(Scene.OtherBook, 0, 0)]
     [InlineData(Scene.OtherBookBusy, 0, 1)]
-    [InlineData(Scene.OtherBookStuck, 30, 970)]
+    [InlineData(Scene.OtherBookStuck, 0, 1000)]
     public void Keys(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
 
     /// <summary>The overlay sticks for 0.7 to 2.5 s as the <c>=</c> is typed. The second: on in another workbook, often before the limit.</summary>

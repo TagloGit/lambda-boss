@@ -45,6 +45,7 @@ internal static class KeyGate
     private static IntPtr _messageHook;
     private static bool _emptyNext; // Excel's thread only
     private static uint _excelThread;
+    private static uint _overlayThread;
 
     private const int LookMs = 10;
     private const int MaxLooks = 50;
@@ -67,12 +68,16 @@ internal static class KeyGate
             _proc ??= Proc;
             if (excelThread)
                 _excelThread = FormulaBarNative.GetCurrentThreadId();
+            else
+                _overlayThread = FormulaBarNative.GetCurrentThreadId();
             ref var hook = ref excelThread ? ref _excelHook : ref _overlayHook;
             if (hook != IntPtr.Zero)
                 return;
             hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
             _freeProc ??= OnFreeTimer;
             SetTimer(IntPtr.Zero, UIntPtr.Zero, FreeMs, _freeProc);
+            _orderProc ??= OnOrderTimer;
+            SetTimer(IntPtr.Zero, UIntPtr.Zero, OrderMs, _orderProc);
             if (hook == IntPtr.Zero)
                 Log($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
             if (!excelThread || hook == IntPtr.Zero)
@@ -107,6 +112,7 @@ internal static class KeyGate
     /// </summary>
     public static int Hold(bool entering = false)
     {
+        NoteFree();
         using (Gate.Enter())
         {
             Keeper.Hold(entering);
@@ -147,6 +153,9 @@ internal static class KeyGate
             return Keeper.PutBack(turn, busy);
     }
 
+    /// <inheritdoc cref="GateKeeper.IsDropping" />
+    public static bool IsDropping => Keeper.IsDropping;
+
     /// <summary>No key is kept or on its way. Any thread.</summary>
     public static bool IsIdle => Keeper.IsIdle;
 
@@ -184,6 +193,7 @@ internal static class KeyGate
     /// <summary>The same hold goes on, but the keyboard goes back from the overlay to Excel. Before it does.</summary>
     public static void TurnBack()
     {
+        NoteFree();
         using (Gate.Enter())
             Keeper.TurnBack();
     }
@@ -205,6 +215,7 @@ internal static class KeyGate
     /// <summary>Goes on keeping keys, for as long again. Any thread.</summary>
     public static void HoldOn()
     {
+        NoteFree();
         using (Gate.Enter())
             Keeper.HoldOn();
     }
@@ -214,6 +225,7 @@ internal static class KeyGate
     /// <param name="dropWhy">See <see cref="ReleaseOnceOpen" />.</param>
     public static void Release(int hold, string? dropWhy = null)
     {
+        NoteFree();
         using (Gate.Enter())
             Keeper.Release(hold, dropWhy);
     }
@@ -733,6 +745,31 @@ internal static class KeyGate
 
     private const int FreeMs = 100;
     private static TimerProc? _freeProc; // kept alive while a timer runs
+
+    /// <summary>The order of keys on two threads hangs on how lately each was seen with none waiting.</summary>
+    private const int OrderMs = 30;
+    private static TimerProc? _orderProc;
+
+    private static void OnOrderTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        if ((FormulaBarNative.GetCurrentThreadId() == _excelThread ? _excelHook : _overlayHook) == IntPtr.Zero)
+            KillTimer(IntPtr.Zero, id);
+        else if (IsKeeping || FormulaBarOverlay.EditingAnyThread)
+            NoteFree();
+    }
+
+    /// <summary>Our own work begins on one of the two threads: does a key or click wait there?</summary>
+    private static bool NoteFree()
+    {
+        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+            return false;
+        var thread = FormulaBarNative.GetCurrentThreadId();
+        if (thread == _excelThread)
+            _excelFree = Environment.TickCount;
+        else if (thread == _overlayThread)
+            _overlayFree = Environment.TickCount;
+        return true;
+    }
     private static volatile int _excelFree;
     private static volatile int _overlayFree;
     private static volatile bool _beeped;
@@ -841,12 +878,8 @@ internal static class KeyGate
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
                     hung: Environment.TickCount - _overlayRan > 500);
-        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+        if (!NoteFree())
             return;
-        if (onExcel)
-            _excelFree = Environment.TickCount;
-        else
-            _overlayFree = Environment.TickCount;
         if (!Keeper.IsDropping)
             _beeped = false;
         if (!Keeper.IsLosing)
@@ -897,6 +930,7 @@ internal static class KeyGate
 
     private static void LookAgain()
     {
+        NoteFree();
         using (Gate.Enter())
             Keeper.LookAgain();
     }

@@ -1002,11 +1002,12 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>
     ///     An Enter or Esc forwarded just before has ended the formula: typed into the old one, the key would vanish,
-    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit.
+    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit. Or keys
+    ///     typed with it were lost since it was forwarded. A second Esc is meant.
     /// </summary>
     private bool IsTooLate(int virtualKey)
     {
-        if (IsEditing && !_committing)
+        if (IsEditing && !_committing && (!Undo.KeyGate.IsDropping || virtualKey == Undo.CommitKeys.VkEscape))
             return false;
         Undo.KeyGate.LoseKey((ushort)virtualKey);
         return true;
