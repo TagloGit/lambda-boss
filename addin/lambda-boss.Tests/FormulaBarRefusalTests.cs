@@ -115,6 +115,10 @@ public class FormulaBarRefusalTests
 
                 overlay.Tell("Close it again."); // doesn't take the place of it
                 Assert.Equal($"Close it again. {lost}", overlay.Status);
+                overlay.SetPassingStatus("Entered directly.");
+                Assert.Equal($"Entered directly. Close it again. {lost}", overlay.Status);
+                overlay.ShowCell(source with { Address = "A3" }, "=3", CellView.Covered);
+                Assert.Equal($"Entered directly. Close it again. {lost}", overlay.Status);
             }
             catch (Exception ex)
             {

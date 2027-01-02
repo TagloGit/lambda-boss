@@ -16,6 +16,9 @@ internal static class Notice
     public const int ReadMs = 1000;
     public const int LongestMs = 10000;
 
+    /// <summary>The time counts from when Excel is in front: nobody reads it from another program.</summary>
+    public static int? CountsFrom(int? shownAt, bool isExcelInFront, int now) => shownAt is null || isExcelInFront ? shownAt : now;
+
     public static bool IsDue(int shownAt, int actedAt, int now) =>
         unchecked(now - shownAt) < LongestMs && unchecked(actedAt - shownAt) < ReadMs;
 }

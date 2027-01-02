@@ -423,6 +423,12 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (IsEditing)
             return;
+        if (_noticeAt is not null)
+        {
+            Tell($"{message} {Status}"); // what has to be acted on stays, with this before it
+            return;
+        }
+
         SetStatus(message);
         _statusPasses = true;
         _passesFrom = Environment.TickCount + 1000;
@@ -451,9 +457,11 @@ internal sealed class FormulaBarOverlay : Window
     {
         try
         {
+            var isInFront = KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow());
+            _noticeAt = Notice.CountsFrom(_noticeAt, isInFront, Environment.TickCount);
             if (_noticeAt is { } at && !Notice.IsDue(at, KeyGate.ExcelActedAt, Environment.TickCount))
                 SetStatus(null);
-            var bar = _noticeAt is null || IsVisible || !_barThere ? null : FormulaBarNative.RectOf(FormulaBarNative.FindFormulaBar(_xlMain));
+            var bar = _noticeAt is null || !isInFront || IsVisible || !_barThere ? null : FormulaBarNative.RectOf(FormulaBarNative.FindFormulaBar(_xlMain));
             if (bar is not { IsEmpty: false } rect)
             {
                 if (_notice?.IsVisible == true)
