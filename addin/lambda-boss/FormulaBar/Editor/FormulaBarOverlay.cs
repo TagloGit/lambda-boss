@@ -76,6 +76,7 @@ internal sealed class FormulaBarOverlay : Window
     private string _shownText = "";
     private PointedReference? _pointed;
     private bool _committing;
+    private bool _stayAway;
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
     private bool _returnAfterClick;
@@ -257,6 +258,7 @@ internal sealed class FormulaBarOverlay : Window
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
+        DpiChanged += (_, _) => _lastRect = null; // WPF resized it: back over the bar
 
         _settle = new DispatcherTimer(DispatcherPriority.Normal) { Interval = SettleDelay };
         _settle.Tick += (_, _) =>
@@ -490,6 +492,18 @@ internal sealed class FormulaBarOverlay : Window
             return;
         SetExcelWindow(xlMain);
         FinishPointing();
+    }
+
+    /// <summary>
+    ///     Protected View is in front: Excel's own bar shows there. An edit waits, out of sight, for its
+    ///     window to come back.
+    /// </summary>
+    public void StayAway(bool stay)
+    {
+        if (_stayAway == stay)
+            return;
+        _stayAway = stay;
+        Poll();
     }
 
     // ------------------------------------------------------------ showing (#22)
@@ -1030,7 +1044,7 @@ internal sealed class FormulaBarOverlay : Window
                 return;
             }
 
-            var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
+            var excelShown = !_stayAway && FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
             if (IsFloating)
             {
                 if (excelShown)

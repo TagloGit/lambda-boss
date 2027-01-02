@@ -45,6 +45,33 @@ internal static class FormulaBarNative
         return new PixelRect(info.rcWork.Left, info.rcWork.Top, info.rcWork.Width, info.rcWork.Height);
     }
 
+    /// <summary>The whole screen the window is on, and every screen, in physical pixels.</summary>
+    public static (PixelRect Screen, List<PixelRect> All) Screens(IntPtr hwnd)
+    {
+        var all = new List<PixelRect>();
+        var mine = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest);
+        var screen = default(PixelRect);
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            var info = NativeMethods.Monitorinfo.Create();
+            if (NativeMethods.GetMonitorInfo(monitor, ref info))
+            {
+                var r = new PixelRect(info.rcMonitor.Left, info.rcMonitor.Top, info.rcMonitor.Width, info.rcMonitor.Height);
+                all.Add(r);
+                if (monitor == mine)
+                    screen = r;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        return (screen, all);
+    }
+
+    private delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
+
     public static string ClassOf(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero)

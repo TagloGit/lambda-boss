@@ -74,4 +74,39 @@ internal static class OverlayGeometry
         var top = below + height <= area.Bottom || line.Top - area.Top < area.Bottom - line.Bottom ? below : Math.Max(area.Top, above);
         return new PixelRect(left, top, width, height);
     }
+
+    /// <summary>
+    ///     A window moved to lie wholly on <paramref name="screen" />: over its edge, it would take the
+    ///     scaling of the next screen once more of it is there.
+    /// </summary>
+    public static PixelRect Inside(PixelRect window, PixelRect screen) => window with
+    {
+        Left = Math.Max(screen.Left, Math.Min(window.Left, screen.Right - window.Width)),
+        Top = Math.Max(screen.Top, Math.Min(window.Top, screen.Bottom - window.Height))
+    };
+
+    /// <summary>
+    ///     Where a window of up to this size waits out of sight, yet nearer to <paramref name="screen" />
+    ///     than to any other screen: Windows gives a window the scaling of the nearest one. Just below
+    ///     the screen, or on another side when a screen is there; null when all four are taken.
+    /// </summary>
+    public static (int X, int Y)? Waiting(PixelRect screen, IEnumerable<PixelRect> screens, int width, int height)
+    {
+        // In the middle of the side: at its end, a taller screen beside this one would be as near.
+        width = Math.Min(width, screen.Width / 2);
+        height = Math.Min(height, screen.Height / 2);
+        var x = screen.Left + (screen.Width - width) / 2;
+        var y = screen.Top + (screen.Height - height) / 2;
+        var sides = new[]
+        {
+            new PixelRect(x, screen.Bottom + 1, width, height),
+            new PixelRect(x, screen.Top - 1 - height, width, height),
+            new PixelRect(screen.Left - 1 - width, y, width, height),
+            new PixelRect(screen.Right + 1, y, width, height)
+        };
+        foreach (var side in sides)
+            if (!screens.Any(s => s.Left < side.Right && side.Left < s.Right && s.Top < side.Bottom && side.Top < s.Bottom))
+                return (side.Left, side.Top);
+        return null;
+    }
 }

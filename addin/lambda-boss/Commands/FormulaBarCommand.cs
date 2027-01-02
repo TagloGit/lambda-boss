@@ -85,6 +85,8 @@ internal static partial class FormulaBarCommand
             _app.SheetActivate += OnSheetActivate;
             _app.WorkbookActivate += OnWorkbookActivate;
             _app.WindowActivate += OnWindowActivate;
+            _app.ProtectedViewWindowActivate += OnProtectedViewActivate;
+            _app.ProtectedViewWindowDeactivate += OnProtectedViewDeactivate;
             _app.WorkbookBeforeClose += OnWorkbookBeforeClose;
             _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
@@ -178,6 +180,8 @@ internal static partial class FormulaBarCommand
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
             Unsubscribe(() => _app.WorkbookActivate -= OnWorkbookActivate);
             Unsubscribe(() => _app.WindowActivate -= OnWindowActivate);
+            Unsubscribe(() => _app.ProtectedViewWindowActivate -= OnProtectedViewActivate);
+            Unsubscribe(() => _app.ProtectedViewWindowDeactivate -= OnProtectedViewDeactivate);
             Unsubscribe(() => _app.WorkbookBeforeClose -= OnWorkbookBeforeClose);
             Unsubscribe(() => _app.WorkbookBeforeSave -= OnWorkbookBeforeSave);
         }
@@ -352,6 +356,30 @@ internal static partial class FormulaBarCommand
 
     private static void OnWindowActivate(Excel.Workbook wb, Excel.Window wn) => OnExcelMoved();
 
+    private static void OnProtectedViewActivate(Excel.ProtectedViewWindow window) => OnExcelMoved();
+
+    // Excel still counts it as the active one during the event.
+    private static void OnProtectedViewDeactivate(Excel.ProtectedViewWindow window) => ExcelAsyncUtil.QueueAsMacro(OnExcelMoved);
+
+    /// <summary>A file in Protected View is in front: Excel gives no cell for it, and nothing can be edited.</summary>
+    private static bool InProtectedView()
+    {
+        object? window = null;
+        try
+        {
+            window = _app?.ActiveProtectedViewWindow;
+            return window is not null;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
     /// <summary>
     ///     The evaluator's hidden sheet doesn't travel with the file or outlive the workbook: it's
     ///     removed before a save and at close, keeping a saved workbook saved. The next evaluation
@@ -375,11 +403,15 @@ internal static partial class FormulaBarCommand
 
     private static void OnExcelMoved()
     {
-        if (_ownSelection || ExcelEditCommit.IsRunning)
+        if (_app is null || _ownSelection || ExcelEditCommit.IsRunning)
             return;
         try
         {
-            var hwnd = new IntPtr(_app!.Hwnd);
+            var stay = InProtectedView();
+            Post(o => o.StayAway(stay));
+            if (stay)
+                return;
+            var hwnd = new IntPtr(_app.Hwnd);
             if (FormulaBarOverlay.EditingAnyThread)
             {
                 Post(o => o.FollowMidEdit(hwnd));
