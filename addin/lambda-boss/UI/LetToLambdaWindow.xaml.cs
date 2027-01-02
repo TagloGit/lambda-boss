@@ -207,7 +207,7 @@ public partial class LetToLambdaWindow
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;
         _edited = edited;
-        EditedInput? Was(string name) => edited?.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, name));
+        EditedInput? Was(string name) => edited?.Inputs.FirstOrDefault(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, name));
 
         var rowBindings = stateStep != null
             ? StateStepParser.DialogBindings(parsed, stateStep)
@@ -229,21 +229,6 @@ public partial class LetToLambdaWindow
                 IsStateStepRow = stateStep != null,
                 SourceIndex = i
             }));
-
-        // The inputs in the order its callers give them, and optional where they were; then the rest.
-        if (edited != null)
-        {
-            var at = 0;
-            foreach (var input in edited.Inputs)
-            {
-                if (_rows.FirstOrDefault(r => FormulaScopes.NameEquals(r.BindingName, input.Name)) is not { } row)
-                    continue;
-                _rows.Move(_rows.IndexOf(row), at++);
-                row.IsOptional = input.Default != null;
-                if (input.DefaultNow(row.RhsPreview) is { } value)
-                    row.DefaultExpression = value;
-            }
-        }
 
         // A cell that a step reads itself stays as it is in the LAMBDA unless it is made an input.
         if (Theme.Options.On && stateStep == null)
@@ -270,6 +255,25 @@ public partial class LetToLambdaWindow
                     Keep = false,
                     SourceIndex = _rows.Count
                 });
+        }
+
+        // The inputs in the order its callers give them, and optional where they were; then the rest.
+        if (edited != null)
+        {
+            var at = 0;
+            foreach (var input in edited.Inputs)
+            {
+                var name = input.Cell == null ? input.InLet
+                    : _cells.FirstOrDefault(c => string.Equals(c.Cell.Cell, input.Cell, StringComparison.OrdinalIgnoreCase)).Input;
+                if (name == null || _rows.FirstOrDefault(r => FormulaScopes.NameEquals(r.BindingName, name)) is not { } row)
+                    continue;
+                row.Keep = true;
+                row.ParamName = input.Name;
+                _rows.Move(_rows.IndexOf(row), at++);
+                row.IsOptional = input.Default != null;
+                if (input.DefaultNow(input.Cell ?? row.RhsPreview) is { } value)
+                    row.DefaultExpression = value;
+            }
         }
 
         foreach (var row in _rows)

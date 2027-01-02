@@ -92,7 +92,7 @@ internal static class ConvertLetToLambdaCommand
                     LambdaLoader.InjectLambda(result.LambdaName, generatedFormula);
                     Logger.Info($"ConvertLetToLambda: Created '{result.LambdaName}'");
                     if (foldWrite != null) WriteFold(sheet, foldWrite);
-                    if (cell != null) KeepSaved(cell, result.LambdaName, generatedFormula, parsed, edited);
+                    if (cell != null) KeepSaved(cell, parsed, result, edited);
                 }
                 catch (Exception ex)
                 {
@@ -108,11 +108,11 @@ internal static class ConvertLetToLambdaCommand
         }
     }
 
-    private static void KeepSaved(string cell, string name, string formula, ParsedLet let, EditedLambda? before)
+    private static void KeepSaved(string cell, ParsedLet let, LambdaGenerationRequest saved, EditedLambda? before)
     {
         try
         {
-            LambdaEdits.Saved(cell, name, formula, let, before);
+            LambdaEdits.Saved(cell, saved.LambdaName, let, saved, before);
         }
         catch (Exception ex)
         {

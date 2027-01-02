@@ -86,6 +86,7 @@ public partial class RefactorToLetWindow
         });
         LookFrame.Attach(this, "refactor", l => LookFrame.DialogSize(l), l =>
         {
+            _layout = l;
             layout.Arrange(l);
             Arrange();
         });
@@ -128,6 +129,7 @@ public partial class RefactorToLetWindow
     }
 
     private DataTemplate? _tableRow;
+    private LookLayout _layout;
     private RefactorInputRowVm? _at;
 
     private void Arrange()
@@ -144,7 +146,7 @@ public partial class RefactorToLetWindow
     ///     A low screen, as at 150% on a laptop, in a look that lists one thing under the other: the
     ///     names and the preview need the room, and the preview has the steps in it.
     /// </summary>
-    private static bool IsLow => Theme.Options is { On: true, Look.IsClassic: false }
+    private bool IsLow => Theme.Options is { On: true, Look.IsClassic: false } && _layout != LookLayout.Panes
                                  && SystemParameters.WorkArea.Height < 700 * Theme.Options.TextScale;
 
     /// <summary>

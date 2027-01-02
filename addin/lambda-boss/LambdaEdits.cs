@@ -7,6 +7,12 @@ namespace LambdaBoss;
 /// <param name="Written">The value the LET was given for it when the edited cell left it out; else null.</param>
 internal sealed record EditedInput(string Name, string? Default, string? Written = null)
 {
+    /// <summary>Its name in the LET, where the dialog gave it another in the LAMBDA.</summary>
+    public string InLet { get; init; } = Name;
+
+    /// <summary>The cell it stands for, when it was made from one that a step reads; it has no name in the LET.</summary>
+    public string? Cell { get; init; }
+
     /// <summary>The default now: as edited in the LET, if the LET holds it, or else the LAMBDA's own.</summary>
     public string? DefaultNow(string inLet) => Default != null && Written != null && inLet.Trim() != Written.Trim() ? inLet : Default;
 }
@@ -37,11 +43,11 @@ internal static class LambdaEdits
     {
         bool Has(string name) => let.Bindings.Any(b => FormulaScopes.NameEquals(b.Name, name));
         if (!ByCell.TryGetValue(cell, out var edited) || edited.Inputs.Count == 0
-            || refersTo(edited.Name) is not { } now || !LambdaSignatureParser.IsLambdaFormula(now) || !edited.Inputs.All(i => Has(i.Name)))
+            || refersTo(edited.Name) is not { } now || !LambdaSignatureParser.IsLambdaFormula(now) || !edited.Inputs.All(i => RhsOf(let, i) != null))
             return null;
         var kept = edited.Steps.Count(Has);
         return Squash(let.Body) == Squash(edited.Body)
-               || (kept == edited.Steps.Count && let.Bindings.Count == edited.Inputs.Count + kept)
+               || (kept == edited.Steps.Count && let.Bindings.Count == edited.Inputs.Count(i => i.Cell == null) + kept)
                || (kept > 0 && kept * 2 >= edited.Steps.Count)
             ? Today(edited, now, let)
             : null;
@@ -63,10 +69,10 @@ internal static class LambdaEdits
         var inputs = new List<EditedInput>();
         foreach (var p in signature.Parameters)
         {
-            if (RhsOf(let, p) is not { } inLet)
+            var was = edited.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, p)) ?? new EditedInput(p, null);
+            var input = was with { Name = p, Default = DefaultOf(signature, p) };
+            if (RhsOf(let, input) is not { } inLet)
                 return null;
-            var input = new EditedInput(p, DefaultOf(signature, p),
-                edited.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, p))?.Written);
             // A default edited in the LET can name a step there, but not in the LAMBDA.
             inputs.Add(input.DefaultNow(inLet) is { } value && NamesWhatComesLater(value, p, signature.Parameters, let)
                 ? input with { Default = null }
@@ -80,20 +86,34 @@ internal static class LambdaEdits
     ///     The LAMBDA was just saved from that cell's LET, so it is what the cell holds now. A default
     ///     edited in the LET is in the LAMBDA by then, and one changed there later isn't undone by it.
     /// </summary>
-    public static void Saved(string cell, string name, string definition, ParsedLet let, EditedLambda? before)
+    /// <param name="let">The LET as the cell holds it.</param>
+    /// <param name="saved">What the dialog made of it.</param>
+    public static void Saved(string cell, string name, ParsedLet let, LambdaGenerationRequest saved, EditedLambda? before)
     {
-        var inputs = LambdaSignatureParser.Parse(definition).Parameters
-            .Select(p => new EditedInput(p, null,
-                before?.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, p))?.Written == null ? null : RhsOf(let, p)))
-            .ToList();
+        var inputs = saved.Inputs.Where(c => c.Keep).Select(c =>
+            {
+                var inLet = RhsOf(let, c.OriginalBindingName);
+                var was = before?.Inputs.FirstOrDefault(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, c.OriginalBindingName));
+                // What the LET holds for it is the default, unless a call had given it: then it is that call's own value.
+                var given = was is { Default: not null, Written: null };
+                return new EditedInput(c.ParamName, null, given ? null : inLet)
+                {
+                    InLet = c.OriginalBindingName,
+                    Cell = inLet == null ? RhsOf(saved.ParsedLet, c.OriginalBindingName) : null
+                };
+            }).ToList();
         Remember(cell, new EditedLambda(name, inputs, StepsOf(let, inputs), let.Body));
     }
+
+    private static string? RhsOf(ParsedLet let, EditedInput input) => input.Cell == null
+        ? RhsOf(let, input.InLet)
+        : LetCells.In(let).Any(c => string.Equals(c.Cell, input.Cell, StringComparison.OrdinalIgnoreCase)) ? input.Cell : null;
 
     private static string? RhsOf(ParsedLet? let, string name) =>
         let?.Bindings.FirstOrDefault(b => FormulaScopes.NameEquals(b.Name, name))?.RhsText;
 
     private static IReadOnlyList<string> StepsOf(ParsedLet let, IReadOnlyList<EditedInput> inputs) =>
-        let.Bindings.Select(b => b.Name).Where(n => !inputs.Any(i => FormulaScopes.NameEquals(i.Name, n))).ToList();
+        let.Bindings.Select(b => b.Name).Where(n => !inputs.Any(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, n))).ToList();
 
     /// <param name="given">How many arguments the edited cell gave.</param>
     /// <param name="let">The LET written in its place.</param>
@@ -157,7 +177,7 @@ internal static class LambdaEdits
     public static ParsedLet WithInputs(ParsedLet let, EditedLambda edited) => let with
     {
         Bindings = let.Bindings.Select(b =>
-            edited.Inputs.Any(i => FormulaScopes.NameEquals(i.Name, b.Name)) ? b with { IsCalculation = false } : b).ToList()
+            edited.Inputs.Any(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, b.Name)) ? b with { IsCalculation = false } : b).ToList()
     };
 
     /// <summary>

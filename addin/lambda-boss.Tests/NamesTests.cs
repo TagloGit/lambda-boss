@@ -300,6 +300,7 @@ public class NameDefinitionRulesTests
     {
         Assert.Equal("pays", NameDefinitionRules.Suggest(Sel(new CellRect(8, 2, 20, 1), new object?[] { null, 3.0, null, "Pays" }, "herb")));
         Assert.Null(NameDefinitionRules.Suggest(Sel(new CellRect(8, 2, 20, 1), new object?[] { null, 3.0 }, "herb")));
+        Assert.Equal("pays", NameDefinitionRules.Suggest(Sel(new CellRect(8, 2, 20, 1), new object?[] { "%", "Pays" }, "herb")));
     }
 
     [Fact]

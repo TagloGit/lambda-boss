@@ -90,7 +90,11 @@ internal static class NameDefinitionRules
         {
             if (v is null || v is string { Length: 0 } || (past && v is not string))
                 continue;
-            return v is string text ? LetNameSanitizer.Sanitize(text) : null;
+            var name = v is string text ? LetNameSanitizer.Sanitize(text) : null;
+            // A row of units, such as £ or %, stands between the heading and the numbers.
+            if (past && name is null)
+                continue;
+            return name;
         }
 
         return null;

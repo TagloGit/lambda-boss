@@ -274,9 +274,17 @@ internal sealed class LookFrame
     {
         if (!Options.On || Options.Look.IsClassic || !window.IsVisible || window.SizeToContent != SizeToContent.Manual)
             return;
+        var hwnd = new WindowInteropHelper(window).Handle;
+        Frames.TryGetValue(hwnd, out var frame);
+        var known = NativeMethods.GetWindowRect(hwnd, out var before);
         window.Height = Math.Min(window.MaxHeight, window.ActualHeight + by);
-        if (Frames.TryGetValue(new WindowInteropHelper(window).Handle, out var frame))
-            frame.KeepOnScreen();
+        // Opened above its cells, it grows up and not over them.
+        if (known && frame != null && NativeMethods.GetWindowRect(hwnd, out var now)
+            && (Sources ?? Array.Empty<NativeMethods.Rect>()).Concat(ActiveCell is { } own ? new[] { own } : Array.Empty<NativeMethods.Rect>())
+            .Any(c => c.Top >= before.Bottom && c.Top < now.Bottom && c.Left < now.Right && c.Right > now.Left))
+            NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, now.Left, Math.Max(WorkOf(hwnd).Top, now.Top - (now.Bottom - before.Bottom)), 0, 0,
+                NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        frame?.KeepOnScreen();
     }
 
     /// <summary>Moves it up if its new height runs off the bottom of the screen or over the taskbar.</summary>
@@ -285,12 +293,18 @@ internal sealed class LookFrame
         var hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var me))
             return;
+        var work = WorkOf(hwnd);
+        if (me.Bottom <= work.Bottom)
+            return;
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, me.Left, Math.Max(work.Top, work.Bottom - me.Height), 0, 0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+    }
+
+    private static NativeMethods.Rect WorkOf(IntPtr hwnd)
+    {
         var info = NativeMethods.Monitorinfo.Create();
         NativeMethods.GetMonitorInfo(NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest), ref info);
-        if (me.Bottom <= info.rcWork.Bottom)
-            return;
-        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, me.Left, Math.Max(info.rcWork.Top, info.rcWork.Bottom - me.Height), 0, 0,
-            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        return info.rcWork;
     }
 
     private void Drag(object sender, MouseButtonEventArgs e)
@@ -542,6 +556,8 @@ internal sealed class LookFrame
             case LookPlace.Top or LookPlace.Centre when place == LookPlace.Top || KeepsClear:
                 left = excel.Left + (excel.Width - me.Width) / 2;
                 top = excel.Top + (place == LookPlace.Top ? excel.Height / 8 : (excel.Height - me.Height) / 2);
+                left = Math.Max(work.Left, Math.Min(left, work.Right - me.Width));
+                top = Math.Max(work.Top, Math.Min(top, work.Bottom - me.Height));
                 if (KeepsClear)
                     (left, top) = ClearPlace.Choose(me.Width, me.Height, (left, top), ActiveCell,
                         Sources ?? Array.Empty<NativeMethods.Rect>(), sheet, work, (int)(10 * scale));
