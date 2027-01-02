@@ -236,15 +236,6 @@ internal sealed class GateKeeper
     /// <summary>Some of the kept keys were typed in another workbook than the rest.</summary>
     private bool _isMixed;
 
-    /// <summary>An Enter, Tab or Esc typed is on its way, or what it does is.</summary>
-    private bool _isEntering;
-
-    /// <summary>The workbook window it was typed in; 0: can't be told.</summary>
-    private long _enteredIn;
-
-    /// <summary>The one all letters after it were typed in; 0: from several, or can't be told. Null: none yet.</summary>
-    private long? _nextIn;
-
     /// <summary>Of the keys being played back, the letters still to come.</summary>
     private int _comingLetters;
     private bool _enterComing;
@@ -354,10 +345,8 @@ internal sealed class GateKeeper
     private bool IsSwitching => CommitKeys.Switching.Any(_world.IsDown);
 
     /// <summary>Keeps every key from now on. On the thread that is giving the keyboard away.</summary>
-    /// <param name="entering">By the Enter or Esc noted last: see <see cref="HasLeftSinceEnter" />.</param>
-    public void Hold(bool entering = false)
+    public void Hold()
     {
-        _isEntering &= entering || _mode != Mode.Open;
         _fromExcel = _world.OnExcelThread;
         _home = _world.Front == FrontWindow.Ours ? _world.Window : 0;
         if (_home != 0 && EditWindow != 0 && !_fromExcel && (_mode == Mode.PlayingBack || !IsSinceWindow(_world.OverlayFreeAt)))
@@ -939,42 +928,6 @@ internal sealed class GateKeeper
     ///     window came in front was the one it takes now made here.
     /// </summary>
     private bool IsSinceWindow(int freeAt) => freeAt - _world.WindowSince > 0;
-
-    /// <summary>A letter typed by the user, on either thread: where was that?</summary>
-    public void NoteTyped(KeyStroke key)
-    {
-        if (key.Up || !IsLetter(key.Vk))
-            return;
-        // Both threads: an older one, typed before the switch, can still wait for the other.
-        var isHere = IsSinceWindow(_world.ExcelFreeAt) && IsSinceWindow(_world.OverlayFreeAt);
-        var at = isHere || _world.WindowBefore == 0 ? _world.LastWindow : 0;
-        if (_isEntering && (!IsIdle || !_world.IsSettled))
-            _nextIn = _nextIn is null || _nextIn == at ? at : 0;
-        else if (Enters(key))
-            (_isEntering, _enteredIn, _nextIn) = (true, at, null);
-    }
-
-    /// <summary>
-    ///     The user went to another workbook after the Enter or Esc now being dealt with, or it can't be told: they
-    ///     stay there. Typed there, on a formula that points to it, it leads back to the formula's.
-    /// </summary>
-    public bool HasLeftSinceEnter => _isEntering && _enteredIn != _world.Window;
-
-    /// <summary>The formula is in, or given up: where what was typed since goes.</summary>
-    /// <param name="window">The formula's.</param>
-    public void LeadOn(long window)
-    {
-        _home = window;
-        if (HasLeftSinceEnter && _nextIn == _world.Window && _world.Front == FrontWindow.Ours)
-            (_home, _isMixed) = (_world.Window, false); // all of it was typed there
-        // The next formula can be among it, with its Enter.
-        var coming = _playBackLeft > 0 ? _coming.Select(c => c.Key) : Enumerable.Empty<KeyStroke>();
-        var kept = coming.Concat(_heldAgain).Concat(_held).Where(k => !k.Up && IsLetter(k.Vk)).ToList();
-        var enter = kept.FindIndex(Enters);
-        _isEntering = enter >= 0;
-        _enteredIn = _nextIn ?? 0;
-        _nextIn = enter >= 0 && enter < kept.Count - 1 ? _enteredIn : null;
-    }
 
     /// <summary>Excel has gone to this window: what is kept is for there.</summary>
     public void LeadTo(long window) => _home = window;

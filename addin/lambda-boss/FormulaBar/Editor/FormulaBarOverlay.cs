@@ -653,7 +653,6 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing || _committing)
             return;
         SetExcelWindow(xlMain);
-        KeyGate.NoteArrived();
         FinishPointing();
     }
 
@@ -1059,7 +1058,7 @@ internal sealed class FormulaBarOverlay : Window
         UpdateFlags();
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
-        KeyGate.Hold(entering: finish != FinishKey.Pointed);
+        KeyGate.Hold();
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
@@ -1075,7 +1074,7 @@ internal sealed class FormulaBarOverlay : Window
         ShowCell(source, _shownText, _view);
         if (source is not null)
         {
-            KeyGate.Hold(entering: true);
+            KeyGate.Hold();
             CancelRequested?.Invoke(source);
         }
 
@@ -1414,8 +1413,6 @@ internal sealed class FormulaBarOverlay : Window
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         if (_refocusFromCellsOnly && !KeyGate.IsInCells)
             return; // looked at again with the next poll
-        if (_refocusFromCellsOnly && FormulaBarNative.GetForegroundWindow() is var front && KeyGate.IsOurs(front) && FormulaBarNative.ClassOf(front) == FormulaBarNative.ExcelMainClass)
-            SetExcelWindow(front); // another workbook's since: in front of that one, not of ours with ours
         _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
