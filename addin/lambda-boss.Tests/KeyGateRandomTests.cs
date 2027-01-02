@@ -75,6 +75,32 @@ public class KeyGateRandomTests
         Assert.True(world.KeptFor == 3, $"{world.KeptFor} lost");
     }
 
+    /// <summary>The Enter kept is the last key of a play-back: it has come, and isn't one more that is lost.</summary>
+    [Fact]
+    public void AnEnterKeptAtTheEndOfAPlayBack_IsKeptOnce()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false);
+        gate.Release(gate.HoldNumber);
+        // Shift doesn't come up: after ten tries the A goes through with it, which marks the entry.
+        world.ShiftWasDown = true;
+        for (var tries = 0; world.KeptFor == 0 && tries < 20; tries++)
+        {
+            foreach (var k in world.Sent.ToList())
+                gate.Takes(k, ours: true);
+            if (world.KeptFor == 0)
+                gate.LookAgain();
+        }
+
+        Assert.True(world.KeptFor == 1, "the Enter was kept");
+        world.Now += 500;
+        gate.LookForPause();
+        Assert.True(gate.IgnoresKeys, "the next Enter enters");
+    }
+
     /// <summary>Nothing happens in it, and no key waits.</summary>
     private sealed class StillWorld : IKeyWorld
     {
@@ -90,12 +116,20 @@ public class KeyGateRandomTests
         public int ExcelFreeAt => Now;
         public int OverlayFreeAt => Now;
         public bool IsDown(ushort vk) => false;
-        public bool WasDown(ushort vk) => false;
-        public int Send(IReadOnlyList<KeyStroke> keys, bool playBack) => keys.Count;
+        public bool ShiftWasDown { get; set; }
+        public IReadOnlyList<KeyStroke> Sent { get; private set; } = Array.Empty<KeyStroke>();
+        public bool WasDown(ushort vk) => ShiftWasDown && vk == CommitKeys.VkLShift;
+
+        public int Send(IReadOnlyList<KeyStroke> keys, bool playBack)
+        {
+            Sent = keys.ToList();
+            return keys.Count;
+        }
+
         public void LookAgainIn(int ms) { }
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why) { }
         public void Lost(int keys, bool afterEnter) { }
-        public void Kept(int missing) => KeptFor = missing;
+        public void Kept(int missing, int typedOn) => (KeptFor, ShiftWasDown) = (missing, false);
         public void Log(string message) { }
     }
 
@@ -314,10 +348,11 @@ public class KeyGateRandomTests
             _elsewhere.Clear();
         }
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn)
         {
-            Note($"Enter kept for {missing}");
-            _keptAt = _typed.Count - 1;
+            Note($"Enter kept for {missing}, {typedOn} typed on");
+            if (typedOn == 0)
+                _keptAt = _typed.Count - 1;
         }
 
         /// <summary>How many were typed when an Enter of this entry was kept for its missing keys; -1: none since the last loss.</summary>

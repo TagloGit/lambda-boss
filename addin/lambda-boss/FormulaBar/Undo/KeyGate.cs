@@ -464,10 +464,12 @@ internal static class KeyGate
 
         public int OverlayFreeAt => _overlayFree;
 
-        public void Kept(int missing)
+        public void Kept(int missing, int typedOn)
         {
-            MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key was" : $"{missing} keys were")} lost here. Check it, then press Enter again.");
+            if (typedOn == 0)
+                MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key was" : $"{missing} keys were")} lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
