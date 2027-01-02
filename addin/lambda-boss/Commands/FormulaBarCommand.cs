@@ -1037,6 +1037,8 @@ internal static partial class FormulaBarCommand
         var front = FormulaBarNative.GetForegroundWindow();
         if (!KeyGate.IsOurs(front) || FormulaBarNative.RootOwnerOf(front) == window)
             ExcelEditCommit.FocusGrid(window);
+        else if (front == FormulaBarOverlay.HandleAnyThread)
+            ExcelEditCommit.FocusGrid(FormulaBarNative.RootOwnerOf(front)); // where the user went: on a formula there, the overlay would keep the keyboard
         return new CommitEnd.Written(window, stays ? request with { Finish = FinishKey.None } : request, () =>
         {
             if (tell && writes)
