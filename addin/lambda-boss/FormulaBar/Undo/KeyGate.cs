@@ -24,7 +24,7 @@ internal static class KeyGate
     private const ushort PlayBackScan = 0x6E;
 
     /// <summary>A hold this old was forgotten.</summary>
-    private const int ForgottenMs = 10000;
+    public const int ForgottenMs = 10000;
 
     /// <summary>Keys played back this long ago, and no longer on their way, went somewhere else.</summary>
     private const int LostMs = 2000;
@@ -276,7 +276,6 @@ internal static class KeyGate
     private static void PlayBackLocked()
     {
         var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
-        keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
         if (keys.Count > 0 && IsSwitching)
         {
             // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
@@ -296,6 +295,10 @@ internal static class KeyGate
             return;
         }
 
+        // A modifier let go while another program had the keyboard. Only then: otherwise its release is
+        // on its way, behind other keys, and here would come too soon (=SuM).
+        if (_switchingSince is not null)
+            keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
         _switchingSince = null;
         Released.Clear();
         HeldAgain.Clear();

@@ -48,6 +48,9 @@ internal static class ExcelEditCommit
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
 
+    /// <summary>When Alt or Win was first seen down; null: it's up.</summary>
+    private static int? _switchingSince;
+
     private static CommitKeys.Content _content;
     private static int _notDelivered;
     private static string? _reason;
@@ -101,6 +104,7 @@ internal static class ExcelEditCommit
         _opening = true;
         _ticks = _quietTicks = _escapes = _notDelivered = 0;
         _changed = _refused = _away = false;
+        _switchingSince = null;
         _reason = null;
         _timerProc = OnTimer;
         _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TickMs, _timerProc);
@@ -185,8 +189,16 @@ internal static class ExcelEditCommit
         }
 
         if (KeyGate.IsSwitching)
-            return; // wait for Alt or Win to come up, and see who is in front then
+        {
+            // Wait for Alt or Win to come up, and see who is in front then.
+            var now = Environment.TickCount;
+            _switchingSince ??= now;
+            if (ours && now - _switchingSince > KeyGate.ForgottenMs)
+                GiveUp(job);
+            return;
+        }
 
+        _switchingSince = null;
         if (ours)
             _ticks++;
         if (_ticks > MaxTicks)
@@ -273,6 +285,20 @@ internal static class ExcelEditCommit
         End(_refused || _away ? !_opening && job.IsWritten() : _changed || job.Unchanged || job.IsWritten());
     }
 
+    /// <summary>
+    ///     Alt or Win has seemed down for so long that its release was lost. With it, a real Esc could
+    ///     switch programs, so Excel's edit window is posted one; the overlay still has the text.
+    /// </summary>
+    private static void GiveUp(EditCommit job)
+    {
+        Logger.Info("FormulaBar: Alt or Win down for 10 s during a commit: given up");
+        var editing = !FormulaBarKeyHook.IsExcelReady();
+        if (editing)
+            PostMessage(FormulaBarNative.GetFocus(), WmKeyDown, new IntPtr(CommitKeys.VkEscape), new IntPtr(1));
+        _reason = "Alt or the Windows key seems to be held down. Tap it, then press Enter again.";
+        End(!editing && !_opening && (_changed || job.IsWritten()));
+    }
+
     /// <summary>One key to <paramref name="front" />, a window of Excel's own thread. False when it isn't in front.</summary>
     private static bool Press(ushort vk, IntPtr front) =>
         FormulaBarNative.GetWindowThreadProcessId(front, out _) == FormulaBarNative.GetCurrentThreadId()
@@ -326,6 +352,7 @@ internal static class ExcelEditCommit
     }
 
     private const uint WmClose = 0x0010;
+    private const uint WmKeyDown = 0x0100;
     private const uint WmCommand = 0x0111;
     private const int IdNo = 7;
 
