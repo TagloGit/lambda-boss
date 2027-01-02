@@ -23,7 +23,7 @@ internal sealed class BarLook
 
     // As Excel colours them. Before Excel, which is made from it.
     private static readonly Color[] ExcelBrackets =
-        new[] { "#C0392B", "#7B3FC4", "#1E8449", "#C26A00", "#006DB3", "#B02A7C" }.Select(Parse).ToArray();
+        new[] { "#C0392B", "#7B3FC4", "#1E8449", "#B06000", "#006DB3", "#B02A7C" }.Select(Parse).ToArray();
 
     private readonly Dictionary<string, object> _values = new();
     private readonly LookOptions? _madeFrom;
@@ -72,7 +72,7 @@ internal sealed class BarLook
 
         Set(nameof(FormulaBarTheme.Background), "#FFFFFF");
         Set(nameof(FormulaBarTheme.Foreground), "#1F1F1F");
-        Set(nameof(FormulaBarTheme.SpilledForeground), "#9A9A9A");
+        Set(nameof(FormulaBarTheme.SpilledForeground), "#8E8E8E");
         Set(nameof(FormulaBarTheme.HelpForeground), "#6A6A6A");
         Set(nameof(FormulaBarTheme.ReadOnlyBorder), "#D4D4D4");
         Set(nameof(FormulaBarTheme.EditingBorder), "#217346");
@@ -122,7 +122,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.ListThumb), "#C8C8C8");
         Set(nameof(FormulaBarTheme.TipBackground), "#FBFBF4");
 
-        Set(nameof(FormulaBarTheme.Ghost), "#9A9A9A");
+        Set(nameof(FormulaBarTheme.Ghost), "#8E8E8E");
         Set(nameof(FormulaBarTheme.Problem), "#C00000");
         Set(nameof(FormulaBarTheme.ProblemBackground), "#FDE2E2");
         Set(nameof(FormulaBarTheme.Evaluated), "#559CC3E6");

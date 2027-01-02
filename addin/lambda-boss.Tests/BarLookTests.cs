@@ -24,11 +24,11 @@ public class BarLookTests
         new(look, dark, text, 1, font, null, true, Colouring: extra);
 
     [Fact]
-    public void WithoutALook_EveryColourAndSizeIsAsBefore()
+    public void WithoutALook_EveryColourAndSizeIsExcelsWhite()
     {
         var before = new Dictionary<string, string>
         {
-            ["Background"] = "#FFFFFFFF", ["Foreground"] = "#FF1F1F1F", ["SpilledForeground"] = "#FF9A9A9A", ["HelpForeground"] = "#FF6A6A6A",
+            ["Background"] = "#FFFFFFFF", ["Foreground"] = "#FF1F1F1F", ["SpilledForeground"] = "#FF8E8E8E", ["HelpForeground"] = "#FF6A6A6A",
             ["ReadOnlyBorder"] = "#FFD4D4D4", ["EditingBorder"] = "#FF217346", ["LineNumbers"] = "#FFA0A0A0", ["CurrentLine"] = "#FFF2F7F4",
             ["StatusBackground"] = "#FFFDECEA", ["StatusForeground"] = "#FFA4262C", ["BracketMatch"] = "#FFC8DCF5", ["BracketLone"] = "#FFF8C4C4",
             ["ButtonForeground"] = "#FF808080", ["WindowText"] = SystemColors.ControlTextBrush.ToString(), ["PanelText"] = "#FF000000",
@@ -41,7 +41,7 @@ public class BarLookTests
             ["ListLetName"] = "#FF7A3E9D", ["ListFunction"] = "#FF0033B3", ["ListName"] = "#FF007A7A", ["ListValue"] = "#FF098658",
             ["ListSheet"] = "#FFB35C00", ["ListTable"] = "#FF1E8449", ["ListBorder"] = "#FFC6C6C6", ["ListSelected"] = "#FFD5E8DC",
             ["ListDetail"] = "#FF707070", ["ListKind"] = "#FF9A9A9A", ["ListThumb"] = "#FFC8C8C8", ["TipBackground"] = "#FFFBFBF4",
-            ["Ghost"] = "#FF9A9A9A", ["Problem"] = "#FFC00000", ["ProblemBackground"] = "#FFFDE2E2", ["Evaluated"] = "#559CC3E6",
+            ["Ghost"] = "#FF8E8E8E", ["Problem"] = "#FFC00000", ["ProblemBackground"] = "#FFFDE2E2", ["Evaluated"] = "#559CC3E6",
             ["ErrorOrigin"] = "#40E83B3B", ["Squiggle"] = "#FFD00000", ["Occurrence"] = "#40F0B020", ["OccurrenceEdge"] = "#C0D09010",
             ["MapBackground"] = "#14808080", ["MapInk"] = "#90606070", ["MapView"] = "#283070D0", ["MapViewEdge"] = "#903070D0",
             ["StepperBackground"] = "#FFE8F1EC", ["StepperBorder"] = "#FF9CC3AD", ["StepperForeground"] = "#FF217346", ["StepperOff"] = "#FF999999",
@@ -53,7 +53,7 @@ public class BarLookTests
         };
         var now = BarLook.Excel.Values.ToDictionary(p => p.Key, p => Text(p.Value));
         Assert.Equal(before.OrderBy(p => p.Key), now.OrderBy(p => p.Key));
-        Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFC26A00", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
+        Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFB06000", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
         Assert.Null(BarLook.Excel.Controls);
         Assert.Equal(1, BarLook.Excel.TextScale);
         Assert.Equal(0.55, BarLook.Excel.OldCardOpacity);
@@ -160,10 +160,6 @@ public class BarLookTests
     [Fact]
     public void AChoiceReadsAsItsLabel() => Assert.Equal("Excel's white", new BarChoice("excel", "Excel's white").ToString());
 
-    /// <summary>
-    ///     The colours without a look are as they always were, and some fall short on plain white already:
-    ///     those lose next to nothing when selected.
-    /// </summary>
     [Fact]
     public void WithoutALook_SelectedTextCanBeRead_AndTheSelectionSeen()
     {
@@ -173,10 +169,14 @@ public class BarLookTests
         Assert.Equal(255, selection.A);
         foreach (var name in new[] { "Foreground", "Function", "Reference", "DefinedName", "LetName", "String", "Number", "Error" })
             Assert.True(BarLook.Contrast(Of(name), selection) >= BarLook.LeastContrast, $"{name}: {BarLook.Contrast(Of(name), selection):0.00}");
-        foreach (var colour in look.Brackets.Select(b => ((SolidColorBrush)b).Color)
-                     .Concat(new[] { Of("SpilledForeground"), Of("Ghost"), Of("FoldMarker") }))
-            Assert.True(BarLook.Contrast(colour, selection) >= Math.Min(BarLook.LeastContrast, 0.97 * BarLook.Contrast(colour, Colors.White)),
-                $"{colour}: {BarLook.Contrast(colour, selection):0.00}");
+        foreach (var on in new[] { Colors.White, selection })
+        {
+            foreach (var bracket in look.Brackets.Select(b => ((SolidColorBrush)b).Color))
+                Assert.True(BarLook.Contrast(bracket, on) >= BarLook.LeastContrast, $"{bracket} on {on}: {BarLook.Contrast(bracket, on):0.00}");
+            // Grey on purpose, and clearly paler than the formula.
+            foreach (var name in new[] { "SpilledForeground", "Ghost" })
+                Assert.InRange(BarLook.Contrast(Of(name), on), 3, 4);
+        }
 
         var edge = ((SolidColorBrush)look.SelectionEdge.Brush).Color;
         var plain = new[] { "Background", "CurrentLine", "BracketMatch", "BracketLone", "ProblemBackground" }.Select(Of).ToList();
