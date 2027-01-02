@@ -46,6 +46,7 @@ internal static partial class FormulaBarCommand
 
     /// <summary>The cell of an edit that opened while another cell was active (main thread).</summary>
     private static SourceCell? _wrongCell;
+    private static bool _isWrongBook; // it is in another workbook than the one it was typed in
 
     private static TimerProc? _readProc; // kept alive while the timer runs
 
@@ -685,7 +686,9 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
-        if (!IsCellInFront(excelWindow))
+        // No window is in front for a moment during a switch. The sheet with the keyboard is there, or the key wouldn't be.
+        var typedIn = excelWindow != IntPtr.Zero ? excelWindow : FormulaBarNative.TopLevelOf(FormulaBarNative.GetFocus());
+        if (!IsCellInFront(typedIn))
         {
             KeyGate.Log($"FormulaBar: {key} left to Excel: its active cell isn't in the workbook in front yet");
             return false;
@@ -703,7 +706,7 @@ internal static partial class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         var opening = new Opening();
-        FormulaBarOverlay.Opening(opening, excelWindow);
+        FormulaBarOverlay.Opening(opening, typedIn);
         FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
         Post(o =>
@@ -901,7 +904,11 @@ internal static partial class FormulaBarCommand
     {
         var source = request.Source;
         if (_wrongCell == source)
-            return new CommitEnd.Refused($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
+        {
+            return new CommitEnd.Refused(_isWrongBook
+                ? $"Not entered: this opened on {source.Address} of {source.Workbook}, but you typed it in another workbook. Copy it, press Esc and start again in the right cell."
+                : $"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again.");
+        }
 
         var cell = Resolve(source);
         if (cell is null)
@@ -1502,6 +1509,7 @@ internal static partial class FormulaBarCommand
                 {
                     Logger.Info($"FormulaBar: the edit opened on {source}, but {(isElsewhere ? "it was typed in another workbook's window" : $"the active cell is {active}")}: left");
                     _wrongCell = source;
+                    _isWrongBook = isElsewhere;
                     Post(o => o.LeaveWrongCell());
                     ReadSoon();
                     return;
