@@ -290,13 +290,27 @@ public class ChainCommandTests
     {
         const string text = "=array.BIROW(A1:C3)";
         Assert.Equal(ChainCommitKind.WaitForNames, ChainCommit.Decide(text, true, namesArrived: false, null).Kind);
-        // Given up on (too slow, or the read failed): written as typed.
-        var late = ChainCommit.Decide(text, true, namesArrived: true, null);
+        // Given up on (too slow, or the read failed): the edit stays open and says so; Enter again writes it as typed.
+        Assert.Equal(ChainCommitKind.Refuse, ChainCommit.Decide(text, true, namesArrived: true, null).Kind);
+        var late = ChainCommit.Decide(text, true, namesArrived: true, null, told: true);
         Assert.Equal(ChainCommitKind.AsTyped, late.Kind);
         Assert.Equal(text, late.Text);
         // With the names: a name, not a chain.
         Assert.Equal(ChainCommitKind.AsTyped, ChainCommit.Decide(text, true, true, Library).Kind);
     }
+
+    [Theory]
+    [InlineData("=A1*1.5")]
+    [InlineData("=EXPON.DIST(A1,2,TRUE)")]
+    [InlineData("=\"a.b\"&A1")]
+    public void Enter_DoesNotWaitForNames_WhenTheDotsCannotBeAChain(string text) =>
+        Assert.Equal(ChainCommitKind.AsTyped, ChainCommit.Decide(text, true, namesArrived: false, null).Kind);
+
+    [Theory]
+    [InlineData("=x.MYFN")]
+    [InlineData("=Sales.UNIQUE")]
+    public void Enter_WaitsForNames_WhenTheyDecide(string text) =>
+        Assert.Equal(ChainCommitKind.WaitForNames, ChainCommit.Decide(text, true, namesArrived: false, null).Kind);
 
     [Fact]
     public void Enter_TranspilesChains_RefusesUnreadableOnes_AndSkipsTextWithoutDots()

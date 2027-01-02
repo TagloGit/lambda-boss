@@ -56,8 +56,14 @@ public static class Labs
         "Names: Ctrl+Shift+N, Ctrl+Shift+R, Ctrl+F3",
         "Ctrl+Shift+N names the selection the right way (a spill as =A1#, a Table column as =Table[Column], else the range with a warning when it stops short of its data), a name made in the Name Box on a spill's range becomes =A1#, Ctrl+Shift+R renames the name at hand (every formula following), Ctrl+F3 lists every name in place of Name Manager (Alt+N there opens it), and the popup's Names: undo reverses the add-in's last name change.");
 
+    /// <summary>Several looks to choose from (#584). Off: the classic look, whatever the settings say.</summary>
+    public static readonly LabsSwitch LookAndFeel = new(
+        "look-and-feel",
+        "Look and feel: choose how Lambda Boss looks",
+        "Adds a Look section at the top of this window: five looks, light or dark, text size, spacing, code font and where windows open. Changes show at once. The popup also gets Next look, and Alt+1 to Alt+9 run its first nine rows. Off puts everything back as it was.");
+
     public static readonly IReadOnlyList<LabsSwitch> All =
-        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, FormulaBar, Names };
+        new[] { PopupChannelBadge, State, CheckFormula, GatherNext, ExampleCheck, FormulaBar, Names, LookAndFeel };
 
     public static bool IsOn(LabsSwitch labsSwitch) =>
         Settings.Current.LabsSwitchesOn.Contains(labsSwitch.Id);

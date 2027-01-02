@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 
 using ExcelDna.Integration;
 
@@ -49,10 +50,27 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         NamesCommand.Stop(excelShuttingDown: _isExcelShutdown);
         LambdaSkeletonCommand.Stop();
         ShowLambdaPopupCommand.Cleanup();
+        ReleaseExcelObjects();
 
         _disposed = true;
 
         Logger.Info("Lambda Boss add-in shutdown complete");
+    }
+
+    /// <summary>
+    ///     Lets go of the Excel objects our code has finished with (the popup's scan of the names, for
+    ///     one) while Excel is still there to take them back. Left to the garbage collector, they are
+    ///     released as the process exits, after Excel has freed them, and Excel crashes (#534).
+    ///     Runs after everything else has stopped, so nothing holds on to them.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ReleaseExcelObjects()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        // A second pass for what the first pass's finalizers let go of.
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
     }
 
     public void AutoOpen()
@@ -81,6 +99,9 @@ public sealed class AddIn : IExcelAddIn, IDisposable
             ExcelComAddInHelper.LoadComAddIn(new ShutdownMonitor());
 
             ExcelAsyncUtil.QueueAsMacro(DeferredInit);
+
+            // Look and feel (Labs, #584): the theme every window draws from.
+            UI.Theming.Theme.Refresh();
 
             // Argument hints (on by default, Settings.ArgumentHints; spec 0013). AutoOpen is a macro context, which Install needs.
             LambdaHints.StartIfEnabled();
