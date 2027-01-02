@@ -840,7 +840,7 @@ public partial class GatherWindow
         if (lambda != null)
             tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
         else if (_gatherNext)
-            tail += "\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
+            tail += "\n\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
         CodeLine.SetOf(FormulaTail, new CodeLine((lead.Length == 0 ? "" : lead + "\n") + tail, names, marked));
     }
 
