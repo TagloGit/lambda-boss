@@ -573,9 +573,11 @@ public partial class LambdaPopup
         if (_mode == PopupMode.Commands)
         {
             var found = SlashCommandFilter.Filter(_allCommands, rawQuery);
-            CommandsList.ItemsSource = Theme.Options.On && rawQuery.TrimStart('/').Length == 0
-                ? CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, Settings.Current.CommandUse)
-                : found;
+            if (Theme.Options.On)
+                found = rawQuery.TrimStart('/').Length > 0
+                    ? CommandOrder.MarkPins(found, Settings.Current.PinnedCommands)
+                    : CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, CommandUse.Read());
+            CommandsList.ItemsSource = found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
             ShowDetail();
@@ -758,10 +760,7 @@ public partial class LambdaPopup
             return;
         // Next look is pressed over and over to try them, which says nothing about what is used.
         if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
-        {
-            Settings.Current.CommandUse = CommandOrder.Used(Settings.Current.CommandUse, cmd.Name);
-            Settings.Current.Save();
-        }
+            CommandUse.Add(cmd.Name);
 
         cmd.Invoke();
     }
@@ -779,7 +778,11 @@ public partial class LambdaPopup
         CommandsList.SelectedItem = CommandsList.Items.OfType<SlashCommand>().FirstOrDefault(c => c.Name == chosen.Name);
         CommandsList.ScrollIntoView(CommandsList.SelectedItem);
         if (inList)
-            SearchBox.Focus();
+        {
+            CommandsList.UpdateLayout();
+            (CommandsList.ItemContainerGenerator.ContainerFromItem(CommandsList.SelectedItem) as ListBoxItem)?.Focus();
+        }
+
         StatusText.Text = Settings.Current.PinnedCommands.Split(';').Contains(chosen.Name)
             ? $"{chosen.Name} is pinned to the top. Ctrl+P lets it go."
             : $"{chosen.Name} is no longer pinned.";

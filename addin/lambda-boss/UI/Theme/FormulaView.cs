@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -6,6 +7,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+
+using LambdaBoss.Common;
 
 namespace LambdaBoss.UI.Theming;
 
@@ -17,13 +20,23 @@ internal sealed class FormulaView
 {
     private readonly TextBox _box;
     private readonly RichTextBox _view;
+    private readonly string _sizeKey;
+    private readonly DebouncedAction _soon;
     private readonly List<Run> _names = new();
     private Func<string?>? _current;
     private string? _marked;
 
-    private FormulaView(TextBox box)
+    // A longer formula takes long enough to colour that it waits for a pause in the typing.
+    private const int QuickToColour = 1500;
+
+    // A second formula, or a note and one, after a blank line: "Written to D5: =FARE(B5)", "STEP =\nLAMBDA(…)".
+    private static readonly Regex NextFormula = new(@"\n\n(?=\S+ =\n|[^\n=""(]+: =)", RegexOptions.CultureInvariant);
+
+    private FormulaView(TextBox box, string sizeKey)
     {
         _box = box;
+        _sizeKey = sizeKey;
+        _soon = new DebouncedAction(TimeSpan.FromMilliseconds(150), Write);
         _view = new RichTextBox
         {
             IsReadOnly = true,
@@ -36,19 +49,40 @@ internal sealed class FormulaView
         AutomationProperties.SetAutomationId(_view, box.Name);
         _view.SetResourceReference(Control.FontFamilyProperty, ThemeKeys.CodeFont);
         _view.SetResourceReference(Control.BackgroundProperty, ThemeKeys.Surface);
+        DataObject.AddCopyingHandler(_view, OnCopying);
+    }
+
+    // As from the plain box: no colours, and no line break after the end.
+    private void OnCopying(object sender, DataObjectCopyingEventArgs e)
+    {
+        if (e.IsDragDrop)
+            return;
+        e.CancelCommand();
+        try
+        {
+            var text = _view.Selection.Text;
+            Clipboard.SetText(text.EndsWith("\r\n", StringComparison.Ordinal) ? text.Substring(0, text.Length - 2) : text);
+        }
+        catch (Exception ex)
+        {
+            Logger.Info($"FormulaView: not copied ({ex.Message})");
+        }
     }
 
     /// <summary>
     ///     Puts a coloured view over <paramref name="box" /> and returns what now stands in its place.
     ///     With look and feel off that is the box itself, untouched.
     /// </summary>
-    public static (FrameworkElement Place, FormulaView? View) Over(TextBox box)
+    public static (FrameworkElement Place, FormulaView? View) Over(
+        TextBox box, string sizeKey = ThemeKeys.SizeNote, string? marginKey = null)
     {
         if (!Theme.Options.On || box.Parent is not Grid parent)
             return (box, null);
 
-        var view = new FormulaView(box);
+        var view = new FormulaView(box, sizeKey);
         var place = new Grid { Margin = box.Margin, MaxHeight = box.MaxHeight };
+        if (marginKey != null)
+            place.SetResourceReference(FrameworkElement.MarginProperty, marginKey);
         Grid.SetRow(place, Grid.GetRow(box));
         var at = parent.Children.IndexOf(box);
         parent.Children.RemoveAt(at);
@@ -60,7 +94,13 @@ internal sealed class FormulaView
         parent.Children.Insert(at, place);
 
         Theme.Attach(view._view, onChanged: view.Restyle);
-        box.TextChanged += (_, _) => view.Write();
+        box.TextChanged += (_, _) =>
+        {
+            if (box.Text.Length <= QuickToColour)
+                view.Write();
+            else
+                view._soon.Trigger();
+        };
         view.Restyle();
         return (place, view);
     }
@@ -84,15 +124,17 @@ internal sealed class FormulaView
     {
         _box.Visibility = Coloured ? Visibility.Collapsed : Visibility.Visible;
         _view.Visibility = Coloured ? Visibility.Visible : Visibility.Collapsed;
-        _view.FontSize = Theme.Size(ThemeKeys.SizeNote);
+        _view.FontSize = Theme.Size(_sizeKey);
         _view.Padding = Theme.Space(ThemeKeys.PadField);
         Write();
     }
 
     private void Write()
     {
+        _soon.Cancel();
         if (!Coloured)
             return;
+        double down = _view.VerticalOffset, along = _view.HorizontalOffset;
         _names.Clear();
         _marked = null;
         var text = _box.Text.Replace("\r\n", "\n");
@@ -111,31 +153,15 @@ internal sealed class FormulaView
         if (_box.TextWrapping == TextWrapping.NoWrap)
             document.PageWidth = Math.Ceiling(WidthOf(text)) + 8;
         _view.Document = document;
+        _view.ScrollToVerticalOffset(down);
+        _view.ScrollToHorizontalOffset(along);
         Mark(show: false);
     }
 
-    /// <summary>Coloured pieces of <paramref name="text" />; a line that isn't a formula is a quiet note.</summary>
+    /// <summary>Coloured pieces of <paramref name="text" />; a note before one is quiet.</summary>
     internal static IEnumerable<Inline> Runs(string text, IEnumerable<string>? names = null)
     {
-        var pieces = new List<(string Text, InkKind Kind)>();
-        // A note and a second formula can follow the first after a blank line: "Writes to D5: =FARE(B5)".
-        foreach (var (part, i) in text.Split(new[] { "\n\n" }, StringSplitOptions.None).Select((p, i) => (p, i)))
-        {
-            if (i > 0)
-                pieces.Add(("\n\n", InkKind.Plain));
-            var formula = i == 0 || part.StartsWith("=", StringComparison.Ordinal) ? 0 : part.IndexOf(": =", StringComparison.Ordinal) + 2;
-            if (i > 0 && formula == 1)
-            {
-                pieces.Add((part, InkKind.Plain));
-                continue;
-            }
-
-            if (formula > 0)
-                pieces.Add((part.Substring(0, formula), InkKind.Plain));
-            pieces.AddRange(FormulaInk.Split(part.Substring(formula), names));
-        }
-
-        foreach (var (words, kind) in pieces)
+        foreach (var (words, kind) in Pieces(text, names))
         {
             var first = true;
             foreach (var line in words.Split('\n'))
@@ -150,6 +176,28 @@ internal sealed class FormulaView
                 yield return run;
             }
         }
+    }
+
+    internal static IReadOnlyList<(string Text, InkKind Kind)> Pieces(string text, IEnumerable<string>? names = null)
+    {
+        var pieces = new List<(string Text, InkKind Kind)>();
+        foreach (var (part, i) in NextFormula.Split(text).Select((p, i) => (p, i)))
+        {
+            if (i > 0)
+                pieces.Add(("\n\n", InkKind.Plain));
+            var note = i > 0 ? part.IndexOf(": =", StringComparison.Ordinal) + 2 : 0;
+            if (i > 0 && note > 1 && part.IndexOf('\n') is var line && (line < 0 || line > note))
+                pieces.Add((part.Substring(0, note), InkKind.Plain));
+            else
+                note = 0;
+            // On its own, what doesn't start as a formula is a message.
+            if (i == 0 && names == null && !part.StartsWith("=", StringComparison.Ordinal))
+                pieces.Add((part, InkKind.Plain));
+            else
+                pieces.AddRange(FormulaInk.Split(part.Substring(note), names));
+        }
+
+        return pieces;
     }
 
     private static string ColourOf(InkKind kind) => kind switch

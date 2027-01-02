@@ -322,7 +322,7 @@ public partial class GatherWindow
     // The rows and the messages take their brushes from code, so they are asked for them again.
     private void OnThemeChanged()
     {
-        ShowFormulaRows();
+        RefreshPreview();
         ReadNextValue();
         foreach (var row in BindingsList.Items.OfType<GatherRowVm>().Concat(OrphansList.Items.OfType<GatherRowVm>()))
             row.Restyle();
@@ -352,6 +352,8 @@ public partial class GatherWindow
         if (!ReferenceEquals(BindingsList.ItemTemplate, rows))
             BindingsList.ItemTemplate = rows;
         // The frame arranges before the constructor has set the fields, and the constructor asks again.
+        if (_result != null && !_gatherNext)
+            WalkHintText.Text = classic ? BuildWalkHint(_result) : BuildPlainHint(_result);
         if (_result == null || !_gatherNext)
             return;
         const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
@@ -735,6 +737,7 @@ public partial class GatherWindow
     private DataTemplate? _tableRow;
     private GatherRowVm? _at;
     private bool _readingValues;
+    private List<string> _names = new();
 
     /// <summary>
     ///     Reads what the rows' cells hold, one at a time while nothing else is going on: the window
@@ -780,7 +783,11 @@ public partial class GatherWindow
 
         var name = CurrentLambdaName();
         var lambda = name.Length > 0 && ExcelNameValidator.Validate(name).IsValid ? BuildLambda(name) : null;
+        // The same list while the names are the same: a row whose line hasn't changed isn't drawn again.
         var names = _rows.Where(r => r.Include).Select(r => r.Name).ToList();
+        if (names.SequenceEqual(_names))
+            names = _names;
+        _names = names;
         var marked = _rows.FirstOrDefault(r => _at != null && !r.IsExpansion && r.Source.Equals(_at.Source))?.Name;
         string Written(string text) => lambda == null ? text : LetToLambdaBuilder.AbsolutizeCellRefs(text, names);
 

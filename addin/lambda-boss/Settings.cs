@@ -123,7 +123,7 @@ public sealed class Settings
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "LambdaBoss");
 
-    private static readonly string SettingsPath =
+    internal static readonly string SettingsPath =
         Path.Combine(SettingsDir, "settings.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -255,12 +255,9 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string CommandOrder { get; set; } = "listed";
 
-    /// <summary>Commands kept at the top of the popup, and how often each was run: see <c>UI/CommandOrder.cs</c>.</summary>
+    /// <summary>Commands kept at the top of the popup: see <c>UI/CommandOrder.cs</c>.</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string PinnedCommands { get; set; } = "";
-
-    [JsonConverter(typeof(LooseTextConverter))]
-    public string CommandUse { get; set; } = "";
 
     /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
     [JsonConverter(typeof(LooseTextConverter))]

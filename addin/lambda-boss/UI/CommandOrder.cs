@@ -6,7 +6,8 @@ namespace LambdaBoss.UI;
 ///     The order the popup's commands stand in before anything is typed (look and feel, #584): as
 ///     always, last used first, or most used first, with pinned ones above in the order they were
 ///     pinned. What typing finds never depends on it. Kept as plain text in the settings:
-///     <c>Gather;State</c> for pins, and <c>Gather=12;State=3</c> for use, the latest first.
+///     <c>Gather;State</c> for pins, and in a file of its own
+///     (<see cref="CommandUse" />) <c>Gather=12;State=3</c> for use, the latest first.
 /// </summary>
 internal static class CommandOrder
 {
@@ -37,6 +38,12 @@ internal static class CommandOrder
             .ThenBy(x => x.Index)
             .Select(x => x.Command)
             .ToList();
+    }
+
+    public static IReadOnlyList<SlashCommand> MarkPins(IReadOnlyList<SlashCommand> commands, string pinned)
+    {
+        var pins = Names(pinned);
+        return commands.Select(c => c with { IsPinned = pins.Contains(c.Name) }).ToList();
     }
 
     /// <summary>The pins with <paramref name="name" /> added last, or taken off.</summary>

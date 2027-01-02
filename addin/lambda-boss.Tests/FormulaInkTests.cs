@@ -27,4 +27,25 @@ public class FormulaInkTests
     [Fact]
     public void ALetsValueIsNotAName() =>
         Assert.Equal("LET:Function a:LetName rate:DefinedName a:LetName", Kinds("=LET(a, rate, a)"));
+
+    [Theory]
+    [InlineData("=LET(a, \"x\n\ny\", a)", "a")]
+    [InlineData("=F(B5)\n\nSTEP =\nLAMBDA(s, s)", "s")]
+    [InlineData("=LAMBDA(s, s)\n\nWritten to D5: =FARE(B5)", "s")]
+    [InlineData("Type a variable name.", null)]
+    [InlineData("=1\n\n", null)]
+    public void WhatIsShownIsTheText(string text, string? marked)
+    {
+        var shown = "";
+        string? name = null;
+        foreach (var piece in UI.Theming.FormulaView.Pieces(text))
+        {
+            shown += piece.Text;
+            if (piece.Kind == InkKind.LetName)
+                name = piece.Text;
+        }
+
+        Assert.Equal(text, shown);
+        Assert.Equal(marked, name);
+    }
 }
