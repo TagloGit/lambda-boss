@@ -191,6 +191,34 @@ public class FormulaBarPointingTests
     }
 }
 
+public class FormulaBarNoticeTests
+{
+    [Theory]
+    [InlineData(-5000, 500, true)]
+    [InlineData(900, 2000, true)] // the rest of what the user was doing
+    [InlineData(1000, 1000, false)]
+    [InlineData(-5000, 9999, true)]
+    [InlineData(-5000, 10000, false)]
+    public void StaysUntilTheNextAct_OrTenSeconds(int acted, int now, bool due)
+    {
+        foreach (var shown in new[] { 0, int.MaxValue - 50 }) // the clock turns over
+            Assert.Equal(due, Notice.IsDue(shown, unchecked(shown + acted), unchecked(shown + now)));
+    }
+
+    [Fact]
+    public void ItsTimeStarts_WhenExcelIsInFront()
+    {
+        int? from = 0;
+        for (var now = 0; now <= 30000; now += 100) // in another program
+            from = Notice.CountsFrom(from, isExcelInFront: false, now);
+        Assert.Equal(30000, from);
+        from = Notice.CountsFrom(from, isExcelInFront: true, 39900);
+        Assert.True(Notice.IsDue(from!.Value, actedAt: 30100, 39900)); // the click that brought Excel back doesn't end it
+        Assert.False(Notice.IsDue(from.Value, actedAt: 30100, 40000));
+        Assert.Null(Notice.CountsFrom(null, isExcelInFront: false, 5));
+    }
+}
+
 public class FormulaBarGeometryTests
 {
     private static readonly PixelRect Bar = new(220, 179, 1382, 41);

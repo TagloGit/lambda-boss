@@ -13,6 +13,18 @@ internal sealed class EvalSafety
         "STOCKHISTORY", "TRANSLATE", "DETECTLANGUAGE", "COPILOT", "FIELDVALUE", "CALL", "REGISTER.ID", "EVALUATE"
     };
 
+    /// <summary>Gives a value that belongs to the sheet it's on: wrong on the hidden sheet, whatever the cell.</summary>
+    private static readonly HashSet<string> SheetBound = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "INDIRECT", "CELL", "INFO", "SHEET", "SHEETS", "PY"
+    };
+
+    /// <summary>The same, old macro functions that a name can still call.</summary>
+    private static readonly HashSet<string> SheetBoundMacros = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "EVALUATE", "GET.CELL", "GET.DOCUMENT", "GET.WORKBOOK", "GET.FORMULA", "ACTIVE.CELL", "CALLER", "SELECTION", "TEXTREF", "ABSREF"
+    };
+
     private EvalSafety(string? why, bool readsPosition, IReadOnlyCollection<string> calls, IReadOnlyCollection<string> names)
     {
         Why = why;
@@ -23,6 +35,15 @@ internal sealed class EvalSafety
 
     /// <summary>What rules Evaluate out, or null.</summary>
     public string? Why { get; }
+
+    /// <summary>It couldn't be read at all, so nothing here says what it holds.</summary>
+    public bool IsUnread { get; private init; }
+
+    /// <summary>What it holds that depends on the sheet it is on (<c>INDIRECT</c>), or null.</summary>
+    public string? OnItsSheet { get; private init; }
+
+    /// <summary>It takes its cell's row or column out of a range or table (<c>@</c>, <c>[@Price]</c>).</summary>
+    public bool ReadsOwnRow { get; private init; }
 
     /// <summary>Depends on which cell it is in (<c>ROW()</c>): right only when that cell is active.</summary>
     public bool ReadsPosition { get; }
@@ -44,29 +65,50 @@ internal sealed class EvalSafety
         }
         catch (FormatException)
         {
-            return new EvalSafety("it doesn't parse", false, Array.Empty<string>(), Array.Empty<string>());
+            return new EvalSafety("it doesn't parse", false, Array.Empty<string>(), Array.Empty<string>()) { IsUnread = true };
         }
 
         string? why = null;
         var position = false;
+        var ownRow = false;
+        string? onItsSheet = null;
+        var ends = new HashSet<FormulaNode>(); // the A and C of A:C
+        var notEnds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in StateStepParser.Walk(root))
             switch (node)
             {
                 case FunctionCallNode call:
                     var name = Bare(call.Name);
+                    // Even where a LET name or parameter is spelled like it: LET(cell, B2, CELL("row", cell)).
+                    if (SheetBound.Contains(name) || SheetBoundMacros.Contains(name))
+                        onItsSheet ??= name.ToUpperInvariant();
                     if (Unsafe.Contains(name) || name.StartsWith("CUBE", StringComparison.OrdinalIgnoreCase))
                         why ??= name;
                     position |= name.ToUpperInvariant() is "ROW" or "COLUMN" && call.Arguments.All(a => a is EmptyArgNode);
                     break;
-                case BinaryNode { Operator: ":" } range when isName:
-                    position |= IsRelativeEnd(range.Left) || IsRelativeEnd(range.Right);
+                case BinaryNode { Operator: ":" } range:
+                    var (left, right) = (IsRelativeEnd(range.Left), IsRelativeEnd(range.Right));
+                    position |= isName && (left || right);
+                    if (left)
+                        ends.Add(range.Left);
+                    if (right)
+                        ends.Add(range.Right);
                     break;
                 case UnaryNode { Operator: "@" }:
+                    ownRow = true;
                     why ??= "@"; // it gives a range's first value, not the one on the cell's row
                     break;
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
+                    if (!ends.Contains(leaf)) // a range comes before its ends
+                        notEnds.Add(leaf.Text);
                     if (leaf.Text.Contains("[@") || leaf.Text.IndexOf("#This Row", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        ownRow = true;
                         why ??= "a table's own row";
+                    }
+
+                    if (leaf.Text.StartsWith("!", StringComparison.Ordinal))
+                        onItsSheet = leaf.Text; // in a name: a cell of whichever sheet uses it
                     if (IsOtherWorkbook(leaf.Text))
                         why ??= "another workbook"; // #REF! here while it's closed; a cell keeps its last value
                     if (isName && IsRelative(leaf.Text))
@@ -75,9 +117,15 @@ internal sealed class EvalSafety
             }
 
         var reads = SubExpressionBuilder.FreeReads(root);
+        // Without brackets too: MAP(a, INDIRECT). Not a LET name or parameter called cell or sheet.
+        onItsSheet ??= reads.Names.Select(Bare).FirstOrDefault(SheetBound.Contains)?.ToUpperInvariant();
         return new EvalSafety(why, position,
             reads.Calls.Where(c => !ExcelFunctions.IsNative(Bare(c))).ToList(),
-            reads.Names.Where(IsDefinedName).ToList());
+            reads.Names.Where(n => notEnds.Contains(n) && IsDefinedName(n)).ToList())
+        {
+            OnItsSheet = onItsSheet,
+            ReadsOwnRow = ownRow
+        };
     }
 
     private static string Bare(string name)
@@ -112,6 +160,7 @@ internal sealed class EvalSafety
 
     private static bool IsDefinedName(string text) =>
         text.IndexOfAny(new[] { '[', '$' }) < 0
+        && !text.EndsWith("!", StringComparison.Ordinal) // the sheet of Data!#REF!
         && !LetToLambdaBuilder.IsGridCell(text.Substring(text.LastIndexOf('!') + 1))
         && !text.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
         && !text.Equals("FALSE", StringComparison.OrdinalIgnoreCase);

@@ -29,6 +29,9 @@ internal static class KeyGate
     /// <summary>The right Shift's: the hook only says Shift, and tells the two apart by scan code.</summary>
     private const ushort PlayBackRightShiftScan = 0x62;
 
+    /// <summary>Modifiers let go for another program: no gate or hook of ours counts them.</summary>
+    private const ushort LetGoScan = 0x63;
+
     /// <summary>A hold this old was forgotten.</summary>
     public const int ForgottenMs = GateKeeper.ForgottenMs;
 
@@ -102,11 +105,11 @@ internal static class KeyGate
     ///     Keeps every key from now on. Called on the thread that is giving the keyboard away. Returns the
     ///     hold's number, for <see cref="Release" />.
     /// </summary>
-    public static int Hold()
+    public static int Hold(bool entering = false)
     {
         using (Gate.Enter())
         {
-            Keeper.Hold();
+            Keeper.Hold(entering);
             return Keeper.HoldNumber;
         }
     }
@@ -152,6 +155,23 @@ internal static class KeyGate
     {
         using (Gate.Enter())
             Keeper.LeadTo(window.ToInt64());
+    }
+
+    /// <summary>See <see cref="GateKeeper.LeadOn" />. Excel's thread.</summary>
+    public static void LeadOn(IntPtr window)
+    {
+        using (Gate.Enter())
+            Keeper.LeadOn(window.ToInt64());
+    }
+
+    /// <summary>See <see cref="GateKeeper.HasLeftSinceEnter" />.</summary>
+    public static bool HasLeftSinceEnter
+    {
+        get
+        {
+            using (Gate.Enter())
+                return Keeper.HasLeftSinceEnter;
+        }
     }
 
     /// <summary>See <see cref="GateKeeper.EditWindow" />. Excel's thread.</summary>
@@ -396,7 +416,17 @@ internal static class KeyGate
     }
 
     /// <summary>See <see cref="CanUserHaveClosedSince" />. Any thread.</summary>
-    public static void NoteUserActs() => _userActed = Environment.TickCount;
+    public static void NoteUserActs()
+    {
+        _userActed = Environment.TickCount;
+        if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
+            _excelActed = _userActed;
+    }
+
+    private static volatile int _excelActed = Environment.TickCount - 60000;
+
+    /// <summary>When the user last clicked or pressed a key in Excel itself, not in the overlay. Any thread.</summary>
+    public static int ExcelActedAt => _excelActed;
 
     /// <summary>Typed keys are kept or on their way back, or the overlay's thread got an Enter just now. Any thread.</summary>
     public static bool IsTypingOnItsWay
@@ -440,6 +470,8 @@ internal static class KeyGate
                 if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     _emptyNext = false;
                 var scan = ScanOf(lParam);
+                if (scan == LetGoScan)
+                    return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
                 var withAlt = (lParam.ToInt64() & 0x20000000L) != 0;
                 if (scan == BatchScan)
                 {
@@ -463,6 +495,8 @@ internal static class KeyGate
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && CommitKeys.KindOf((ushort)wParam.ToInt64()) == 0
                     && (!IsDown(CommitKeys.VkMenu) || IsDown(CommitKeys.VkControl)))
                     _overlayKeyAt = Environment.TickCount;
+                if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread && !IsPlayBackScan(scan))
+                    _excelActed = Environment.TickCount;
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
                     _enterAt = Environment.TickCount;
 
@@ -479,6 +513,10 @@ internal static class KeyGate
 
                     return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
                 }
+
+                if (down && !IsPlayBackScan(scan) && (!Keeper.IsIdle || wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab or CommitKeys.VkEscape))
+                    using (Gate.Enter())
+                        Keeper.NoteTyped(new KeyStroke((ushort)wParam.ToInt64(), false));
 
                 if (!Keeper.IgnoresKeys)
                 {
@@ -610,6 +648,8 @@ internal static class KeyGate
 
         public int Send(IReadOnlyList<KeyStroke> keys, bool playBack) => KeyGate.Send(keys, playBack ? PlayBackScan : BatchScan);
 
+        public void LetGo(IReadOnlyList<KeyStroke> keys) => KeyGate.Send(keys, LetGoScan);
+
         // A timer of this thread: the one that gets the keys is to send them.
         public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
 
@@ -623,10 +663,7 @@ internal static class KeyGate
             if (!_beeped)
                 MessageBeep(0xFFFFFFFF);
             _beeped = true;
-            var what = keys == 1 ? "1 key or click" : $"{keys} keys or clicks";
-            Tell?.Invoke(afterEnter
-                ? $"{what} after Enter {(keys == 1 ? "was" : "were")} dropped."
-                : $"{what} {(keys == 1 ? "was" : "were")} lost. Check the formula before you press Enter.");
+            Tell?.Invoke(LostText(keys, afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
@@ -661,6 +698,15 @@ internal static class KeyGate
         }
 
         public void Log(string message) => KeyGate.Log(message);
+    }
+
+    /// <param name="isOpen">There is an entry that the keys can be missing from.</param>
+    internal static string LostText(int keys, bool afterEnter, bool isOpen)
+    {
+        var (what, were) = keys == 1 ? ("1 key or click", "was") : ($"{keys} keys or clicks", "were");
+        return afterEnter ? $"{what} after Enter {were} dropped."
+            : isOpen ? $"{what} {were} lost. Check the formula before you press Enter."
+            : $"{what} {were} lost. If something didn't happen, do it again.";
     }
 
     /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
@@ -742,7 +788,8 @@ internal static class KeyGate
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
-            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
+            // A window of our own with no workbook behind it (a list, say) is not another workbook.
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window && FormulaBarNative.GetWindowThreadProcessId(now, out _) == _excelThread)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
             return (_window, _windowSince, _windowBefore);
         }
@@ -764,6 +811,9 @@ internal static class KeyGate
             NoteLongHold();
         else
             _overlayRan = Environment.TickCount;
+        if (IsKeeping)
+            using (Gate.Enter())
+                Keeper.LookAway();
         if (onExcel && IsKeeping)
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,

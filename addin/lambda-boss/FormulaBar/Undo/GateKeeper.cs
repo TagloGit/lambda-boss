@@ -53,6 +53,9 @@ internal interface IKeyWorld
     /// <summary>Presses keys, with our scan code; how many were sent.</summary>
     int Send(IReadOnlyList<KeyStroke> keys, bool playBack);
 
+    /// <summary>Lets go of modifiers that were played back. The gate doesn't hear of it when they come.</summary>
+    void LetGo(IReadOnlyList<KeyStroke> keys);
+
     /// <summary>Calls <see cref="GateKeeper.LookAgain" /> after so long, on the thread now running.</summary>
     void LookAgainIn(int ms);
 
@@ -166,6 +169,9 @@ internal sealed class GateKeeper
     /// <summary>Modifiers we let go for a key typed before the user pressed them: Windows having them up says nothing.</summary>
     private readonly HashSet<ushort> _letGoByUs = new();
 
+    /// <summary>Modifiers a play-back pressed and none has let go since: their release can still be among the kept keys.</summary>
+    private readonly HashSet<ushort> _pressedByUs = new();
+
     /// <summary>Modifiers the play-back now coming lets go, which were up when it was sent.</summary>
     private readonly HashSet<ushort> _playedUp = new();
 
@@ -229,6 +235,15 @@ internal sealed class GateKeeper
 
     /// <summary>Some of the kept keys were typed in another workbook than the rest.</summary>
     private bool _isMixed;
+
+    /// <summary>An Enter, Tab or Esc typed is on its way, or what it does is.</summary>
+    private bool _isEntering;
+
+    /// <summary>The workbook window it was typed in; 0: can't be told.</summary>
+    private long _enteredIn;
+
+    /// <summary>The one all letters after it were typed in; 0: from several, or can't be told. Null: none yet.</summary>
+    private long? _nextIn;
 
     /// <summary>Of the keys being played back, the letters still to come.</summary>
     private int _comingLetters;
@@ -339,8 +354,10 @@ internal sealed class GateKeeper
     private bool IsSwitching => CommitKeys.Switching.Any(_world.IsDown);
 
     /// <summary>Keeps every key from now on. On the thread that is giving the keyboard away.</summary>
-    public void Hold()
+    /// <param name="entering">By the Enter or Esc noted last: see <see cref="HasLeftSinceEnter" />.</param>
+    public void Hold(bool entering = false)
     {
+        _isEntering &= entering || _mode != Mode.Open;
         _fromExcel = _world.OnExcelThread;
         _home = _world.Front == FrontWindow.Ours ? _world.Window : 0;
         if (_home != 0 && EditWindow != 0 && !_fromExcel && (_mode == Mode.PlayingBack || !IsSinceWindow(_world.OverlayFreeAt)))
@@ -923,6 +940,42 @@ internal sealed class GateKeeper
     /// </summary>
     private bool IsSinceWindow(int freeAt) => freeAt - _world.WindowSince > 0;
 
+    /// <summary>A letter typed by the user, on either thread: where was that?</summary>
+    public void NoteTyped(KeyStroke key)
+    {
+        if (key.Up || !IsLetter(key.Vk))
+            return;
+        // Both threads: an older one, typed before the switch, can still wait for the other.
+        var isHere = IsSinceWindow(_world.ExcelFreeAt) && IsSinceWindow(_world.OverlayFreeAt);
+        var at = isHere || _world.WindowBefore == 0 ? _world.LastWindow : 0;
+        if (_isEntering && (!IsIdle || !_world.IsSettled))
+            _nextIn = _nextIn is null || _nextIn == at ? at : 0;
+        else if (Enters(key))
+            (_isEntering, _enteredIn, _nextIn) = (true, at, null);
+    }
+
+    /// <summary>
+    ///     The user went to another workbook after the Enter or Esc now being dealt with, or it can't be told: they
+    ///     stay there. Typed there, on a formula that points to it, it leads back to the formula's.
+    /// </summary>
+    public bool HasLeftSinceEnter => _isEntering && _enteredIn != _world.Window;
+
+    /// <summary>The formula is in, or given up: where what was typed since goes.</summary>
+    /// <param name="window">The formula's.</param>
+    public void LeadOn(long window)
+    {
+        _home = window;
+        if (HasLeftSinceEnter && _nextIn == _world.Window && _world.Front == FrontWindow.Ours)
+            (_home, _isMixed) = (_world.Window, false); // all of it was typed there
+        // The next formula can be among it, with its Enter.
+        var coming = _playBackLeft > 0 ? _coming.Select(c => c.Key) : Enumerable.Empty<KeyStroke>();
+        var kept = coming.Concat(_heldAgain).Concat(_held).Where(k => !k.Up && IsLetter(k.Vk)).ToList();
+        var enter = kept.FindIndex(Enters);
+        _isEntering = enter >= 0;
+        _enteredIn = _nextIn ?? 0;
+        _nextIn = enter >= 0 && enter < kept.Count - 1 ? _enteredIn : null;
+    }
+
     /// <summary>Excel has gone to this window: what is kept is for there.</summary>
     public void LeadTo(long window) => _home = window;
 
@@ -1153,6 +1206,8 @@ internal sealed class GateKeeper
     /// <summary>Something went wrong: the keyboard is the user's.</summary>
     public void Fail()
     {
+        var user = UserHolds();
+        var ours = _pressedByUs.Where(m => !user.Contains(m) && _world.IsDown(m)).ToList();
         _mode = Mode.Open;
         Lose(_comingLetters, "a fault");
         EndTurn();
@@ -1166,6 +1221,8 @@ internal sealed class GateKeeper
         _released.Clear();
         _releaseDue.Clear();
         _letGoByUs.Clear();
+        if (ours.Count > 0)
+            LetGo(ours);
     }
 
     /// <summary>
@@ -1210,11 +1267,10 @@ internal sealed class GateKeeper
         Lose(_comingLetters, why);
         _isAway = _isBack = false;
         var kept = _heldAgain.Concat(_held).ToList();
-        var user = _playBackLeft > 0 ? CommitKeys.DownAfter(_downAfter, _held) : CommitKeys.DownAfter(_downAtFirst, kept);
-        user.ExceptWith(_releaseDue);
+        var user = UserHolds();
         var ours = _world.Front == FrontWindow.Ours;
         var up = CommitKeys.Modifiers.Where(m => !user.Contains(m)
-                                                 && (_releaseDue.Contains(m) || ((ours || _world.IsDown(m)) && kept.Any(k => k.Vk == m)) || (_playBackLeft > 0 && _world.IsDown(m))))
+                                                 && (_releaseDue.Contains(m) || ((ours || _world.IsDown(m)) && kept.Any(k => k.Vk == m)) || ((_playBackLeft > 0 || _pressedByUs.Contains(m)) && _world.IsDown(m))))
             .Select(m => new KeyStroke(m, true)).ToList();
         // Kept presses of a lock count: it ends as the user has it.
         foreach (var l in CommitKeys.Locks.Where(l => kept.Count(k => k.Vk == l && !k.Up) % 2 == 1 != _turned.Contains(l)))
@@ -1240,8 +1296,54 @@ internal sealed class GateKeeper
     {
         var sent = 0;
         for (var i = 0; i < RefusalsAllowed && sent < keys.Count; i++)
-            sent += Math.Max(0, _world.Send(keys.Skip(sent).ToList(), playBack: true));
+            sent += Math.Max(0, Send(keys.Skip(sent).ToList()));
         return sent;
+    }
+
+    private int Send(IReadOnlyList<KeyStroke> keys)
+    {
+        var sent = _world.Send(keys, playBack: true);
+        foreach (var k in keys.Take(Math.Max(0, sent)).Where(k => CommitKeys.IsModifier(k.Vk)))
+            if (k.Up)
+                _pressedByUs.Remove(k.Vk);
+            else
+                _pressedByUs.Add(k.Vk);
+        return sent;
+    }
+
+    /// <summary>The modifiers the user holds, by all that came from them.</summary>
+    private HashSet<ushort> UserHolds()
+    {
+        var user = _playBackLeft > 0 ? CommitKeys.DownAfter(_downAfter, _held) : CommitKeys.DownAfter(_downAtFirst, _heldAgain.Concat(_held));
+        user.ExceptWith(_releaseDue.Where(m => !_held.Any(k => k.Vk == m && k.Up))); // came already, and perhaps a press after it
+        return user;
+    }
+
+    /// <summary>
+    ///     Keys wait for the user to come back from another program. A Shift played back, its release among
+    ///     them, would be down there: the = typed in it came out as +. It is pressed again when they go on.
+    ///     Each thread, every 100 ms.
+    /// </summary>
+    public void LookAway()
+    {
+        if (_pressedByUs.Count == 0 || _world.Front != FrontWindow.Other)
+            return;
+        _pressedByUs.RemoveWhere(m => !_world.IsDown(m));
+        if (IsIdle || _pressedByUs.Count == 0)
+            return;
+        var user = UserHolds();
+        var ours = _pressedByUs.Where(m => !user.Contains(m)).ToList();
+        if (ours.Count == 0)
+            return;
+        _world.Log($"FormulaBar: {ours.Count} modifier(s) played back let go for the other program");
+        _letGoByUs.UnionWith(ours);
+        LetGo(ours);
+    }
+
+    private void LetGo(List<ushort> ours)
+    {
+        _world.LetGo(ours.Select(m => new KeyStroke(m, true)).ToList());
+        _pressedByUs.RemoveWhere(m => !_world.IsDown(m)); // down again, it's the user's; still down: at the next look
     }
 
     /// <summary>
@@ -1383,6 +1485,7 @@ internal sealed class GateKeeper
             _isAway = true;
             _isBack = false;
             _since = _world.Now; // not forgotten, however long the user stays away
+            LookAway();
             Wait(AwayLookMs);
             return;
         }
@@ -1428,7 +1531,7 @@ internal sealed class GateKeeper
         downAfter.ExceptWith(CommitKeys.Switching.Where(m => !_world.IsDown(m)));
         var upNow = CommitKeys.Modifiers.Where(m => !_world.IsDown(m)).ToList();
 
-        var sent = Math.Max(0, _world.Send(keys, playBack: true));
+        var sent = Math.Max(0, Send(keys));
         if (sent == 0)
         {
             // Windows refused (a locked desktop). Shift and Ctrl can change until the next try: nothing is settled yet.
