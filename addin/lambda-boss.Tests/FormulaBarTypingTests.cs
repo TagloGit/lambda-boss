@@ -216,6 +216,10 @@ public class FormulaBarTypingTests
         Assert.Equal("x", Items("=XLOOKUP(a,b,c)*x|", WithName("x"))[0].Text);
 
     [Fact]
+    public void List_RandComesBeforeRank() =>
+        Assert.Equal("RAND", Items("=EXPON.DIST(1,RAN|")[0].Text);
+
+    [Fact]
     public void List_TheWordBeingTypedIsntAUseOfIt()
     {
         Assert.NotEqual("T", Items("=T|")[0].Text);
