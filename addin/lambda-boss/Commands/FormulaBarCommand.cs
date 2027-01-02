@@ -490,6 +490,7 @@ internal static partial class FormulaBarCommand
             if (stay)
                 return;
             var hwnd = new IntPtr(_app.Hwnd);
+            KeyGate.NoteArrived();
             if (FormulaBarOverlay.EditingAnyThread)
             {
                 Post(o => o.FollowMidEdit(hwnd));
@@ -958,6 +959,9 @@ internal static partial class FormulaBarCommand
     private static IntPtr? OtherWorkbookInFront(dynamic cell)
     {
         var front = FormulaBarNative.GetForegroundWindow();
+        // The overlay goes along to another workbook, to point there. Gone there after Enter, the user stays.
+        if (front == FormulaBarOverlay.HandleAnyThread && KeyGate.HasLeftSinceEnter)
+            front = FormulaBarNative.RootOwnerOf(front);
         if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
             return null;
         List<IntPtr> own = WindowsOf(cell);
@@ -1051,7 +1055,7 @@ internal static partial class FormulaBarCommand
     private static void AfterCommit(IntPtr window, CommitRequest request)
     {
         Post(o => o.CommitSucceeded());
-        KeyGate.LeadTo(window);
+        KeyGate.LeadOn(window);
         void Arrive()
         {
             if (request.Finish == FinishKey.Pointed)
@@ -1208,10 +1212,13 @@ internal static partial class FormulaBarCommand
             {
                 if (_wrongCell != source && ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
                 {
-                    SelectIfMoved(cell, source);
                     if (OtherWorkbookInFront(cell) is null) // else the user has gone there, and stays
+                    {
+                        SelectIfMoved(cell, source);
                         ExcelEditCommit.FocusGrid(OwnWindow(cell, out bool _));
-                    KeyGate.LeadTo(_editWindow);
+                    }
+
+                    KeyGate.LeadOn(_editWindow);
                 }
 
                 ReadActiveCell();
