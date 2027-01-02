@@ -102,6 +102,28 @@ public class KeyGateRandomTests
         Assert.Equal(lost ? "" : "AB", string.Concat(world.Sent.Where(k => !k.Up && k.Vk is 'A' or 'B').Select(k => (char)k.Vk)));
     }
 
+    /// <summary>A formula pointing to workbook 2 and entered there brings workbook 1 back: typed on, nothing is lost.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheReturnToTheFormulasWorkbook_IsNoChangeByTheUser(bool thenTheUserGoesOn)
+    {
+        var world = new StillWorld { Window = 2 };
+        var gate = new GateKeeper(world) { EditWindow = 1 };
+        gate.Hold();
+        world.Now += 20;
+        world.OnExcelThread = false;
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        world.Now += 20;
+        (world.Window, world.WindowSince, world.OnExcelThread) = (1, world.Now, true);
+        gate.Takes(new KeyStroke('B', false), ours: false);
+        if (thenTheUserGoesOn)
+            (world.Window, world.WindowSince) = (2, world.Now += 20);
+        gate.LeadTo(world.Window);
+        gate.Release(gate.HoldNumber);
+        Assert.Equal(thenTheUserGoesOn ? "" : "AB", string.Concat(world.Sent.Where(k => !k.Up && k.Vk is 'A' or 'B').Select(k => (char)k.Vk).OrderBy(c => c)));
+    }
+
     private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0, bool moves = false)
     {
         var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books, thereAndBack: thereAndBack, moves: moves).Run())).Where(r => r.fault is not null).ToList();
