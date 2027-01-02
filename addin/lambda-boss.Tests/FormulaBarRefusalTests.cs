@@ -74,7 +74,7 @@ public class FormulaBarRefusalTests
     [InlineData(false)]
     public void AClickLostAfterEnter_IsTold_WhateverCellComesNext(bool duringTheCommit)
     {
-        var lost = KeyGate.LostText(1, afterEnter: false, isOpen: false);
+        var lost = KeyGate.LostText(afterEnter: false, isOpen: false);
         Exception? failed = null;
         var thread = new Thread(() =>
         {
@@ -109,8 +109,8 @@ public class FormulaBarRefusalTests
                 overlay.ShowCell(source, "=1+2", CellView.Covered);
                 Assert.Equal(lost, overlay.Status);
 
-                lost = KeyGate.LostText(2, afterEnter: false, isOpen: false);
-                overlay.TellOfKeys(lost); // the count, not a second message
+                lost = KeyGate.LostText(afterEnter: true, isOpen: false);
+                overlay.TellOfKeys(lost); // in place of the first, not a second message
                 Assert.Equal(lost, overlay.Status);
 
                 overlay.Tell("Close it again."); // doesn't take the place of it
@@ -139,11 +139,11 @@ public class FormulaBarRefusalTests
     }
 
     [Theory]
-    [InlineData(1, false, false, "1 key or click was lost. If something didn't happen, do it again.")]
-    [InlineData(2, false, true, "2 keys or clicks were lost. Check the formula before you press Enter.")]
-    [InlineData(2, true, false, "2 keys or clicks after Enter were dropped.")]
-    public void WhatIsSaidOfLostKeys(int keys, bool afterEnter, bool isOpen, string said) =>
-        Assert.Equal(said, KeyGate.LostText(keys, afterEnter, isOpen));
+    [InlineData(false, false, "Keys or clicks were lost. If something didn't happen, do it again.")]
+    [InlineData(false, true, "Keys or clicks were lost. Check the formula before you press Enter.")]
+    [InlineData(true, false, "Keys or clicks after Enter were dropped.")]
+    public void WhatIsSaidOfLostKeys(bool afterEnter, bool isOpen, string said) =>
+        Assert.Equal(said, KeyGate.LostText(afterEnter, isOpen));
 
     private const BindingFlags Statics = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
 
