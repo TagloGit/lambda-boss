@@ -25,9 +25,13 @@ public class KeyGateRandomTests
     [Fact]
     public void KeysPressedJustAsOursAreSent_DontChangeThem() => AllGoRight(gaps: true);
 
-    private static void AllGoRight(bool gaps)
+    /// <summary>The user goes to another workbook of this Excel between a commit's F2, paste and Enter.</summary>
+    [Fact]
+    public void AnotherWorkbookInFront_GetsNoneOfACommitsKeys() => AllGoRight(gaps: false, books: true);
+
+    private static void AllGoRight(bool gaps, bool books = false)
     {
-        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps).Run())).Where(r => r.fault is not null).ToList();
+        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books).Run())).Where(r => r.fault is not null).ToList();
 
         Assert.True(faults.Count == 0, $"{faults.Count} of 6000 typings went wrong, first:\n"
                                        + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
@@ -244,8 +248,10 @@ public class KeyGateRandomTests
 
         /// <param name="swallows">Kept keys are swallowed, not emptied (<see cref="KeyGate.Swallow" />): goes wrong.</param>
         /// <param name="gaps">The user does something just as our keys are sent.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false)
+        /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false)
         {
+            _books = books;
             _gaps = gaps;
             _swallows = swallows;
             _random = new Random(seed);
@@ -322,7 +328,7 @@ public class KeyGateRandomTests
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == "refused" && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
-                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && !_lostAlt)
+                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why == "refused" && !_wentElsewhere && _arrived.Count + _dropped.Count - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
@@ -331,7 +337,7 @@ public class KeyGateRandomTests
 
         public void Log(string message) => Note(message);
 
-        public long Window => 1;
+        public long Window => _book;
         public bool IsSettled => !_opening && !_committing;
         public bool IsEntryOpen => _excelEdits || _opening || _editing;
         public int ExcelFreeAt { get; private set; }
@@ -700,12 +706,20 @@ public class KeyGateRandomTests
             var key = new KeyStroke(e.Vk, e.Up);
             if (e.From == From.Batch)
             {
+                if (_books && _book == 1 && _front != Who.Other && !e.Up && _random.Next(8) == 0)
+                {
+                    (_book, _bookBackAt, _switchedBook) = (2, Now + _random.Next(600), true);
+                    Note("another workbook in front");
+                }
+
                 if (_gate.TakesBatchKey(key, e.Alt))
                 {
                     Note($"  Excel isn't given {Show(key)}");
                     return;
                 }
 
+                if (_book != 1 && !e.Up && !CommitKeys.IsModifier(e.Vk))
+                    _wrongKeys ??= $"{Show(key)} of a commit went to the other workbook";
                 if (_meant.TryGetValue(e.Number, out var meant))
                 {
                     if (e.Alt || !meant.SetEquals(_state.Select(CommitKeys.KindOf).Where(k => k != 0)))
@@ -757,6 +771,13 @@ public class KeyGateRandomTests
                 _onSheet ??= Show(typed) + $" came to {_running}, its formula is in {_expected}, and";
             Act(typed);
         }
+
+        private readonly bool _books;
+
+        /// <summary>The workbook in front; the formulas are all in 1, and the user is back there before typing on.</summary>
+        private int _book = 1;
+        private int _bookBackAt;
+        private bool _switchedBook;
 
         private string? _unheard;
 
@@ -898,7 +919,7 @@ public class KeyGateRandomTests
         private bool Batch(Func<List<ushort>, List<KeyStroke>> keys)
         {
             var modifiers = Modifiers();
-            if (Front != FrontWindow.Ours || CommitKeys.Switching.Any(IsDown))
+            if (Front != FrontWindow.Ours || _book != 1 || CommitKeys.Switching.Any(IsDown))
                 return false;
             return _gate.SendBatch(keys(modifiers.Concat(_gate.UpsHeldBack()).Concat(new[] { Enter }.Where(IsDown)).Distinct().ToList()), modifiers);
         }
@@ -920,7 +941,7 @@ public class KeyGateRandomTests
             var switching = -1;
             _watch = () =>
             {
-                if (Front == FrontWindow.Other && !away)
+                if ((Front == FrontWindow.Other || _book != 1 || _gate.IsBatchElsewhere) && !away)
                 {
                     away = true;
                     _awayInCommit = true;
@@ -1071,7 +1092,9 @@ public class KeyGateRandomTests
         private void Step()
         {
             Now += _random.Next(3);
-            if (_script.Count > 0 && Now >= _nextKeyAt && _random.Next(2) == 0)
+            if (_book != 1 && Now >= _bookBackAt)
+                _book = 1;
+            if (_script.Count > 0 && _book == 1 && Now >= _nextKeyAt && _random.Next(2) == 0)
             {
                 _script.Dequeue().Do();
                 if (_script.Count > 0)

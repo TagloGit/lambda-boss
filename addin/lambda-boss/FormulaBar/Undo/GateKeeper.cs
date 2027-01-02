@@ -229,6 +229,13 @@ internal sealed class GateKeeper
     /// </summary>
     public IReadOnlyList<KeyStroke> BatchRest { get; private set; } = Array.Empty<KeyStroke>();
 
+    /// <summary>
+    ///     Excel took a key of the last batch after another of its windows had come in front: that key and
+    ///     those after it were kept from it, or a formula would go into the other workbook.
+    /// </summary>
+    public bool IsBatchElsewhere { get; private set; }
+
+    private long _batchWindow;
     private IReadOnlyList<KeyStroke> _batch = Array.Empty<KeyStroke>();
 
     /// <summary>The modifiers of the batch itself that Excel has as down.</summary>
@@ -361,6 +368,8 @@ internal sealed class GateKeeper
         _batch = keys;
         _batchDown.Clear();
         BatchRest = Array.Empty<KeyStroke>();
+        IsBatchElsewhere = false;
+        _batchWindow = _world.Window;
         Volatile.Write(ref _batchLeft, keys.Count);
         return _world.Send(keys, playBack: false) == keys.Count;
     }
@@ -369,7 +378,8 @@ internal sealed class GateKeeper
     /// <param name="key">Which.</param>
     /// <param name="withAlt">See <see cref="Takes" />.</param>
     /// <param name="refused">Excel isn't on the cell it is for.</param>
-    public bool TakesBatchKey(KeyStroke key, bool withAlt, bool refused = false)
+    /// <param name="elsewhere">Another of Excel's windows has the keyboard.</param>
+    public bool TakesBatchKey(KeyStroke key, bool withAlt, bool refused = false, bool elsewhere = false)
     {
         var at = _batch.Count - Interlocked.Decrement(ref _batchLeft) - 1;
         var kind = CommitKeys.KindOf(key.Vk);
@@ -377,6 +387,12 @@ internal sealed class GateKeeper
             return !_batchDown.Remove(kind) && BatchRest.Count > 0; // one Excel saw pressed, it sees let go too
         if (BatchRest.Count > 0)
             return true;
+        if (kind == 0 && !key.Up && (elsewhere || (_world.Front == FrontWindow.Ours && _world.Window != _batchWindow)))
+        {
+            IsBatchElsewhere = refused = true;
+            _world.Log("FormulaBar: another workbook came in front before a commit's keys were taken: kept from it");
+        }
+
         if (kind != 0)
             _batchDown.Add(kind);
         else if (!key.Up && (refused || !HasModifiers(_batchDown, withAlt) || IsPressedSince(key.Vk)) && at >= 0 && at < _batch.Count)

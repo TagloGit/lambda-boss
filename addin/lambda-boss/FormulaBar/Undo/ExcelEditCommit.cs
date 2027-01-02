@@ -52,6 +52,9 @@ internal static class ExcelEditCommit
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
 
+    /// <summary>The other workbook the user was in when Excel's edit was ended: Excel may leave it for the formula's own.</summary>
+    private static IntPtr _backTo;
+
     /// <summary>Not called off only for another program in front: Excel answered with a dialog, took too long, or Alt never came up.</summary>
     private static bool _isAnswered;
 
@@ -91,6 +94,17 @@ internal static class ExcelEditCommit
             KeyGate.Log($"FormulaBar: not on the formula's cell as Excel takes F2: kept from it (looked in {_cellMs:0.0} ms)");
         return onCell;
     }
+
+    /// <summary>
+    ///     The keyboard is in the formula's own workbook window, asked as Excel takes each key. Nowhere is
+    ///     fine: with another program in front, Excel's keys still go where they went. Only Windows is asked.
+    /// </summary>
+    public static bool HasKeyboard() =>
+        _job is { } job && FormulaBarNative.TopLevelOf(FormulaBarNative.GetFocus()) is var top && (top == IntPtr.Zero || top == job.ExcelWindow);
+
+    private static bool IsOtherWorkbook(IntPtr front, EditCommit job) =>
+        KeyGate.IsOurs(front) && FormulaBarNative.RootOwnerOf(front) != job.ExcelWindow
+                              && FormulaBarNative.ClassOf(front) == FormulaBarNative.ExcelMainClass;
 
     /// <summary>
     ///     Starts a commit; the source cell must be active and the key gate holding. False, with
@@ -136,6 +150,7 @@ internal static class ExcelEditCommit
         _ticks = _quietTicks = _escapes = _notDelivered = _sentAgain = 0;
         _changed = _refused = _away = _isAnswered = false;
         _switchingSince = null;
+        _backTo = IntPtr.Zero;
         _reason = null;
         _timerProc = OnTimer;
         _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TickMs, _timerProc);
@@ -218,6 +233,12 @@ internal static class ExcelEditCommit
 
             if (_opening || KeyGate.BatchDelivered)
                 _clipboard?.Restore(); // Excel has pasted already, or won't
+        }
+
+        if (!_away && (KeyGate.IsBatchElsewhere || IsOtherWorkbook(front, job)))
+        {
+            _away = true;
+            Logger.Info("FormulaBar: another workbook came in front during a commit");
         }
 
         if (KeyGate.IsSwitching)
@@ -334,7 +355,12 @@ internal static class ExcelEditCommit
                 return;
             _refused = true;
             _quietTicks = 0;
-            if (front == job.ExcelWindow || FocusGrid(job.ExcelWindow))
+            if (IsOtherWorkbook(front, job))
+            {
+                _backTo = front; // Esc ends the edit from there too
+                Press(CommitKeys.VkEscape, front);
+            }
+            else if (front == job.ExcelWindow || FocusGrid(job.ExcelWindow))
                 Press(CommitKeys.VkEscape, job.ExcelWindow);
             return;
         }
@@ -374,6 +400,8 @@ internal static class ExcelEditCommit
         _clipboard = null;
         if (job is null)
             return;
+        if (_backTo != IntPtr.Zero && FormulaBarNative.GetForegroundWindow() == job.ExcelWindow)
+            FormulaBarNative.SetForegroundWindow(_backTo);
         Logger.Info($"FormulaBar: commit through Excel's edit {(written ? "done" : _away && !_isAnswered ? "interrupted" : "refused")} in {_clock.ElapsedMilliseconds} ms "
                     + $"({job.Text.Length} characters, {job.Finish}; cell checked in {_cellMs:0.0} ms)");
         if (written)

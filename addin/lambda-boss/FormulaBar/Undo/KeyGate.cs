@@ -216,6 +216,9 @@ internal static class KeyGate
     /// <summary>The batch's keys have all reached Excel.</summary>
     public static bool BatchDelivered => Keeper.BatchDelivered;
 
+    /// <inheritdoc cref="GateKeeper.IsBatchElsewhere" />
+    public static bool IsBatchElsewhere => Keeper.IsBatchElsewhere;
+
     /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
     public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
 
@@ -300,8 +303,9 @@ internal static class KeyGate
                 {
                     var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
                     var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
+                    var elsewhere = ofBatch.Vk != CommitKeys.VkEscape && !ExcelEditCommit.HasKeyboard();
                     using (Gate.Enter())
-                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused))
+                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused, elsewhere))
                             return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
