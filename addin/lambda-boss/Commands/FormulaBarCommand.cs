@@ -676,18 +676,17 @@ internal static partial class FormulaBarCommand
 
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        var fills = request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
         if (OtherWorkbookInFront(cell) is { } own)
         {
             // Selecting the cell would pull the user back.
-            if (fills && _editSelection is { } noted && noted.Source == source)
+            if (request.Fills && _editSelection is { } noted && noted.Source == source)
                 request = request with { Fill = cell.Worksheet.Range[noted.Address] };
             WriteInstead(request, own, "another workbook is in front");
             return;
         }
 
         SelectIfMoved(cell, source);
-        if (fills)
+        if (request.Fills)
             request = request with { Fill = app.ActiveWindow.RangeSelection };
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
         if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
@@ -790,7 +789,8 @@ internal static partial class FormulaBarCommand
     {
         var source = request.Source;
         IReadOnlyList<CellEdit>? undo = null;
-        if (!request.Unchanged)
+        var writes = !request.Unchanged || request.Fills;
+        if (writes)
         {
             try
             {
@@ -817,7 +817,7 @@ internal static partial class FormulaBarCommand
         AfterCommit(window, stays ? request with { Finish = FinishKey.None } : request);
         if (undo is not null)
             DirectUndo.Add(undo); // last: any change after it would clear it
-        else if (!request.Unchanged)
+        else if (writes)
             DirectUndo.Forget();
     }
 

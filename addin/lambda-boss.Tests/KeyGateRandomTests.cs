@@ -110,6 +110,44 @@ public class KeyGateRandomTests
         Assert.Equal(goOn ? 0 : 2, world.Gone.Count);
     }
 
+    /// <summary>
+    ///     Excel's save question opens: the end of a formula became the file's name. Before the keys are played
+    ///     back, or as they arrive.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 200, true)]
+    [InlineData(false, 3000, false)]
+    [InlineData(true, 200, true)]
+    [InlineData(true, 3000, false)]
+    public void ADialogGetsNoneOfTheKeptKeys(bool onTheirWay, int openFor, bool goOn)
+    {
+        var world = new StillWorld { IsInCells = onTheirWay };
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false);
+        gate.Release(gate.HoldNumber);
+        if (onTheirWay)
+        {
+            world.IsInCells = false;
+            foreach (var key in world.Sent.ToList())
+                Assert.True(gate.Takes(key, ours: true), "the dialog isn't given it");
+            world.Sent.Clear();
+        }
+
+        for (var ms = 0; ms < openFor; ms += 50)
+        {
+            gate.LookAgain();
+            world.Now += 50;
+        }
+
+        Assert.Empty(world.Sent);
+        world.IsInCells = true;
+        gate.LookAgain();
+        Assert.Equal(goOn ? 2 : 0, world.Sent.Count);
+        Assert.Equal(goOn ? 0 : 2, world.LostKeys);
+    }
+
     /// <summary>=A1+ without its click: neither Enter nor a click on another cell enters it, until the user has paused.</summary>
     [Fact]
     public void AClickThatFails_TakesTheRestOfTheBurstWithIt()
@@ -144,6 +182,7 @@ public class KeyGateRandomTests
         public int Now { get; set; } = 1000;
         public bool OnExcelThread => true;
         public FrontWindow Front { get; set; } = FrontWindow.Ours;
+        public bool IsInCells { get; set; } = true;
         public int ExcelRunsSince => 0;
         public bool IsKeyWaiting => false;
         public bool IsDown(ushort vk) => false;
@@ -394,6 +433,7 @@ public class KeyGateRandomTests
 
         public int Now { get; private set; } = 1000;
         public bool OnExcelThread => _running == Who.Excel;
+        public bool IsInCells => true;
         public FrontWindow Front => _front == Who.Other ? FrontWindow.Other : Now < _noFrontUntil ? FrontWindow.None : FrontWindow.Ours;
         public int ExcelRunsSince => Now - _excelRan > 1000 ? Now : _excelBack;
         public bool IsKeyWaiting => _queues[_running].Count > 0;

@@ -26,6 +26,9 @@ internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey F
 {
     /// <summary>The cells Ctrl+Enter fills (an Excel Range), noted as the commit begins: another workbook can come in front.</summary>
     public object? Fill { get; init; }
+
+    /// <summary>It goes into all the cells selected, so there is something to write even when the text is unchanged.</summary>
+    public bool Fills => Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
 }
 
 /// <summary>
