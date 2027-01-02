@@ -57,6 +57,9 @@ internal sealed class FormulaBarTextCommands
     private bool _commitPending;
     private bool _namesGivenUp;
 
+    /// <summary>The text Enter kept open because the names weren't there: the next Enter may write it as typed.</summary>
+    private string? _toldAbout;
+
     private readonly FormulaBarOverlay _overlay;
     private readonly FormulaBarResults? _results;
     private readonly TextEditor _editor;
@@ -96,7 +99,7 @@ internal sealed class FormulaBarTextCommands
             _namesTimer.Stop();
             if (!_commitPending)
                 return;
-            Logger.Info("FormulaBar: names not read within 300 ms: Enter writes the text as typed");
+            Logger.Info("FormulaBar: names not read within 300 ms: the edit stays open");
             _namesGivenUp = true;
             RetryCommit();
         };
@@ -125,6 +128,7 @@ internal sealed class FormulaBarTextCommands
         _formattedFrom = null;
         _commitPending = false;
         _namesGivenUp = false;
+        _toldAbout = null;
         _namesTimer.Stop();
         _generation++;
         UpdateMinimap();
@@ -319,8 +323,10 @@ internal sealed class FormulaBarTextCommands
                 return _formattedFrom;
 
             var arrived = _namesGivenUp || _namesGeneration == _generation;
+            var names = _namesGeneration == _generation ? _names : null;
             var decision = ChainCommit.Decide(text, LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Chaining), arrived,
-                _namesGivenUp ? null : _names);
+                names, told: text == _toldAbout);
+            _namesGivenUp = false; // the next Enter waits again
             switch (decision.Kind)
             {
                 case ChainCommitKind.WaitForNames:
@@ -333,6 +339,14 @@ internal sealed class FormulaBarTextCommands
                     _overlay.SetStatus("Reading the workbook's names…");
                     return null;
                 case ChainCommitKind.Refuse:
+                    _toldAbout = decision.Message == ChainCommit.NamesMissing ? text : null;
+                    if (_toldAbout is not null && _namesGeneration == _generation)
+                    {
+                        // The read failed (Excel was busy): once more, for the next Enter.
+                        _namesGeneration = -1;
+                        CaptureNames(_generation, _overlay.Source?.Workbook);
+                    }
+
                     _overlay.SetStatus(decision.Message);
                     LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
                     return null;
@@ -552,7 +566,7 @@ internal sealed class FormulaBarTextCommands
             ChainNames? names = null;
             try
             {
-                if (parts is not null)
+                if (parts is not null) // the tables' columns may still be empty: not needed here
                     names = new ChainNames(parts.Names.Select(r => (r.Name, r.RefersTo)).ToList(), parts.Tables.Select(t => t.Name).ToList(), LambdaHints.Catalog.Names());
             }
             catch (Exception ex)
@@ -561,7 +575,7 @@ internal sealed class FormulaBarTextCommands
             }
 
             dispatcher.BeginInvoke(new Action(() => NamesArrived(generation, names)));
-        });
+        }, namesOnly: true);
     }
 
     /// <summary>Window thread: this edit's names (null: the read failed, so nothing is transpiled).</summary>

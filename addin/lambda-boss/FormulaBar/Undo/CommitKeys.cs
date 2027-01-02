@@ -131,7 +131,7 @@ internal static class CommitKeys
         return keys;
     }
 
-    private static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
+    public static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
         heldKeys.Select(k => new KeyStroke(k, true)).ToList();
 
     /// <summary>
@@ -150,6 +150,19 @@ internal static class CommitKeys
         for (var i = modifiers.Length - 1; i >= 0; i--)
             keys.Add(new KeyStroke(modifiers[i], true));
     }
+
+    /// <summary>Shift, Ctrl, Alt or Win, whichever side; 0 for any other key.</summary>
+    public static ushort KindOf(ushort vk) => vk switch
+    {
+        VkShift or VkLShift or VkRShift => VkShift,
+        VkControl or VkLControl or VkRControl => VkControl,
+        VkMenu or VkLMenu or VkRMenu => VkMenu,
+        VkLWin or VkRWin => VkLWin,
+        _ => 0
+    };
+
+    /// <summary>Which side's key Windows takes a key of ours for.</summary>
+    public static ushort Sided(ushort vk) => vk switch { VkShift => VkLShift, VkControl => VkLControl, VkMenu => VkLMenu, _ => vk };
 
     public static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
 

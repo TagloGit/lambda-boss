@@ -7,9 +7,9 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e">
+        Background="{DynamicResource Lb.Window}">
 
-    <Grid Margin="8">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Popup}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -24,27 +24,27 @@
         <StackPanel x:Name="ModeBar" Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
             <TextBlock x:Name="LibraryModeLabel"
                        Text="Libraries"
-                       FontSize="12"
+                       FontSize="{DynamicResource Lb.Size.Note}"
                        FontWeight="Bold"
-                       Foreground="#dcdcaa"
+                       Foreground="{DynamicResource Lb.Heading}"
                        Cursor="Hand"
                        MouseLeftButtonDown="LibraryModeLabel_Click" />
             <TextBlock Text="  ·  "
-                       FontSize="12"
-                       Foreground="#555555" />
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Faint}" />
             <TextBlock x:Name="SearchModeLabel"
                        Text="Search"
-                       FontSize="12"
-                       Foreground="#808080"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Muted}"
                        Cursor="Hand"
                        MouseLeftButtonDown="SearchModeLabel_Click" />
             <TextBlock Text="  ·  "
-                       FontSize="12"
-                       Foreground="#555555" />
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Faint}" />
             <TextBlock x:Name="CommandsModeLabel"
                        Text="Commands"
-                       FontSize="12"
-                       Foreground="#808080"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       Foreground="{DynamicResource Lb.Muted}"
                        Cursor="Hand"
                        MouseLeftButtonDown="CommandsModeLabel_Click" />
         </StackPanel>
@@ -53,12 +53,12 @@
         <TextBox x:Name="SearchBox"
                  Grid.Row="1"
                  Margin="0,0,0,6"
-                 Padding="6,4"
-                 FontSize="14"
-                 Background="#2d2d2d"
-                 Foreground="#cccccc"
-                 CaretBrush="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Padding="{DynamicResource Lb.Pad.Field}"
+                 FontSize="{DynamicResource Lb.Size.Search}"
+                 Background="{DynamicResource Lb.Field}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 CaretBrush="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.FieldBorder}"
                  BorderThickness="1"
                  TextChanged="SearchBox_TextChanged" />
 
@@ -66,48 +66,48 @@
         <Border x:Name="StaleBanner"
                 Grid.Row="2"
                 Margin="0,0,0,6"
-                Padding="6,4"
-                Background="#3a3220"
-                BorderBrush="#d7ba7d"
+                Padding="{DynamicResource Lb.Pad.Field}"
+                Background="{DynamicResource Lb.WarningSurface}"
+                BorderBrush="{DynamicResource Lb.WarningBorder}"
                 BorderThickness="1"
-                CornerRadius="2"
+                CornerRadius="{DynamicResource Lb.Radius}"
                 Cursor="Hand"
                 Visibility="Collapsed"
                 MouseLeftButtonDown="StaleBanner_Click">
             <TextBlock x:Name="StaleBannerText"
-                       Foreground="#d7ba7d"
-                       FontSize="12"
+                       Foreground="{DynamicResource Lb.Warning}"
+                       FontSize="{DynamicResource Lb.Size.Note}"
                        TextWrapping="Wrap" />
         </Border>
 
         <!-- Library list (library mode) -->
         <ListBox x:Name="LibraryList"
                  Grid.Row="3"
-                 Background="#252526"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Background="{DynamicResource Lb.Surface}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="Consolas"
-                 FontSize="13"
+                 FontFamily="{DynamicResource Lb.ListFont}"
+                 FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Margin="4,3">
+                    <StackPanel Margin="{DynamicResource Lb.Pad.Row}">
                         <StackPanel Orientation="Horizontal">
                             <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
-                            <TextBlock Text="{Binding SourceIcon}" Foreground="#cccccc" FontSize="11"
+                            <TextBlock Text="{Binding SourceIcon}" Foreground="{DynamicResource Lb.Text}" FontSize="{DynamicResource Lb.Size.Small}"
                                        VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <TextBlock Text="{Binding DisplayName}" FontWeight="Bold" Foreground="#dcdcaa" />
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <TextBlock Text="  " />
-                            <TextBlock Text="{Binding LambdaCountLabel}" Foreground="#569cd6" FontSize="11"
+                            <TextBlock Text="{Binding LambdaCountLabel}" Foreground="{DynamicResource Lb.Info}" FontSize="{DynamicResource Lb.Size.Small}"
                                        VerticalAlignment="Center" />
                             <TextBlock Text="  " />
-                            <TextBlock Text="{Binding LoadedLabel}" Foreground="{Binding LoadedBrush}" FontSize="11"
+                            <TextBlock Text="{Binding LoadedLabel}" Foreground="{Binding LoadedBrush}" FontSize="{DynamicResource Lb.Size.Small}"
                                        VerticalAlignment="Center" />
                             <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                         </StackPanel>
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
-                        <TextBlock Text="{Binding Description}" Foreground="#808080" FontSize="11"
+                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource Lb.Muted}" FontSize="{DynamicResource Lb.Size.Small}"
                                    TextTrimming="CharacterEllipsis" />
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                     </StackPanel>
@@ -118,18 +118,18 @@
         <!-- Lambda list (search mode) -->
         <ListBox x:Name="LambdaList"
                  Grid.Row="3"
-                 Background="#252526"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Background="{DynamicResource Lb.Surface}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="Consolas"
-                 FontSize="13"
+                 FontFamily="{DynamicResource Lb.ListFont}"
+                 FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  Visibility="Collapsed">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <!-- ReSharper disable once Xaml.BindingWithContextNotResolved -->
-                    <Grid Margin="4,2"
+                    <Grid Margin="{DynamicResource Lb.Pad.RowLine}"
                           ToolTip="{Binding DescriptionToolTip}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -138,18 +138,18 @@
                         </Grid.ColumnDefinitions>
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#dcdcaa" />
+                            <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}" Foreground="{DynamicResource Lb.Name}" />
                             <Border Visibility="{Binding ConstBadgeVisibility}"
-                                    Background="#3a3d41" CornerRadius="2" Margin="6,0,0,0" Padding="4,0">
-                                <TextBlock Text="const" Foreground="#569cd6" FontSize="10"
+                                    Background="{DynamicResource Lb.Badge}" CornerRadius="{DynamicResource Lb.Radius}" Margin="6,0,0,0" Padding="4,0">
+                                <TextBlock Text="const" Foreground="{DynamicResource Lb.BadgeText}" FontSize="{DynamicResource Lb.Size.Tiny}"
                                            VerticalAlignment="Center" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="#808080"
-                                   FontSize="11" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="{DynamicResource Lb.Muted}"
+                                   FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" Margin="8,0,8,0" />
-                        <TextBlock Grid.Column="2" Text="{Binding LibraryLabel}" Foreground="#569cd6"
-                                   FontSize="11" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Text="{Binding LibraryLabel}" Foreground="{DynamicResource Lb.Info}"
+                                   FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center" />
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                     </Grid>
                 </DataTemplate>
@@ -159,27 +159,27 @@
         <!-- Commands list (commands mode) -->
         <ListBox x:Name="CommandsList"
                  Grid.Row="3"
-                 Background="#252526"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Background="{DynamicResource Lb.Surface}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.Border}"
                  BorderThickness="1"
-                 FontFamily="Consolas"
-                 FontSize="13"
+                 FontFamily="{DynamicResource Lb.ListFont}"
+                 FontSize="{DynamicResource Lb.Size.Body}"
                  SelectionMode="Single"
                  Visibility="Collapsed">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <!-- ReSharper disable once Xaml.BindingWithContextNotResolved -->
-                    <Grid Margin="4,2">
+                    <Grid Margin="{DynamicResource Lb.Pad.RowLine}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
-                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="Bold"
-                                   Foreground="#dcdcaa" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="#808080"
-                                   FontSize="11" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}"
+                                   Foreground="{DynamicResource Lb.Name}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="{DynamicResource Lb.Muted}"
+                                   FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" Margin="8,0,0,0" />
                         <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->
                     </Grid>
@@ -187,49 +187,68 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
+        <!-- Where the first row would be, when nothing matches (not in the classic look) -->
+        <TextBlock x:Name="EmptyText"
+                   Grid.Row="3"
+                   Margin="14,12,14,0"
+                   VerticalAlignment="Top"
+                   Foreground="{DynamicResource Lb.Muted}"
+                   FontSize="{DynamicResource Lb.Size.Body}"
+                   TextWrapping="Wrap"
+                   IsHitTestVisible="False"
+                   Visibility="Collapsed" />
+
         <!-- Prefix prompt (shown when loading) -->
         <Border x:Name="PrefixPanel"
                 Grid.Row="4"
                 Margin="0,6,0,0"
-                Padding="6,4"
-                Background="#2d2d2d"
-                BorderBrush="#569cd6"
+                Padding="{DynamicResource Lb.Pad.Field}"
+                Background="{DynamicResource Lb.Field}"
+                BorderBrush="{DynamicResource Lb.FocusBorder}"
                 BorderThickness="1"
-                CornerRadius="2"
+                CornerRadius="{DynamicResource Lb.Radius}"
                 Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="Prefix: "
-                           Foreground="#cccccc"
-                           FontSize="13"
+                           Foreground="{DynamicResource Lb.Text}"
+                           FontSize="{DynamicResource Lb.Size.Body}"
                            VerticalAlignment="Center" />
                 <TextBox x:Name="PrefixBox"
                          Width="120"
-                         Padding="4,2"
-                         FontSize="13"
-                         FontFamily="Consolas"
-                         Background="#1e1e1e"
-                         Foreground="#dcdcaa"
-                         CaretBrush="#dcdcaa"
-                         BorderBrush="#3e3e3e"
+                         Padding="{DynamicResource Lb.Pad.FieldRow}"
+                         FontSize="{DynamicResource Lb.Size.Body}"
+                         FontFamily="{DynamicResource Lb.CodeFont}"
+                         Background="{DynamicResource Lb.FieldInset}"
+                         Foreground="{DynamicResource Lb.Name}"
+                         CaretBrush="{DynamicResource Lb.Name}"
+                         BorderBrush="{DynamicResource Lb.FieldBorder}"
                          BorderThickness="1" />
                 <TextBlock Text="  Enter to load · Escape to cancel"
-                           Foreground="#808080"
-                           FontSize="11"
+                           Foreground="{DynamicResource Lb.Muted}"
+                           FontSize="{DynamicResource Lb.Size.Small}"
                            VerticalAlignment="Center" />
             </StackPanel>
         </Border>
 
         <!-- Status bar -->
-        <DockPanel Grid.Row="5" Margin="0,4,0,0">
+        <DockPanel x:Name="StatusBar" Grid.Row="5" Margin="0,4,0,0">
+            <!-- The chosen row's description, in the looks whose rows are names only -->
+            <TextBlock x:Name="DetailText"
+                       DockPanel.Dock="Top"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Note}"
+                       TextWrapping="Wrap"
+                       TextTrimming="CharacterEllipsis"
+                       Visibility="Collapsed" />
             <TextBlock x:Name="ChannelBadge"
                        DockPanel.Dock="Right"
                        Margin="8,0,0,0"
-                       Foreground="#569cd6"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Info}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        Visibility="Collapsed" />
             <TextBlock x:Name="StatusText"
-                       Foreground="#808080"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        Text="↑↓ navigate · Enter load · Tab switch · Esc close" />
         </DockPanel>
     </Grid>

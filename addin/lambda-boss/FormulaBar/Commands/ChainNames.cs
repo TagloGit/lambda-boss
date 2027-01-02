@@ -178,16 +178,20 @@ internal sealed record ChainCommit(ChainCommitKind Kind, string Text, string? Me
     ///     Decides for <paramref name="text" />. <paramref name="namesArrived" /> is false while this
     ///     edit's names snapshot is still being read; <paramref name="names" /> is null when it was
     ///     given up on (read failed, or too slow). Without the names nothing is transpiled: a dotted
-    ///     defined name (<c>array.BIROW</c>, <c>my.sum</c>) would otherwise read as a chain.
+    ///     defined name (<c>array.BIROW</c>, <c>my.sum</c>) would otherwise read as a chain. Written
+    ///     as typed it could be a different formula from the one a moment later, so the edit stays open
+    ///     and says so; <paramref name="told" />: it has, and the user pressed Enter again.
     /// </summary>
-    public static ChainCommit Decide(string text, bool chaining, bool namesArrived, ChainNames? names)
+    public static ChainCommit Decide(string text, bool chaining, bool namesArrived, ChainNames? names, bool told = false)
     {
-        if (!chaining || text.IndexOf('.') < 0)
+        if (!chaining || !MayBeChain(text))
             return new ChainCommit(ChainCommitKind.AsTyped, text);
         if (!namesArrived)
             return new ChainCommit(ChainCommitKind.WaitForNames, text);
         if (names is null)
-            return new ChainCommit(ChainCommitKind.AsTyped, text);
+            return told
+                ? new ChainCommit(ChainCommitKind.AsTyped, text)
+                : new ChainCommit(ChainCommitKind.Refuse, text, NamesMissing);
 
         var options = names.OptionsFor(text);
         if (ChainTranspiler.ToNested(text, options) is { } nested)
@@ -196,5 +200,17 @@ internal sealed record ChainCommit(ChainCommitKind Kind, string Text, string? Me
             return new ChainCommit(ChainCommitKind.Refuse, text,
                 $"Chain not understood: {problem} Excel would store it as a #NAME? formula. Fix it, or Esc to discard.");
         return new ChainCommit(ChainCommitKind.AsTyped, text);
+    }
+
+    internal const string NamesMissing =
+        "Not written yet: a chain needs the workbook's names, and they're still being read. Enter tries again, and then writes it as typed.";
+
+    /// <summary>Whatever the workbook's names are, could this be a chain? Not <c>1.5</c> or <c>EXPON.DIST(</c>.</summary>
+    private static bool MayBeChain(string text)
+    {
+        if (text.IndexOf('.') < 0)
+            return false;
+        var open = new ChainOptions { IsDefinedName = _ => false, IsFunction = _ => true };
+        return ChainTranspiler.ToNested(text, open) is not null || ChainTranspiler.Problem(text, open) is not null;
     }
 }
