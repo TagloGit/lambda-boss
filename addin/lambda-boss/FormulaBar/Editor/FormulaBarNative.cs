@@ -162,6 +162,20 @@ internal static class FormulaBarNative
     public const int SwHide = 0;
     private const int GwlpHwndParent = -8;
 
+    /// <summary>None of this thread's windows is owned by another window any more.</summary>
+    public static void DetachOwnWindows() =>
+        EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
+        {
+            if (GetWindow(hwnd, 4) != IntPtr.Zero) // GW_OWNER
+                SetOwner(hwnd, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr param);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread, EnumProc proc, IntPtr param);
+
     /// <summary>Sets (or, with zero, clears) a top-level window's owner. Any thread of this process.</summary>
     public static void SetOwner(IntPtr hwnd, IntPtr owner)
     {
