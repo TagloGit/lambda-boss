@@ -29,6 +29,7 @@ internal sealed class OptionsWindow : Window
     // up, and the press that opened it doesn't count. IsRepeat can't tell: the first repeat here isn't one.
     private bool _openedByHeldKey = IsCommaDown();
     private bool _closeOnUp;
+    private readonly List<RadioButton> _presets = new();
 
     public OptionsWindow(FormulaBarOverlay overlay)
     {
@@ -41,10 +42,10 @@ internal sealed class OptionsWindow : Window
         WindowStyle = WindowStyle.ToolWindow;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        FontFamily = FormulaBarTheme.ListFont;
-        FontSize = FormulaBarTheme.ListFontSize;
-        Background = FormulaBarTheme.Background;
-        Foreground = FormulaBarTheme.Foreground;
+        this.Paint(FontFamilyProperty, nameof(FormulaBarTheme.ListFont)).Paint(FontSizeProperty, nameof(FormulaBarTheme.ListFontSize))
+            .Paint(BackgroundProperty, nameof(FormulaBarTheme.Background))
+            .Paint(ForegroundProperty, nameof(FormulaBarTheme.PopupText));
+        FormulaBarTheme.Attach(this, controls: true, changed: Dress);
         AutomationProperties.SetAutomationId(this, "FormulaBarOptions");
         // The overlay's, not Excel's: Excel destroys its window without asking this thread.
         new WindowInteropHelper(this).Owner = new WindowInteropHelper(overlay).EnsureHandle();
@@ -59,12 +60,11 @@ internal sealed class OptionsWindow : Window
         DockPanel.SetDock(close, Dock.Right);
         _offNote = new TextBlock
         {
-            Foreground = FormulaBarTheme.HelpForeground,
-            FontSize = FormulaBarTheme.SmallFontSize,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 10, 0)
         };
+        Small(_offNote);
         bottom.Children.Add(_off);
         bottom.Children.Add(close);
         bottom.Children.Add(_offNote);
@@ -78,9 +78,8 @@ internal sealed class OptionsWindow : Window
                 {
                     Text = group = option.Group,
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = FormulaBarTheme.OptionsGroupFontSize,
                     Margin = new Thickness(0, 12, 0, 2)
-                });
+                }.Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.OptionsGroupFontSize)));
             list.Children.Add(Row(option));
         }
 
@@ -119,7 +118,24 @@ internal sealed class OptionsWindow : Window
             overlay.EditEnded -= OnEditChanged;
         };
         Refresh();
+        Dress();
+        SourceInitialized += (_, _) => Dress();
     }
+
+    /// <summary>What the theme's values don't reach: the presets' buttons and the title bar.</summary>
+    private void Dress()
+    {
+        var style = FormulaBarTheme.Styles?["Bar.Preset"] as Style ?? (Style?)TryFindResource(ToolBar.RadioButtonStyleKey);
+        foreach (var button in _presets)
+            button.Style = style;
+        var look = FormulaBarTheme.Look;
+        FormulaBarNative.PaintTitleBar(new WindowInteropHelper(this).Handle, look.IsDark,
+            look.Controls is null ? null : FormulaBarTheme.Background, look.Controls is null ? null : FormulaBarTheme.WindowText);
+    }
+
+    private static TextBlock Small(TextBlock text) => text
+        .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.HelpForeground))
+        .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
 
     private void OnChanged() => Dispatcher.BeginInvoke(new Action(Refresh));
 
@@ -153,17 +169,17 @@ internal sealed class OptionsWindow : Window
             {
                 Content = preset.Label,
                 GroupName = "preset",
-                Style = (Style?)TryFindResource(ToolBar.RadioButtonStyleKey),
                 Padding = new Thickness(14, 4, 14, 4),
                 Margin = new Thickness(0, 0, 6, 0)
             };
             AutomationProperties.SetAutomationId(button, "preset-" + preset.Id);
             button.Click += (_, _) => FormulaBarOptions.UsePreset(preset.Id);
+            _presets.Add(button);
             _refresh.Add(() => button.IsChecked = FormulaBarOptions.Preset == preset.Id);
             row.Children.Add(button);
         }
 
-        var note = new TextBlock { Foreground = FormulaBarTheme.HelpForeground };
+        var note = new TextBlock().Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.HelpForeground));
         var reset = Link("Reset all", "ResetAll", () => FormulaBarOptions.UsePreset(FormulaBarOptions.Preset));
         reset.Margin = new Thickness(8, 0, 0, 0);
         _refresh.Add(() =>
@@ -184,10 +200,9 @@ internal sealed class OptionsWindow : Window
         var unsaved = new TextBlock
         {
             Text = "The settings file couldn't be changed, so this counts only until Excel closes.",
-            Foreground = FormulaBarTheme.StatusForeground,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 0)
-        };
+        }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.StatusForeground));
         AutomationProperties.SetAutomationId(unsaved, "NotSaved");
         _refresh.Add(() => unsaved.Visibility = FormulaBarOptions.SessionOnly ? Visibility.Visible : Visibility.Collapsed);
         panel.Children.Add(unsaved);
@@ -197,12 +212,7 @@ internal sealed class OptionsWindow : Window
     private UIElement Row(BarOption option)
     {
         var title = new TextBlock { Text = option.Title, TextWrapping = TextWrapping.Wrap };
-        var help = new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = FormulaBarTheme.HelpForeground,
-            FontSize = FormulaBarTheme.SmallFontSize
-        };
+        var help = Small(new TextBlock { TextWrapping = TextWrapping.Wrap });
         var text = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
         text.Children.Add(title);
         text.Children.Add(help);
@@ -237,7 +247,7 @@ internal sealed class OptionsWindow : Window
 
     private static TextBlock Link(string text, string id, Action act)
     {
-        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink };
+        var link = new Hyperlink(new Run(text)).Paint(TextElement.ForegroundProperty, nameof(FormulaBarTheme.CardLink));
         link.Click += (_, _) => act();
         AutomationProperties.SetAutomationId(link, id);
         return new TextBlock(link) { HorizontalAlignment = HorizontalAlignment.Left };

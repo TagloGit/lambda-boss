@@ -4,6 +4,8 @@ using System.Windows.Media;
 
 using ICSharpCode.AvalonEdit;
 
+using LambdaBoss.FormulaBar.Editor;
+
 namespace LambdaBoss.FormulaBar.Commands;
 
 /// <summary>
@@ -19,11 +21,6 @@ internal sealed class FormulaMinimap : FrameworkElement
     private const double StripWidth = 44;
     private const double MaxLineHeight = 3;
     private const double MaxCharWidth = 1.2;
-
-    private static readonly Brush Back = Frozen(Color.FromArgb(0x14, 0x80, 0x80, 0x80));
-    private static readonly Brush Ink = Frozen(Color.FromArgb(0x90, 0x60, 0x60, 0x70));
-    private static readonly Brush ViewFill = Frozen(Color.FromArgb(0x28, 0x30, 0x70, 0xD0));
-    private static readonly Pen ViewPen = FrozenPen(Color.FromArgb(0x90, 0x30, 0x70, 0xD0));
 
     private readonly TextEditor _editor;
 
@@ -54,7 +51,7 @@ internal sealed class FormulaMinimap : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(Back, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        dc.DrawRectangle(FormulaBarTheme.MapBackground, null, new Rect(0, 0, ActualWidth, ActualHeight));
         var doc = _editor.Document;
         var lines = doc.LineCount;
         var lh = LineHeight(lines);
@@ -73,7 +70,7 @@ internal sealed class FormulaMinimap : FrameworkElement
                 while (i < text.Length && !char.IsWhiteSpace(text[i]))
                     i++;
                 if (i > start)
-                    dc.DrawRectangle(Ink, null, new Rect(2 + start * cw, y, (i - start) * cw, Math.Max(1, lh - 1)));
+                    dc.DrawRectangle(FormulaBarTheme.MapInk, null, new Rect(2 + start * cw, y, (i - start) * cw, Math.Max(1, lh - 1)));
             }
         }
 
@@ -85,7 +82,7 @@ internal sealed class FormulaMinimap : FrameworkElement
             var total = lines * lh;
             var top = view.VerticalOffset / docHeight * total;
             var height = Math.Min(total, view.ActualHeight / docHeight * total);
-            dc.DrawRectangle(ViewFill, ViewPen, new Rect(0.5, top + 0.5, Math.Max(0, ActualWidth - 1), Math.Max(2, height)));
+            dc.DrawRectangle(FormulaBarTheme.MapView, FormulaBarTheme.MapViewEdge, new Rect(0.5, top + 0.5, Math.Max(0, ActualWidth - 1), Math.Max(2, height)));
         }
     }
 
@@ -120,19 +117,5 @@ internal sealed class FormulaMinimap : FrameworkElement
         var view = _editor.TextArea.TextView;
         var top = view.GetVisualTopByDocumentLine(line);
         _editor.ScrollToVerticalOffset(Math.Max(0, top - view.ActualHeight / 2));
-    }
-
-    private static Brush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
-
-    private static Pen FrozenPen(Color c)
-    {
-        var p = new Pen(Frozen(c), 1);
-        p.Freeze();
-        return p;
     }
 }

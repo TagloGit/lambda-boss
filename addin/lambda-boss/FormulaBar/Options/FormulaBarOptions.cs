@@ -204,6 +204,11 @@ internal static class FormulaBarOptions
         "Alt+Left and Alt+Right step. Ctrl+Shift+G opens the debugger in every setting.", false, false, true);
 
     // ---- looks
+    public static readonly BarOption Look = Pick("look", "Looks", "Colours and fonts",
+        "From the look chosen for Lambda Boss, when its Labs switch is on. Its text size counts on top of the one below.",
+        "lambda-boss", "lambda-boss", "lambda-boss",
+        ("lambda-boss", "As the rest of Lambda Boss"), ("excel", "Excel's white"));
+
     public static readonly BarOption FontSize = Pick("font-size", "Looks", "Text size", "", "11", "11", "11",
         ("9", "9"), ("10", "10"), ("11", "11"), ("12", "12"), ("14", "14"), ("16", "16"), ("18", "18"));
 
@@ -226,7 +231,7 @@ internal static class FormulaBarOptions
         OpenWith, ShowFor, Place, Commit, Arrows, Tab, CtrlEnter, AutoBrackets, FormatOnEdit, Chaining,
         Autocomplete, Accept, Hints, Problems, GridColours,
         F9, AutoResults, ResultsPlace, EvalUndo, Steppers,
-        FontSize, Wrap, SyntaxColours, LineNumbers, CurrentLine, Minimap
+        Look, FontSize, Wrap, SyntaxColours, LineNumbers, CurrentLine, Minimap
     };
 
     /// <summary>An option or the preset changed. Raised on the thread that changed it.</summary>

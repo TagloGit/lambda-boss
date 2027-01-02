@@ -109,7 +109,7 @@ internal static class FormulaBarCommand
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             _namesWarmed = false;
-            Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
+            Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(FormulaBarTheme), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
                 typeof(FormulaBar.Assist.FormulaBarAssist), typeof(FormulaBar.Assist.WorkbookNames), typeof(FormulaBar.Commands.FormulaBarTextCommands),
                 typeof(FormulaBarResults), typeof(FormulaBarDebugger));
 

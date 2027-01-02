@@ -61,13 +61,11 @@ internal sealed class PopupSurface
         return Math.Max(0, Math.Min(x, Math.Max(0, view.ActualWidth - 40)));
     }
 
-    /// <summary>The thin frame both popups have.</summary>
-    public static Border Frame(UIElement content, Brush background) => new()
+    /// <summary>The thin frame both popups have, filled with a colour of the theme, by name.</summary>
+    public static Border Frame(UIElement content, string background, Action? changed = null) => FormulaBarTheme.Attach(new Border
     {
-        BorderBrush = FormulaBarTheme.ListBorder,
         BorderThickness = new Thickness(1),
-        Background = background,
         Child = content,
         SnapsToDevicePixels = true
-    };
+    }.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.ListBorder)).Paint(Border.BackgroundProperty, background), changed: changed);
 }

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Media;
 
 using LambdaBoss.Common;
 
@@ -134,6 +135,25 @@ internal static class FormulaBarNative
 
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    ///     A window's title bar: dark or light, in these colours, or Windows' own when null. A Windows
+    ///     that doesn't know them refuses, which does no harm.
+    /// </summary>
+    public static void PaintTitleBar(IntPtr hwnd, bool dark, Brush? back, Brush? text)
+    {
+        if (hwnd == IntPtr.Zero)
+            return;
+        Set(20, dark ? 1 : 0);
+        Set(35, Ref(back));
+        Set(36, Ref(text));
+
+        void Set(int attribute, int value) => _ = DwmSetWindowAttribute(hwnd, attribute, ref value, sizeof(int));
+        static int Ref(Brush? brush) => brush is SolidColorBrush { Color: var c } ? c.R | (c.G << 8) | (c.B << 16) : -1;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 
