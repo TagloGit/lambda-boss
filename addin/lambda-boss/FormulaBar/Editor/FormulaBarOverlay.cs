@@ -758,6 +758,7 @@ internal sealed class FormulaBarOverlay : Window
             _lastRect = null;
             Poll(); // in its place first
             ShowOverlay();
+            FollowFront(); // the first showing takes a while
         }
 
         Activate();
