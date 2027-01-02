@@ -126,6 +126,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
 | Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
+| Editing | Ctrl+S | write, stay on the cell, then save; refused: nothing is saved |
+| Editing | Ctrl+W | close the window; an unfinished formula holds it open once, as with the X |
 | Editing | Esc | close the result that was asked for, if one is open; else discard the edit |
 | Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
 | Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
@@ -346,6 +348,12 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
 - **A message to act on** ("Save again", "close it again"; `Notice`) stays until the next key or click in
   Excel, 10 s at most, counted while Excel is in front; what comes in its first second doesn't count. On a cell where the bar is hidden it shows
   in a strip under Excel's own bar (`NoticeStrip`), which takes no clicks and no keys.
+- **A save in Excel with a formula open** (`SaveHold`, in `BeforeSave`): a commit can't finish inside the
+  event, so the save is called off once, the formula entered, and the user asked to save again. We don't repeat
+  it: Excel doesn't tell its kind, name or format. Only for Ctrl+S in the bar do we save ourselves. A save is
+  called off only within a second of a click or key in Excel, never with AutoSave on, with VBA on the
+  call stack, or in 32-bit Excel, where the stack can't be read for sure. Another add-in's save right
+  after a click looks like the user's.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
   and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
   Excel's earlier undo steps are gone. `DirectUndo`

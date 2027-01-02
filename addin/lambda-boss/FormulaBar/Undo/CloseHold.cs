@@ -47,6 +47,9 @@ internal sealed class CloseHold
         return unchecked(now - told) < (isRepeat ? LongestMs : SeenMs);
     }
 
+    /// <summary>A close asked for then can't be an answer to the message: pressed before it was there to see.</summary>
+    public bool IsTooSoon(int pressedAt) => _toldOfEdit is { } told && unchecked(pressedAt - told) < SeenMs;
+
     /// <summary>Another edit begins: nobody has been told about that one.</summary>
     public void NoteNewEdit() => _toldOfEdit = null;
 

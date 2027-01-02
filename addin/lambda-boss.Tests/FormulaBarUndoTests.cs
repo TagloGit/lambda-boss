@@ -1,3 +1,4 @@
+using LambdaBoss.Commands;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Undo;
@@ -28,6 +29,109 @@ public class CommitKeysTests
             Assert.Equal(Up(Shift), keys[0]);
             Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
         }
+    }
+
+    private const int Typed = 1000;
+
+    private static bool HoldsSave(SaveHold hold, bool mayHold = true, bool goingIn = false, int? actedAt = null, int typedAt = Typed,
+        bool isRepeat = false, int now = 5000) => hold.Holds(mayHold, goingIn, actedAt ?? now, typedAt, isRepeat, now);
+
+    [Fact]
+    public void TheUsersSave_IsCalledOffOnce()
+    {
+        var hold = new SaveHold();
+        Assert.True(HoldsSave(hold));
+        Assert.True(HoldsSave(hold, now: 5000 + CloseHold.SeenMs - 1)); // a double click
+        Assert.False(HoldsSave(hold, now: 5000 + CloseHold.SeenMs));
+        Assert.True(HoldsSave(hold, typedAt: 6000, now: 7000)); // typed on since
+    }
+
+    [Fact]
+    public void AKeyHeldDown_OrAFormulaOnItsWay_IsNoSecondSave_ButNotForEver()
+    {
+        foreach (var (goingIn, isRepeat) in new[] { (true, false), (false, true) })
+        {
+            var hold = new SaveHold();
+            Assert.True(HoldsSave(hold));
+            Assert.True(HoldsSave(hold, goingIn: goingIn, isRepeat: isRepeat, now: 7000));
+            Assert.False(HoldsSave(hold, goingIn: goingIn, isRepeat: isRepeat, now: 5000 + CloseHold.LongestMs));
+        }
+    }
+
+    [Fact]
+    public void AnyOtherSave_IsNeverHeld()
+    {
+        Assert.False(HoldsSave(new SaveHold(), mayHold: false));
+        Assert.False(HoldsSave(new SaveHold(), actedAt: 5000 - SaveHold.ActMs - 1)); // no click or key just before
+    }
+
+    [Fact]
+    public void AfterARefusal_TheNextSaveGoesThrough()
+    {
+        var hold = new SaveHold();
+        Assert.True(HoldsSave(hold));
+        Assert.Equal((null, true), hold.End(isIn: false));
+        Assert.False(HoldsSave(hold, now: 6000));
+    }
+
+    [Fact]
+    public void OnceTheFormulaIsIn_TheUserIsToldOnce()
+    {
+        var hold = new SaveHold();
+        Assert.True(HoldsSave(hold));
+        Assert.Equal((null, true), hold.End(isIn: true));
+        Assert.Equal((null, false), hold.End(isIn: true));
+        Assert.True(HoldsSave(hold, now: 6000)); // the next formula
+    }
+
+    [Fact]
+    public void CtrlS_SavesItsWorkbookOnce()
+    {
+        var hold = new SaveHold();
+        hold.Ask("a.xlsx");
+        Assert.Equal(("a.xlsx", false), hold.End(isIn: true));
+        Assert.Equal((null, false), hold.End(isIn: true));
+    }
+
+    [Fact]
+    public void ANewEdit_OwesNothingToTheLastOne()
+    {
+        var hold = new SaveHold();
+        Assert.True(HoldsSave(hold));
+        hold.NoteNewEdit(4000); // heard of late: the save came after it began
+        Assert.Equal((null, true), hold.End(isIn: false));
+        Assert.True(HoldsSave(hold, typedAt: 6000, now: 7000));
+        hold.NoteNewEdit(8000);
+        Assert.Equal((null, false), hold.End(isIn: true));
+    }
+
+    [Fact]
+    public void ClosedWithTheFormulaGivenUp_ExcelsSaveGoesThrough()
+    {
+        var hold = new SaveHold();
+        hold.NoteClosing(Typed);
+        Assert.False(HoldsSave(hold));
+        Assert.True(HoldsSave(hold, typedAt: Typed + 1)); // not closed after all, and typed on
+    }
+
+    [Fact]
+    public void CtrlW_PressedBeforeTheMessageWasSeen_IsNoSecondClose()
+    {
+        var hold = new CloseHold();
+        Assert.False(hold.IsTooSoon(0));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 1000));
+        Assert.True(hold.IsTooSoon(900)); // queued behind the first
+        Assert.True(hold.IsTooSoon(1000 + CloseHold.SeenMs - 1));
+        Assert.False(hold.IsTooSoon(1000 + CloseHold.SeenMs));
+    }
+
+    [Theory]
+    [InlineData((int)FinishKey.Stay)]
+    [InlineData((int)FinishKey.Save)]
+    public void Saving_IsEnteredWithEnter_AndStays(int finish)
+    {
+        Assert.Equal(CommitKeys.Finish(Array.Empty<ushort>(), FinishKey.Enter), CommitKeys.Finish(Array.Empty<ushort>(), (FinishKey)finish));
+        Assert.Equal((0, 0), FormulaBarCommand.EnterStep((FinishKey)finish, true, -4121));
     }
 
     [Fact]
