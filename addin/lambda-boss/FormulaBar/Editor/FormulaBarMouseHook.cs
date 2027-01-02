@@ -79,6 +79,8 @@ internal static class FormulaBarMouseHook
         using var quiet = QuietWaits.Begin();
         try
         {
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
+                KeyGate.NoteClick();
             if (code == 0 && _handler is { } handler)
             {
                 if (!FormulaBarOverlay.EditingAnyThread)

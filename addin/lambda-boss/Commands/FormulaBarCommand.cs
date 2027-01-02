@@ -102,10 +102,13 @@ internal static class FormulaBarCommand
             _app.SheetActivate += OnSheetActivate;
             _app.WorkbookActivate += OnWorkbookActivate;
             _app.WindowActivate += OnWindowActivate;
+            _app.ProtectedViewWindowActivate += OnProtectedViewActivate;
+            _app.ProtectedViewWindowDeactivate += OnProtectedViewDeactivate;
             _app.WorkbookBeforeClose += OnWorkbookBeforeClose;
             _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
+            KeyGate.Tell = message => Post(o => o.TellOfKeys(message));
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             _namesWarmed = false;
@@ -196,6 +199,8 @@ internal static class FormulaBarCommand
             Unsubscribe(() => _app.SheetActivate -= OnSheetActivate);
             Unsubscribe(() => _app.WorkbookActivate -= OnWorkbookActivate);
             Unsubscribe(() => _app.WindowActivate -= OnWindowActivate);
+            Unsubscribe(() => _app.ProtectedViewWindowActivate -= OnProtectedViewActivate);
+            Unsubscribe(() => _app.ProtectedViewWindowDeactivate -= OnProtectedViewDeactivate);
             Unsubscribe(() => _app.WorkbookBeforeClose -= OnWorkbookBeforeClose);
             Unsubscribe(() => _app.WorkbookBeforeSave -= OnWorkbookBeforeSave);
         }
@@ -341,6 +346,11 @@ internal static class FormulaBarCommand
 
     private static void OnSheetActivate(object sh)
     {
+        if (ExcelEditCommit.IsRunning)
+        {
+            return; // the commit goes back to its own sheet
+        }
+
         if (FormulaBarOverlay.EditingAnyThread && !_ownSelection)
         {
             // A sheet tab clicked mid-edit (the mouse hook let it through): the overlay is still
@@ -365,6 +375,30 @@ internal static class FormulaBarCommand
 
     private static void OnWindowActivate(Excel.Workbook wb, Excel.Window wn) => OnExcelMoved();
 
+    private static void OnProtectedViewActivate(Excel.ProtectedViewWindow window) => OnExcelMoved();
+
+    // Excel still counts it as the active one during the event.
+    private static void OnProtectedViewDeactivate(Excel.ProtectedViewWindow window) => ExcelAsyncUtil.QueueAsMacro(OnExcelMoved);
+
+    /// <summary>A file in Protected View is in front: Excel gives no cell for it, and nothing can be edited.</summary>
+    private static bool InProtectedView()
+    {
+        object? window = null;
+        try
+        {
+            window = _app?.ActiveProtectedViewWindow;
+            return window is not null;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
     /// <summary>
     ///     The evaluator's hidden sheet doesn't travel with the file or outlive the workbook: it's
     ///     removed before a save and at close, keeping a saved workbook saved. The next evaluation
@@ -388,11 +422,21 @@ internal static class FormulaBarCommand
 
     private static void OnExcelMoved()
     {
-        if (_ownSelection || FormulaBarOverlay.EditingAnyThread)
+        if (_app is null || _ownSelection || ExcelEditCommit.IsRunning)
             return;
         try
         {
-            var hwnd = new IntPtr(_app!.Hwnd);
+            var stay = InProtectedView();
+            Post(o => o.StayAway(stay));
+            if (stay)
+                return;
+            var hwnd = new IntPtr(_app.Hwnd);
+            if (FormulaBarOverlay.EditingAnyThread)
+            {
+                Post(o => o.FollowMidEdit(hwnd));
+                return;
+            }
+
             Post(o => o.SetExcelWindow(hwnd));
             ReadSoon();
         }
@@ -800,11 +844,13 @@ internal static class FormulaBarCommand
 
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
-    private static void OnCommitRequested(CommitRequest request) =>
-        ExcelAsyncUtil.QueueAsMacro(() => WriteCell(request));
+    private static void OnCommitRequested(CommitRequest request) => QueueCommit(request, again: false);
+
+    private static void QueueCommit(CommitRequest request, bool again) =>
+        ExcelAsyncUtil.QueueAsMacro(() => WriteCell(request, again));
 
     /// <summary>A commit, from the request on. Macro context.</summary>
-    internal static void WriteCell(CommitRequest request) => EndCommit(() => Commit(request));
+    internal static void WriteCell(CommitRequest request, bool again = false) => EndCommit(() => Commit(request, again));
 
     /// <summary>
     ///     How a step of a commit came out. From the finishing key on the keyboard is held, and only
@@ -868,7 +914,8 @@ internal static class FormulaBarCommand
     }
 
     /// <summary>Writes the cell through Excel's own edit, or directly where that can't be. Macro context.</summary>
-    private static CommitEnd Commit(CommitRequest request)
+    /// <param name="again">The selection had moved before Excel's edit opened: the second try.</param>
+    private static CommitEnd Commit(CommitRequest request, bool again)
     {
         var source = request.Source;
         if (_wrongCell == source)
@@ -904,7 +951,15 @@ internal static class FormulaBarCommand
                     return new CommitEnd.Refused(RejectionMessage(request.Text, dialog));
                 }),
                 NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() =>
-                    EndCommit(() => WriteInstead(request, window, "F2 didn't open Excel's edit")))));
+                    EndCommit(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))),
+                IsOnCell: () => IsActive(source),
+                OtherCell: () => EndCommit(() =>
+                {
+                    if (again)
+                        return new CommitEnd.Refused($"Not in {source.Address} yet: something moved the selection to another cell. Press Enter to try again, or Esc to discard.");
+                    QueueCommit(request, again: true); // it selects the cell first
+                    return new CommitEnd.Later();
+                })));
             if (started)
                 return new CommitEnd.Later();
             why = "Excel's edit wasn't available";
@@ -1399,6 +1454,26 @@ internal static class FormulaBarCommand
     ///     Puts Excel's selection back as it was when the edit began, the cell active, if pointing
     ///     moved it. Macro context.
     /// </summary>
+    /// <summary>The cell is the active one. Never while Excel is editing: it would hang.</summary>
+    private static bool IsActive(SourceCell source)
+    {
+        try
+        {
+            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+            dynamic active = app.ActiveCell;
+            if (active is null)
+                return false; // a chart sheet
+            dynamic ws = active.Worksheet;
+            return (string)ws.Name == source.Sheet && (string)ws.Parent.Name == source.Workbook
+                                                   && (string)active.Address(false, false) == source.Address;
+        }
+        catch (Exception ex) // any: what goes up from here lets the F2 through
+        {
+            Logger.Info($"FormulaBar: Excel doesn't say which cell is active: {ex.Message}");
+            return false;
+        }
+    }
+
     private static void SelectIfMoved(dynamic cell, SourceCell source)
     {
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;

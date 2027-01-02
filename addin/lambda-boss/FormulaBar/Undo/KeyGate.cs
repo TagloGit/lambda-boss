@@ -67,6 +67,8 @@ internal static class KeyGate
             if (hook != IntPtr.Zero)
                 return;
             hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
+            _freeProc ??= OnFreeTimer;
+            SetTimer(IntPtr.Zero, UIntPtr.Zero, FreeMs, _freeProc);
             if (hook == IntPtr.Zero)
                 Log($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
             if (!excelThread || hook == IntPtr.Zero)
@@ -91,6 +93,7 @@ internal static class KeyGate
             _excelHook = _overlayHook = _messageHook = IntPtr.Zero;
             StopTimer();
             Keeper.GiveUp("stopping");
+            Keeper.Forget();
         }
     }
 
@@ -216,6 +219,9 @@ internal static class KeyGate
     /// <summary>The batch's keys have all reached Excel.</summary>
     public static bool BatchDelivered => Keeper.BatchDelivered;
 
+    /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
+    public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
+
     /// <summary>
     ///     Sends Excel a commit's keys in one piece. <paramref name="released" /> are the modifiers it
     ///     lets go that the user still holds. Excel's thread, while holding. False, with nothing sent,
@@ -234,6 +240,10 @@ internal static class KeyGate
     /// <summary>The modifiers held down now, as Windows sees them.</summary>
     public static List<ushort> HeldModifiers() =>
         CommitKeys.Modifiers.Where(IsDown).ToList();
+
+    /// <summary>The modifiers this thread still has as down.</summary>
+    public static IEnumerable<ushort> ModifiersTaken() =>
+        CommitKeys.Modifiers.Where(m => FormulaBarNative.GetKeyState(m) < 0);
 
     /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
     public static List<ushort> UpsHeldBack()
@@ -288,9 +298,14 @@ internal static class KeyGate
                 if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     _emptyNext = false;
                 var scan = ScanOf(lParam);
+                var withAlt = (lParam.ToInt64() & 0x20000000L) != 0;
                 if (scan == BatchScan)
                 {
-                    Keeper.NoteBatchKey();
+                    var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
+                    var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
+                    using (Gate.Enter())
+                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused))
+                            return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
 
@@ -300,14 +315,15 @@ internal static class KeyGate
                         return Swallow(); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
-                        if (Keeper.Takes(key, IsPlayBackScan(scan)))
+                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt))
                             return Swallow();
                 }
             }
         }
         catch (Exception ex)
         {
-            Keeper.Fail();
+            using (Gate.Enter())
+                Keeper.Fail();
             Logger.Error("FormulaBar/key gate", ex);
         }
 
@@ -315,7 +331,7 @@ internal static class KeyGate
     }
 
     /// <summary>Not from the hook itself: the log is a file with a lock of its own.</summary>
-    private static void Log(string message) => ThreadPool.QueueUserWorkItem(_ => Logger.Info(message));
+    public static void Log(string message) => ThreadPool.QueueUserWorkItem(_ => Logger.Info(message));
 
     /// <summary>The hook is told of a key that was played back.</summary>
     public static bool IsPlayedBack(IntPtr lParam) => IsPlayBackScan(ScanOf(lParam));
@@ -424,10 +440,83 @@ internal static class KeyGate
         // A timer of this thread: the one that gets the keys is to send them.
         public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
 
-        public void Dropped(IReadOnlyList<KeyStroke> keys, string why) =>
+        public void Dropped(IReadOnlyList<KeyStroke> keys, string why)
+        {
             KeyGate.Log($"FormulaBar: {keys.Count} key(s) typed meanwhile dropped ({why})");
+        }
+
+        public void Lost(int keys, bool afterEnter)
+        {
+            if (!_beeped)
+                MessageBeep(0xFFFFFFFF);
+            _beeped = true;
+            var what = keys == 1 ? "1 key" : $"{keys} keys";
+            Tell?.Invoke(afterEnter
+                ? $"{what} typed after Enter {(keys == 1 ? "was" : "were")} dropped."
+                : $"{what} you typed {(keys == 1 ? "was" : "were")} lost. Check the formula before you press Enter.");
+        }
+
+        public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
+
+        public bool IsSettled => !FormulaBarOverlay.OpeningAnyThread && !ExcelEditCommit.IsRunning;
+
+        // Excel's own mode only on its thread, and only what may be asked at any time.
+        public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
+
+        public int ExcelFreeAt => _excelFree;
+
+        public int OverlayFreeAt => _overlayFree;
+
+        public void Kept(int missing)
+        {
+            MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"{(missing == 1 ? "1 key was" : $"{missing} keys were")} lost here. Check it, then press Enter again.");
+        }
 
         public void Log(string message) => KeyGate.Log(message);
+    }
+
+    /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
+    public static Action<string>? Tell { get; set; }
+
+    /// <summary>The mouse was pressed in a window of ours: see <see cref="GateKeeper.NoteClick" />. Any thread.</summary>
+    public static void NoteClick()
+    {
+        if (Keeper.IgnoresKeys)
+            return;
+        using (Gate.Enter())
+            Keeper.NoteClick();
+    }
+
+    private const int FreeMs = 100;
+    private static TimerProc? _freeProc; // kept alive while a timer runs
+    private static volatile int _excelFree;
+    private static volatile int _overlayFree;
+    private static volatile bool _beeped;
+
+    /// <summary>On each of the two threads: it has come round, with no key and no click waiting.</summary>
+    private static void OnFreeTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    {
+        var onExcel = FormulaBarNative.GetCurrentThreadId() == _excelThread;
+        if ((onExcel ? _excelHook : _overlayHook) == IntPtr.Zero)
+        {
+            KillTimer(IntPtr.Zero, id);
+            return;
+        }
+
+        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+            return;
+        if (onExcel)
+            _excelFree = Environment.TickCount;
+        else
+            _overlayFree = Environment.TickCount;
+        if (!Keeper.IsDropping)
+            _beeped = false;
+        if (!Keeper.IsLosing)
+            return;
+
+        using (Gate.Enter())
+            Keeper.LookForPause();
     }
 
     private const int ExcelGapMs = 1000;
@@ -456,6 +545,7 @@ internal static class KeyGate
     }
 
     private const uint QsKey = 0x0001;
+    private const uint QsMouseButton = 0x0004;
 
     private static readonly uint OwnProcess = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
@@ -469,6 +559,9 @@ internal static class KeyGate
 
     [DllImport("user32.dll")]
     private static extern uint GetQueueStatus(uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool MessageBeep(uint type);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);

@@ -82,6 +82,7 @@ internal sealed class FormulaBarOverlay : Window
     private string _shownText = "";
     private PointedReference? _pointed;
     private bool _committing;
+    private bool _stayAway;
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
     private bool _returnAfterClick;
@@ -279,11 +280,16 @@ internal sealed class FormulaBarOverlay : Window
             if (IsMouseDown())
                 NoteClick(null);
         };
-        PreviewMouseDown += (_, e) => NoteClick(e.OriginalSource as DependencyObject);
+        PreviewMouseDown += (_, e) =>
+        {
+            KeyGate.NoteClick();
+            NoteClick(e.OriginalSource as DependencyObject);
+        };
         AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
         SizeChanged += (_, _) => RememberFloatingRect();
+        DpiChanged += (_, _) => _lastRect = null; // WPF resized it: back over the bar
 
         _settle = new DispatcherTimer(DispatcherPriority.Normal) { Interval = SettleDelay };
         _settle.Tick += (_, _) =>
@@ -502,7 +508,9 @@ internal sealed class FormulaBarOverlay : Window
         _xlMain = xlMain;
         try
         {
-            new WindowInteropHelper(this).Owner = xlMain;
+            var window = new WindowInteropHelper(this) { Owner = xlMain };
+            if (window.Handle != IntPtr.Zero && KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
+                FormulaBarNative.Raise(window.Handle); // the new owner has just come in front of it
         }
         catch (Exception ex)
         {
@@ -510,6 +518,30 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         _lastRect = null;
+    }
+
+    /// <summary>
+    ///     Another Excel window came in front while editing (one click on it, as in Excel's own bar,
+    ///     does only that): the edit goes on there, and what's typed next is still for it.
+    /// </summary>
+    public void FollowMidEdit(IntPtr xlMain)
+    {
+        if (!IsEditing || _committing)
+            return;
+        SetExcelWindow(xlMain);
+        FinishPointing();
+    }
+
+    /// <summary>
+    ///     Protected View is in front: Excel's own bar shows there. An edit waits, out of sight, for its
+    ///     window to come back.
+    /// </summary>
+    public void StayAway(bool stay)
+    {
+        if (_stayAway == stay)
+            return;
+        _stayAway = stay;
+        Poll();
     }
 
     // ------------------------------------------------------------ showing (#22)
@@ -665,6 +697,18 @@ internal sealed class FormulaBarOverlay : Window
         Activate();
         Keyboard.Focus(Editor.TextArea);
     }
+
+    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    public void TellOfKeys(string message)
+    {
+        if (!IsEditing || _committing)
+            return;
+        var before = _keysMessage is { } last && Status.EndsWith(last, StringComparison.Ordinal) ? Status.Substring(0, Status.Length - last.Length).TrimEnd() : Status;
+        _keysMessage = message; // the count goes up
+        SetStatus($"{before} {message}".TrimStart());
+    }
+
+    private string? _keysMessage;
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -1050,8 +1094,8 @@ internal sealed class FormulaBarOverlay : Window
 
     private void RefocusIfMouseUp()
     {
-        if (!_refocusWhenMouseUp || !IsEditing)
-            return;
+        if (!_refocusWhenMouseUp || !IsEditing || _committing)
+            return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         _refocusWhenMouseUp = false;
@@ -1120,7 +1164,7 @@ internal sealed class FormulaBarOverlay : Window
                 return;
             }
 
-            var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
+            var excelShown = !_stayAway && FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
             ShowOptionsWithExcel();
             if (IsFloating)
             {

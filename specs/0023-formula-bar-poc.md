@@ -106,7 +106,7 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 | 24 | Autocomplete with signatures | built | #553 | non-focus list, LET names first, opens after a 250 ms pause; Tab completes | ~0.5 |
 | 25 | Value of a chain link | built | #554 | F9 / Ctrl+Click on a link | with #5 |
 | 26 | Chain off a LAMBDA parameter + stepper | built, unproven together | #554, #555 | both parts work; not driven together | with #7 |
-| 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names, else writes as typed | with #23 |
+| 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names; without them the edit stays open and says so, and a second Enter writes it as typed | with #23 |
 | 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up proven; Down unit-tested | with #23 |
 | 29 | Pipe slot per function | built, unproven in UI | #549 | TEXTJOIN slot 3; REDUCE/SCAN/FIND/SEARCH 2 (our guess); ghost drops the piped argument | with #23 |
 
@@ -260,6 +260,24 @@ taste decides, both ways exist behind an option.
   A key kept from Excel isn't swallowed but emptied (`KeyGate.Swallow`): swallowed, Excel's call goes on
   through all waiting presses, past the releases between them, and letters get a Shift that was let go.
   Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+  Between our last look at the keyboard and our keys reaching the queue, the user can press Alt, Shift or
+  Ctrl: F2 then is Save As (seen after Alt+Tab 20 ms after Enter). So each key of a commit is checked as
+  Excel takes it; with a modifier it wasn't meant to have, it and those after it are emptied and only those
+  are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
+  Keys played back are checked the same way. What can't be closed: another program coming in front in that
+  same moment gets keys that were being played back; the log says how many.
+  **No formula with a hole in it.** If any typed key was lost, or Excel refused the formula, everything more of
+  that burst is dropped as it comes, its Enter too, until the user has paused for half a second. The overlay
+  stays open and says how many are gone. The pause counts from the last key or click, and only once Excel's
+  thread and the overlay's have both had nothing waiting: a busy Excel can have older keys to come. All ways
+  to lose keys go through `GateKeeper.Lose`.
+  The open entry stays marked after the pause, until it ends: its first Enter (or Tab, or in Excel's own edit an
+  arrow) is kept with a message, and the next one is meant. A second Esc within a burst always gets through.
+  With another program in front, kept keys wait, however long, for the cell they were typed for. They are
+  given up if the user comes back by clicking or to another workbook window. What is typed in the other
+  program is never kept.
+  A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
+  (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
   rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
@@ -314,6 +332,9 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
   the bar's own code is compiled on a background thread (`Precompile.cs`).
+- **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
+  its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.
+- **Protected View:** the bar stays away, and an edit under way waits for its own window.
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 

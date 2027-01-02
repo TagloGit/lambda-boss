@@ -33,13 +33,38 @@ internal static class WorkbookNames
 
     private sealed class Reading
     {
-        public readonly WorkbookParts Parts = new();
+        public WorkbookParts Parts = new();
         public readonly List<Action<WorkbookParts?>> Waiting = new();
+
+        /// <summary>Those who need only the names of names and tables: Enter may be waiting for them.</summary>
+        public readonly List<Action<WorkbookParts?>> WaitingForNames = new();
 
         // The next to read, from 1. NextTable 0: the sheet itself.
         public int NextName = 1;
         public int NextSheet = 1;
         public int NextTable;
+
+        /// <summary>Where each table is, and the next one (from 0) to read the columns of.</summary>
+        public readonly List<(int Sheet, int Table)> Places = new();
+        public int NextColumns;
+        public bool NamesDone;
+
+        // How many there were: another count between two slices moves the places, so it starts again.
+        public int? NameCount;
+        public int? SheetCount;
+        public readonly Dictionary<int, int> TableCounts = new();
+        public int Restarts;
+
+        public void Restart()
+        {
+            Parts = new WorkbookParts();
+            (NextName, NextSheet, NextTable, NextColumns) = (1, 1, 0, 0);
+            (NameCount, SheetCount) = (null, null);
+            Places.Clear();
+            TableCounts.Clear();
+            Restarts++;
+        }
+
         public int Slices;
         public double Longest;
     }
@@ -50,9 +75,10 @@ internal static class WorkbookNames
 
     /// <summary>
     ///     Any thread: calls <paramref name="done" /> on Excel's thread (macro context) with what it read,
-    ///     or null when the workbook has gone. Not at all when Excel is shutting down.
+    ///     or null when the workbook has gone. Not at all when Excel is shutting down. With
+    ///     <paramref name="namesOnly" /> it comes sooner, and the tables' columns may be missing.
     /// </summary>
-    public static void Read(string workbook, Action<WorkbookParts?> done) =>
+    public static void Read(string workbook, Action<WorkbookParts?> done, bool namesOnly = false) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             if (!ExcelGate.Allows("the names read"))
@@ -65,12 +91,15 @@ internal static class WorkbookNames
 
             if (Running.TryGetValue(workbook, out var running))
             {
-                running.Waiting.Add(done);
+                if (namesOnly && running.NamesDone)
+                    done(running.Parts);
+                else
+                    (namesOnly ? running.WaitingForNames : running.Waiting).Add(done);
                 return;
             }
 
             var reading = new Reading();
-            reading.Waiting.Add(done);
+            (namesOnly ? reading.WaitingForNames : reading.Waiting).Add(done);
             Running[workbook] = reading;
             Go(workbook, reading);
         });
@@ -104,13 +133,19 @@ internal static class WorkbookNames
             wb = (object)((dynamic)books)[workbook];
             names = (object)((dynamic)wb).Names;
             var count = Convert.ToInt32(((dynamic)names).Count);
-            while (reading.NextName <= count && More())
-                ReadOne(names, reading.NextName++, reading.Parts.Names);
             sheets = (object)((dynamic)wb).Worksheets;
             var sheetCount = Convert.ToInt32(((dynamic)sheets).Count);
+            if ((reading.NameCount is { } n && n != count) || (reading.SheetCount is { } s && s != sheetCount))
+                reading.Restart();
+            (reading.NameCount, reading.SheetCount) = (count, sheetCount);
+            while (reading.NextName <= count && More())
+                ReadOne(names, reading.NextName++, reading.Parts.Names);
             while (reading.NextName > count && reading.NextSheet <= sheetCount && More())
                 ReadSheet(sheets, reading, More);
-            finished = reading.NextName > count && reading.NextSheet > sheetCount;
+            reading.NamesDone = reading.NextName > count && reading.NextSheet > sheetCount;
+            while (reading.NamesDone && reading.NextColumns < reading.Places.Count && More())
+                ReadColumns(sheets, reading);
+            finished = reading.NamesDone && reading.NextColumns >= reading.Places.Count;
             bool More() => timer.Elapsed < Slice || Hurried;
         }
         catch (Exception ex)
@@ -127,6 +162,14 @@ internal static class WorkbookNames
             Release(books);
         }
 
+        if (reading.NamesDone || gone)
+        {
+            var parts = gone ? null : reading.Parts;
+            foreach (var done in reading.WaitingForNames)
+                done(parts);
+            reading.WaitingForNames.Clear();
+        }
+
         reading.Slices++;
         reading.Longest = Math.Max(reading.Longest, timer.Elapsed.TotalMilliseconds);
         if (!finished && !gone)
@@ -139,7 +182,7 @@ internal static class WorkbookNames
         if (!gone)
             _last = (workbook, DateTime.UtcNow, reading.Parts);
         if (KeyTrace.IsOn)
-            Logger.Info($"FormulaBar/keytrace: {reading.Parts.Names.Count} names and {reading.Parts.Tables.Count} tables read in {reading.Slices} slices, the longest {reading.Longest:0} ms");
+            Logger.Info($"FormulaBar/keytrace: {reading.Parts.Names.Count} names and {reading.Parts.Tables.Count} tables read in {reading.Slices} slices, the longest {reading.Longest:0} ms, started again {reading.Restarts} times");
         foreach (var done in reading.Waiting)
             Later(() => done(gone ? null : reading.Parts));
     }
@@ -161,13 +204,21 @@ internal static class WorkbookNames
 
             tables = (object)((dynamic)sheet).ListObjects;
             var count = Convert.ToInt32(((dynamic)tables).Count);
+            if (reading.TableCounts.TryGetValue(reading.NextSheet, out var before) && before != count)
+            {
+                reading.Restart();
+                return;
+            }
+
+            reading.TableCounts[reading.NextSheet] = count;
             while (reading.NextTable <= count && more())
             {
                 object? table = null;
                 try
                 {
-                    table = (object)((dynamic)tables).Item(reading.NextTable++);
-                    reading.Parts.Tables.Add(((string)((dynamic)table).Name, ColumnsOf(table)));
+                    table = (object)((dynamic)tables).Item(reading.NextTable);
+                    reading.Parts.Tables.Add(((string)((dynamic)table).Name, Array.Empty<string>()));
+                    reading.Places.Add((reading.NextSheet, reading.NextTable++));
                 }
                 finally
                 {
@@ -183,6 +234,39 @@ internal static class WorkbookNames
         }
         finally
         {
+            Release(tables);
+            Release(sheet);
+        }
+    }
+
+    /// <summary>The next table's columns. Another table in its place: it all starts again.</summary>
+    private static void ReadColumns(object sheets, Reading reading)
+    {
+        var (sheetAt, tableAt) = reading.Places[reading.NextColumns];
+        object? sheet = null;
+        object? tables = null;
+        object? table = null;
+        try
+        {
+            sheet = (object)((dynamic)sheets).Item(sheetAt);
+            tables = (object)((dynamic)sheet).ListObjects;
+            if (Convert.ToInt32(((dynamic)tables).Count) == reading.TableCounts[sheetAt])
+            {
+                table = (object)((dynamic)tables).Item(tableAt);
+                var name = (string)((dynamic)table).Name;
+                if (name == reading.Parts.Tables[reading.NextColumns].Name)
+                {
+                    reading.Parts.Tables[reading.NextColumns++] = (name, ColumnsOf(table));
+                    return;
+                }
+            }
+
+            reading.NamesDone = false;
+            reading.Restart();
+        }
+        finally
+        {
+            Release(table);
             Release(tables);
             Release(sheet);
         }
