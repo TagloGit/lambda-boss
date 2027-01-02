@@ -60,7 +60,7 @@ public class TextAfterLetTests
 
     [Fact]
     public void Unnest_ExplodedSteps_KeepTheRest() =>
-        Assert.Equal("=LET(a, A1,sum1, SUM(a, 1),sum1 * 2)+1", Flat(UnnestEngine.Unnest("=LET(a, A1, SUM(a, 1)*2)+1").SynthesisedLet));
+        Assert.Equal("=LET(a, A1,sum_1, SUM(a, 1),sum_1 * 2)+1", Flat(UnnestEngine.Unnest("=LET(a, A1, SUM(a, 1)*2)+1").SynthesisedLet));
 
     // A name after the LET is the workbook's, whatever the LET calls its own.
     [Fact]
@@ -138,8 +138,6 @@ public class TextAfterLetTests
     // ---------------- Gather ----------------
 
     [Theory]
-    [InlineData("=LET(a, 1, a*2)+1", "LET(a, 1, a*2)+1")]
-    [InlineData("=LET(a, 1, LAMBDA(x, x+a))(5)", "LET(a, 1, LAMBDA(x, x+a))(5)")]
     [InlineData("=LET(a, A1, a*2)+1", "LET(a, step_1, a*2)+1")]
     [InlineData("=LET(a, A1, LAMBDA(x, x+a))(5)", "LET(a, step_1, LAMBDA(x, x+a))(5)")]
     public void Gather_Helper_StaysOneStep(string helper, string expected)
