@@ -78,6 +78,7 @@ internal sealed class FormulaBarOverlay : Window
     private readonly Border _frame;
     private readonly TextBlock _status;
     private bool _statusPasses;
+    private int _passesFrom; // not with the move to the next cell, which comes right after an entry
     private readonly Button _floatButton;
     private readonly ContextMenu _menu;
     private readonly KeySheetPopup _keySheet;
@@ -97,6 +98,7 @@ internal sealed class FormulaBarOverlay : Window
     private bool _stayAway;
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
+    private bool _refocusFromCellsOnly;
     private bool _returnAfterClick;
     private bool _clickedBox;
 
@@ -422,6 +424,7 @@ internal sealed class FormulaBarOverlay : Window
             return;
         SetStatus(message);
         _statusPasses = true;
+        _passesFrom = Environment.TickCount + 1000;
     }
 
     /// <summary>A message in an edit as well as outside one.</summary>
@@ -488,6 +491,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>For the log. Any thread.</summary>
+    public static string OpeningState => _lastOpening?.State ?? "none";
 
     /// <summary>The edit just begun really has the keyboard, or will when the user is back from another program.</summary>
     public bool HasKeyboard =>
@@ -649,7 +655,7 @@ internal sealed class FormulaBarOverlay : Window
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
         UpdateFlags();
-        if (changed && _statusPasses)
+        if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
         if (changed)
             SourceChanged?.Invoke(this, EventArgs.Empty);
@@ -805,6 +811,7 @@ internal sealed class FormulaBarOverlay : Window
         Pointing?.Settle(); // a key pressed before this click comes first
         if (PointingOverride?.Invoke(reference) == true)
         {
+            _refocusFromCellsOnly = false;
             _refocusWhenMouseUp = true;
             RefocusIfMouseUp();
             return;
@@ -835,6 +842,7 @@ internal sealed class FormulaBarOverlay : Window
         Editor.CaretOffset = result.Caret;
         Editor.TextArea.Caret.BringCaretToView();
         Pointing?.OnPointed();
+        _refocusFromCellsOnly = false;
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
@@ -926,7 +934,17 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_committing)
             return;
+        _refocusFromCellsOnly = false;
         _refocusWhenMouseUp = true;
+        RefocusIfMouseUp();
+    }
+
+    /// <summary>A click took the keyboard during a play-back: back, unless the user is in a dialog or the ribbon by then.</summary>
+    public void TakeKeyboardBack()
+    {
+        if (_committing)
+            return;
+        _refocusFromCellsOnly = _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
 
@@ -1362,7 +1380,9 @@ internal sealed class FormulaBarOverlay : Window
             return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
-        _refocusWhenMouseUp = false;
+        if (_refocusFromCellsOnly && !KeyGate.IsInCells)
+            return; // looked at again with the next poll
+        _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
     }
