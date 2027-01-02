@@ -55,6 +55,8 @@ public partial class UnnestToLetWindow
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
+        RowKeys.Attach(StepsList);
+        RowKeys.StartIn(this, StepsList);
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
@@ -427,6 +429,12 @@ public class UnnestStepRowVm : INotifyPropertyChanged
 
     public string Key { get; }
     public string BadgeText { get; }
+
+    /// <summary>Beside its line of formula, which already shows the function or operator.</summary>
+    public string LineNote => BadgeText == "input" ? BadgeText : "";
+
+    /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
+    public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
     private CodeLine? _code;
 

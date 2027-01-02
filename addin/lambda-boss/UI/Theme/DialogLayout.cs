@@ -225,7 +225,8 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto, 3);
         foreach (var (label, value, keep) in _parts.Context)
         {
-            if ((minimal || _parts.InFormula) && !keep)
+            // Excel's own formula bar shows the original; a narrow panel needs the room for the result.
+            if ((minimal || _layout == LookLayout.Side || _parts.InFormula) && !keep)
                 continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };

@@ -108,7 +108,7 @@ internal sealed class ThemeValues
         Shared(o);
         r[UiFont] = new FontFamily(m.UiFont);
         r[ListFont] = r[UiFont];
-        r[ShowKeys] = o.Look.ShowsRowKeys ? Visibility.Visible : Visibility.Collapsed;
+        r[ShowKeys] = o.Look.IsClassic ? Visibility.Collapsed : Visibility.Visible;
         r[WeightHeading] = m.BoldHeadings ? FontWeights.Bold : FontWeights.SemiBold;
         r[WeightName] = FontWeights.SemiBold;
         r[SizeTiny] = S(m.Small - 1);

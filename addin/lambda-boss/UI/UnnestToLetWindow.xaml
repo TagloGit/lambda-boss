@@ -20,7 +20,7 @@
                           VerticalAlignment="Top" Margin="0,5,0,0" Cursor="Hand"
                           ToolTip="Untick to put this step back inside the one that uses it" />
                 <t:CodeRow>
-                    <TextBlock Text="{Binding BadgeText}" Foreground="{DynamicResource Lb.Hint}" FontSize="{DynamicResource Lb.Size.Small}"
+                    <TextBlock Text="{Binding LineNote}" Foreground="{DynamicResource Lb.Hint}" FontSize="{DynamicResource Lb.Size.Small}"
                                Margin="12,6,0,0" />
                     <StackPanel Orientation="Horizontal" Margin="24,0,0,0" VerticalAlignment="Top">
                         <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -145,6 +145,7 @@
                                                FontSize="{DynamicResource Lb.Size.Note}"
                                                VerticalAlignment="Center"
                                                Margin="8,0,0,0"
+                                               TextWrapping="{Binding Wrap}" MaxHeight="64"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding Rhs}" />
                                     <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->

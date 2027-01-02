@@ -21,13 +21,15 @@ public static class Ui
     public static string GetKey(DependencyObject o) => (string)o.GetValue(KeyProperty);
     public static void SetKey(DependencyObject o, string value) => o.SetValue(KeyProperty, value);
 
-    /// <summary>A row's place in its list to the digit that runs it with Alt; empty past the ninth.</summary>
+    /// <summary>A row's place in its list to the keys that run it; empty past the ninth.</summary>
     public static readonly IValueConverter RowDigit = new RowDigitConverter();
+
+    public static string AltKey(int index) => index < 9 ? "Alt+" + (index + 1).ToString(CultureInfo.InvariantCulture) : "";
 
     private sealed class RowDigitConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
-            value is int i and < 9 ? (i + 1).ToString(CultureInfo.InvariantCulture) : "";
+            value is int i and < 9 ? AltKey(i) : "";
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
             throw new NotSupportedException();

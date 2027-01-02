@@ -252,7 +252,7 @@ public partial class LambdaPopup
 
     private static Size PopupSize(LookLayout layout) => layout switch
     {
-        LookLayout.Form or LookLayout.Script => new Size(680, 470),
+        LookLayout.Form or LookLayout.Script => new Size(680, 520),
         LookLayout.Panes => new Size(600, 600),
         LookLayout.Side => new Size(460, 700),
         _ => new Size(640, 480)
@@ -274,7 +274,7 @@ public partial class LambdaPopup
         foreach (var list in _classicRows.Keys)
             list.BorderThickness = new Thickness(layout is LookLayout.Minimal or LookLayout.Side ? 0 : 1);
         StatusText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
-        DetailText.Visibility = layout is LookLayout.Minimal or LookLayout.Side ? Visibility.Visible : Visibility.Collapsed;
+        DetailText.Visibility = layout is not (LookLayout.Classic or LookLayout.Panes) ? Visibility.Visible : Visibility.Collapsed;
         ShowDetail();
     }
 
@@ -319,6 +319,9 @@ public partial class LambdaPopup
             return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : -1;
+        // A command keeps its number when pins or the order move it.
+        if (row >= 0 && _mode == PopupMode.Commands)
+            row = ActiveList.Items.OfType<SlashCommand>().ToList().FindIndex(c => c.AltKey == Ui.AltKey(row));
         if (row < 0 || row >= ActiveList.Items.Count)
             return false;
         ActiveList.SelectedIndex = row;

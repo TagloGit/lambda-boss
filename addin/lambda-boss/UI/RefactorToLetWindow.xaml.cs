@@ -64,6 +64,8 @@ public partial class RefactorToLetWindow
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
+        RowKeys.Attach(InputsList);
+        RowKeys.StartIn(this, InputsList);
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
@@ -78,9 +80,14 @@ public partial class RefactorToLetWindow
             Footer = Footer,
             Status = StatusText,
             Frames = new[] { EditFrame, PromotablesBorder, CalcBindingsBorder },
-            Capped = new FrameworkElement[] { EditFrame }
+            Capped = new FrameworkElement[] { EditFrame },
+            CanShowFormula = true
         });
-        LookFrame.Attach(this, "refactor", l => LookFrame.DialogSize(l), layout.Arrange);
+        LookFrame.Attach(this, "refactor", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            Arrange();
+        });
         _result = initial;
         _recompute = recompute;
 
@@ -93,6 +100,8 @@ public partial class RefactorToLetWindow
         UpdatePromotables(initial.Promotables);
         _rows.CollectionChanged += Rows_CollectionChanged;
         InputsList.ItemsSource = _rows;
+        InputsList.GotKeyboardFocus += (_, e) => ShowFormulaRows((e.NewFocus as FrameworkElement)?.DataContext as RefactorInputRowVm);
+        ShowFormulaRows();
         preview?.Follow(InputsList, row => (row as RefactorInputRowVm)?.Name);
         CalcBindingsList.ItemsSource = _calcRows;
         PromotablesList.ItemsSource = _promotables;
@@ -115,6 +124,51 @@ public partial class RefactorToLetWindow
     {
         foreach (var row in _rows)
             row.Restyle();
+    }
+
+    private DataTemplate? _tableRow;
+    private RefactorInputRowVm? _at;
+
+    private void Arrange()
+    {
+        _tableRow ??= InputsList.ItemTemplate;
+        var rows = Theme.Options.InFormula ? (DataTemplate)Resources["FormulaRow"] : _tableRow;
+        if (!ReferenceEquals(InputsList.ItemTemplate, rows))
+            InputsList.ItemTemplate = rows;
+        ShowFormulaRows();
+    }
+
+    /// <summary>
+    ///     With names edited in the formula: each input's line in colour, and the rest of the LET under
+    ///     them. <paramref name="at" /> is the row the keyboard came to.
+    /// </summary>
+    private void ShowFormulaRows(RefactorInputRowVm? at = null)
+    {
+        _at = at ?? _at;
+        // The frame asks before the constructor has set the fields, and the constructor asks again.
+        if (_result == null || InputsList.ItemsSource == null)
+            return;
+        var on = Theme.Options.InFormula;
+        FormulaHead.Visibility = FormulaTail.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        // The steps are lines of the formula then.
+        CalcBindingsHeader.Visibility = CalcBindingsBorder.Visibility =
+            !on && _calcRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (!on)
+            return;
+        var kept = _rows.Where(r => r.Include).ToList();
+        var names = kept.Select(r => r.Name).Concat(_calcBindingNames).ToList();
+        CodeLine Line(string text) => new(text, names,
+            _at is { Include: true } && text.IndexOf(_at.Name, StringComparison.OrdinalIgnoreCase) >= 0 ? _at.Name : null);
+        foreach (var row in _rows)
+            row.Code = Line(row.Rhs + ",");
+
+        // The rows are the LET's first lines. Where they aren't, as with a name not yet valid, all of it is shown.
+        var head = "=LET(\n" + string.Concat(kept.Select(r => $"    {r.Name}, {r.Rhs},\n"));
+        var whole = _result.SynthesisedLet.Replace("\r\n", "\n");
+        var split = kept.Count > 0 && whole.StartsWith(head, StringComparison.Ordinal);
+        CodeLine.SetOf(FormulaHead, split ? Line("=LET(") : null);
+        FormulaHead.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+        CodeLine.SetOf(FormulaTail, Line(split ? whole.Substring(head.Length) : "\n" + whole));
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -376,6 +430,8 @@ public partial class RefactorToLetWindow
         // promotables update can rewire the per-VM property handlers.
         UpdatePromotables(newResult.Promotables);
 
+        ShowFormulaRows();
+
         // Refresh the summary now that _result + _promotables reflect the
         // engine's latest output (the earlier validation pass ran against
         // the stale counts).
@@ -546,6 +602,21 @@ public class RefactorInputRowVm : INotifyPropertyChanged
     public string BadgeText { get; }
     public string BadgeTooltip { get; }
     public Visibility BadgeVisibility { get; }
+
+    private CodeLine? _code;
+
+    /// <summary>Its formula in colour, when names are edited in the formula.</summary>
+    public CodeLine? Code
+    {
+        get => _code;
+        internal set
+        {
+            if (_code is { } was && value is { } now && was.Text == now.Text && was.Marked == now.Marked && was.Names.SequenceEqual(now.Names))
+                return;
+            _code = value;
+            OnPropertyChanged();
+        }
+    }
 
     public string Name
     {
