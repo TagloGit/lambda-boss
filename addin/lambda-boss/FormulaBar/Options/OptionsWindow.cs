@@ -92,7 +92,8 @@ internal sealed class OptionsWindow : Window
             if (!FormulaBarKeys.IsOptionsKey(e.Key, Keyboard.Modifiers))
                 return;
             e.Handled = true;
-            Close();
+            if (!e.IsRepeat)
+                Close();
         };
         FormulaBarOptions.Changed += OnChanged;
         overlay.EditStarted += OnEditChanged;
@@ -166,6 +167,16 @@ internal sealed class OptionsWindow : Window
         var panel = new StackPanel { Margin = new Thickness(14, 12, 14, 4) };
         panel.Children.Add(row);
         panel.Children.Add(line);
+        var unsaved = new TextBlock
+        {
+            Text = "The settings file couldn't be changed, so this counts only until Excel closes.",
+            Foreground = FormulaBarTheme.StatusForeground,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        AutomationProperties.SetAutomationId(unsaved, "NotSaved");
+        _refresh.Add(() => unsaved.Visibility = FormulaBarOptions.SessionOnly ? Visibility.Visible : Visibility.Collapsed);
+        panel.Children.Add(unsaved);
         return panel;
     }
 
@@ -260,11 +271,12 @@ internal sealed class OptionsWindow : Window
     {
         if (_overlay.IsEditing)
             return;
-        Settings.Current.LabsSwitchesOn = new HashSet<string>(
-            Settings.Current.LabsSwitchesOn.Where(id => id != Labs.FormulaBar.Id), StringComparer.OrdinalIgnoreCase);
-        Settings.Current.Save();
-        Logger.Info("FormulaBar: turned off from its options");
+        var saved = FormulaBarOptions.TurnOff();
+        Logger.Info("FormulaBar: turned off from its options" + (saved ? "" : " (not saved)"));
         Close();
         FormulaBarCommand.ApplySwitch();
+        if (!saved)
+            MessageBox.Show("The settings file couldn't be changed, so the formula bar is off only until Excel closes.",
+                Title, MessageBoxButton.OK, MessageBoxImage.Information);
     }
 }

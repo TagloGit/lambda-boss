@@ -141,7 +141,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Results | Shift+F9 | back to the narrower part |
 | Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
-| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`); never by clearing the undo list: then nothing shows, and F9 asks |
 | Results | Ctrl+Shift+E | error origin |
 | Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |

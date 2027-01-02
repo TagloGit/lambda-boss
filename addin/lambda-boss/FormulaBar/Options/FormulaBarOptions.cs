@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using LambdaBoss.Common;
@@ -196,8 +197,8 @@ internal static class FormulaBarOptions
         ("card", "Cards under the text"), ("near", "Small card at the caret"), ("side", "Panel at the side"), ("line", "One status line"));
 
     public static readonly BarOption EvalUndo = Pick("eval-undo", "Results", "When a value would cost Excel's undo list",
-        "Most values don't touch undo. A long formula has to be written to a hidden sheet, which clears it.", "ask", "ask", "always",
-        ("ask", "Ask: F9 goes ahead"), ("always", "Go ahead"), ("never", "Don't"));
+        "Most values don't touch undo. A long formula goes through a hidden sheet, and then Ctrl+Z can't undo anything done before it. Values that come by themselves never do this.", "ask", "ask", "ask",
+        ("ask", "Ask: F9 goes ahead"), ("always", "Go ahead: the undo list is lost"), ("never", "Don't"));
 
     public static readonly BarOption Steppers = Switch("steppers", "Results", "Step controls on REDUCE, SCAN, MAP",
         "Alt+Left and Alt+Right step. Ctrl+Shift+G opens the debugger in every setting.", false, false, true);
@@ -253,32 +254,74 @@ internal static class FormulaBarOptions
     /// <summary>The option differs from its preset.</summary>
     public static bool IsChanged(BarOption option) => Get(option) != option.DefaultIn(Preset);
 
+    /// <summary>Where the options are kept; the tests have their own.</summary>
+    internal static string FilePath { get; set; } = Settings.FilePath;
+
+    /// <summary>The last change couldn't be saved: it counts until Excel closes.</summary>
+    public static bool SessionOnly { get; private set; }
+
     /// <summary>Sets one option and saves. A value the option doesn't have is ignored.</summary>
     public static void Set(BarOption option, string value)
     {
         if (!option.Accepts(value) || Get(option) == value)
             return;
-        // A new dictionary each time: another thread may be reading the old one.
-        var changed = new Dictionary<string, string>(Settings.Current.FormulaBar?.Changed ?? new Dictionary<string, string>());
-        if (value == option.DefaultIn(Preset))
-            changed.Remove(option.Id);
-        else
-            changed[option.Id] = value;
-        Store(Preset, changed);
+        Store(now =>
+        {
+            var preset = BarPresets.All.Any(p => p.Id == now.Preset) ? now.Preset : BarPresets.Standard;
+            // A new dictionary each time: another thread may be reading the old one.
+            var changed = new Dictionary<string, string>(now.Changed);
+            if (value == option.DefaultIn(preset))
+                changed.Remove(option.Id);
+            else
+                changed[option.Id] = value;
+            return new FormulaBarSettings { Preset = preset, Changed = changed };
+        });
     }
 
     /// <summary>Switches preset, dropping the options changed by hand.</summary>
     public static void UsePreset(string preset)
     {
         if (BarPresets.All.Any(p => p.Id == preset))
-            Store(preset, new Dictionary<string, string>());
+            Store(_ => new FormulaBarSettings { Preset = preset });
     }
 
-    private static void Store(string preset, Dictionary<string, string> changed)
+    /// <summary>
+    ///     Makes the change to what the file says now, which another Excel may have saved; or to this
+    ///     session's options, when those never reached the file.
+    /// </summary>
+    private static void Store(Func<FormulaBarSettings, FormulaBarSettings> change)
     {
-        Settings.Current.FormulaBar = new FormulaBarSettings { Preset = preset, Changed = changed };
-        Settings.Current.Save();
-        Logger.Info($"FormulaBar: options now {preset}" + string.Concat(changed.Select(c => $", {c.Key}={c.Value}")));
+        var ours = Settings.Current.FormulaBar ?? new FormulaBarSettings();
+        FormulaBarSettings? result = null;
+        var saved = SettingsFile.Change(FilePath, root =>
+        {
+            var inFile = root[nameof(Settings.FormulaBar)] is { } section ? section.Deserialize<FormulaBarSettings>(Json) : null;
+            result = change(SessionOnly || inFile is null ? ours : inFile);
+            root[nameof(Settings.FormulaBar)] = JsonSerializer.SerializeToNode(result, Json);
+        });
+        result = saved ? result! : change(ours);
+        SessionOnly = !saved;
+        Settings.Current.FormulaBar = result;
+        Logger.Info($"FormulaBar: options now {result.Preset}" + string.Concat(result.Changed.Select(c => $", {c.Key}={c.Value}"))
+                    + (saved ? "" : " (not saved)"));
         Changed?.Invoke();
+    }
+
+    private static readonly JsonSerializerOptions Json = new() { Converters = { new FormulaBarSettingsConverter() } };
+
+    /// <summary>Takes the formula bar out of the Labs switches that are on. False when the file couldn't be changed.</summary>
+    public static bool TurnOff()
+    {
+        var saved = SettingsFile.Change(FilePath, root =>
+        {
+            if (root[nameof(Settings.LabsSwitchesOn)] is not JsonArray on)
+                return;
+            foreach (var id in on.Where(n => string.Equals(n?.ToString(), Labs.FormulaBar.Id, StringComparison.OrdinalIgnoreCase)).ToList())
+                on.Remove(id);
+        });
+        Settings.Current.LabsSwitchesOn = new HashSet<string>(
+            Settings.Current.LabsSwitchesOn.Where(id => !string.Equals(id, Labs.FormulaBar.Id, StringComparison.OrdinalIgnoreCase)),
+            StringComparer.OrdinalIgnoreCase);
+        return saved;
     }
 }

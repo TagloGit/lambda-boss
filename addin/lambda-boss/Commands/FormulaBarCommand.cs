@@ -46,6 +46,9 @@ internal static class FormulaBarCommand
     /// <summary>A read of the active cell is waiting for Excel to have a moment (main thread).</summary>
     private static UIntPtr _readTimer;
 
+    /// <summary>The cell of an edit that opened while another cell was active (main thread).</summary>
+    private static SourceCell? _wrongCell;
+
     private static TimerProc? _readProc; // kept alive while the timer runs
 
     private static string? _lastPointed;
@@ -416,9 +419,13 @@ internal static class FormulaBarCommand
     private static void OnReadTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
     {
         StopReadTimer();
-        // Typing began: the change that ends it reads the cell.
+        if (!_started)
+            return;
         if (!FormulaBarOverlay.EditingAnyThread && !ExcelEditCommit.IsRunning && FormulaBarKeyHook.IsExcelReady())
             ReadActiveCell();
+        else
+            // Typing began. Look again until it ends: Esc gives no event, and the bar still shows the last cell.
+            _readTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, 50, _readProc!);
     }
 
     private static void StopReadTimer()
@@ -570,10 +577,9 @@ internal static class FormulaBarCommand
             return true;
         }
 
-        if (_readTimer != UIntPtr.Zero)
-            ReadActiveCell(); // F2 straight after a move: on the cell it moved to
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
         if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
@@ -770,6 +776,12 @@ internal static class FormulaBarCommand
     private static void Commit(CommitRequest request)
     {
         var source = request.Source;
+        if (_wrongCell == source)
+        {
+            Post(o => o.CommitFailed($"Not written: this opened on {source.Address}, but another cell was selected. Esc to discard, then start again."));
+            return;
+        }
+
         var cell = Resolve(source);
         if (cell is null)
         {
@@ -970,12 +982,14 @@ internal static class FormulaBarCommand
             _ownSelection = true;
             try
             {
-                if (ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
+                if (_wrongCell != source && ExcelGate.Allows("a cancel") && Resolve(source) is { } cell)
                 {
                     SelectIfMoved(cell, source);
                     dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
                     ExcelEditCommit.FocusGrid(new IntPtr((int)app.Hwnd));
                 }
+
+                ReadActiveCell();
             }
             catch (Exception ex)
             {
@@ -1170,8 +1184,18 @@ internal static class FormulaBarCommand
         try
         {
             _editSelection = null;
+            _wrongCell = null;
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
+                if (ActiveSource() is var active && active != source)
+                {
+                    Logger.Info($"FormulaBar: the edit opened on {source}, but the active cell is {active}: left");
+                    _wrongCell = source;
+                    Post(o => o.LeaveWrongCell());
+                    ReadSoon();
+                    return;
+                }
+
                 _editSelection = (source, SelectionAddress());
                 PlaceEdit();
             }
@@ -1224,6 +1248,28 @@ internal static class FormulaBarCommand
         }
 
         Post(o => o.SetEditPlace(at));
+    }
+
+    /// <summary>The active cell; null when there is none.</summary>
+    private static SourceCell? ActiveSource()
+    {
+        object? cell = null, sheet = null, book = null;
+        try
+        {
+            dynamic app = _app!;
+            cell = (object?)app.ActiveCell;
+            if (cell is null)
+                return null;
+            sheet = (object)((dynamic)cell).Worksheet;
+            book = (object)((dynamic)sheet).Parent;
+            return new SourceCell((string)((dynamic)book).Name, (string)((dynamic)sheet).Name, (string)((dynamic)cell).Address(false, false));
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(cell);
+        }
     }
 
     private static string SelectionAddress()

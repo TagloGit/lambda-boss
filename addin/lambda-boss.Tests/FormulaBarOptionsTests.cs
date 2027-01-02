@@ -43,6 +43,7 @@ public class FormulaBarOptionsTests
             {
                 FormulaBar = new FormulaBarSettings { Preset = BarPresets.Minimal, Changed = new() { ["wrap"] = "off", ["tab"] = "spaces" } }
             });
+            FormulaBarOptions.FilePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "settings.json");
             FormulaBarOptions.Set(FormulaBarOptions.Wrap, FormulaBarOptions.Wrap.DefaultIn(BarPresets.Minimal));
             Assert.False(FormulaBarOptions.IsChanged(FormulaBarOptions.Wrap));
             Assert.True(FormulaBarOptions.IsChanged(FormulaBarOptions.Tab));
@@ -52,7 +53,79 @@ public class FormulaBarOptionsTests
         }
         finally
         {
+            FormulaBarOptions.FilePath = Settings.FilePath;
             Settings.SetCurrent(before);
+        }
+    }
+
+    [Fact]
+    public void NoPreset_ClearsTheUndoListUnasked() =>
+        Assert.All(BarPresets.All, p => Assert.Equal("ask", FormulaBarOptions.EvalUndo.DefaultIn(p.Id)));
+
+    [Fact]
+    public void AChange_KeepsWhatAnotherExcelSaved()
+    {
+        InAFile("{\"CacheTtlMinutes\": 7, \"Unknown\": [1], \"LabsSwitchesOn\": [\"names\", \"formulabar\"],"
+                + " \"FormulaBar\": {\"Preset\": \"minimal\", \"Changed\": {\"tab\": \"spaces\"}}}", path =>
+        {
+            FormulaBarOptions.Set(FormulaBarOptions.Wrap, "off");
+            Assert.False(FormulaBarOptions.SessionOnly);
+            Assert.Equal(BarPresets.Minimal, FormulaBarOptions.Preset);
+            Assert.Equal("spaces", FormulaBarOptions.Get(FormulaBarOptions.Tab));
+            Assert.True(FormulaBarOptions.TurnOff());
+
+            Assert.Contains("\"Unknown\"", File.ReadAllText(path));
+            var saved = Settings.Load(path);
+            Assert.Equal(7, saved.CacheTtlMinutes);
+            Assert.Equal(new[] { "names" }, saved.LabsSwitchesOn);
+            Assert.Equal("off", saved.FormulaBar!.Changed["wrap"]);
+            Assert.Equal("spaces", saved.FormulaBar.Changed["tab"]);
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+        });
+    }
+
+    [Theory]
+    [InlineData("{\"CacheTtlMinutes\": 7, oops")]
+    [InlineData("")]
+    public void AFileThatCantBeRead_IsLeftAlone_AndTheChangeCountsForTheSession(string broken)
+    {
+        InAFile(broken, path =>
+        {
+            FormulaBarOptions.Set(FormulaBarOptions.Tab, "spaces");
+            Assert.True(FormulaBarOptions.SessionOnly);
+            Assert.Equal("spaces", FormulaBarOptions.Get(FormulaBarOptions.Tab));
+            Assert.False(FormulaBarOptions.TurnOff());
+            Assert.Equal(broken, File.ReadAllText(path));
+
+            // Mended: the next change saves this session's too.
+            File.WriteAllText(path, "{\"CacheTtlMinutes\": 7}");
+            FormulaBarOptions.Set(FormulaBarOptions.Wrap, "off");
+            Assert.False(FormulaBarOptions.SessionOnly);
+            var saved = Settings.Load(path);
+            Assert.Equal(7, saved.CacheTtlMinutes);
+            Assert.Equal("spaces", saved.FormulaBar!.Changed["tab"]);
+            Assert.Equal("off", saved.FormulaBar.Changed["wrap"]);
+        });
+    }
+
+    private static void InAFile(string text, Action<string> test)
+    {
+        var before = Settings.Current;
+        var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "settings.json");
+        try
+        {
+            File.WriteAllText(path, text);
+            Settings.SetCurrent(new Settings { LabsSwitchesOn = { "formulabar" } });
+            FormulaBarOptions.FilePath = path;
+            test(path);
+        }
+        finally
+        {
+            FormulaBarOptions.FilePath = Settings.FilePath;
+            Settings.SetCurrent(before);
+            Directory.Delete(folder, true);
         }
     }
 

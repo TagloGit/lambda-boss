@@ -67,6 +67,8 @@ public sealed class Settings
     private static readonly string SettingsPath =
         Path.Combine(SettingsDir, "settings.json");
 
+    internal static string FilePath => SettingsPath;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

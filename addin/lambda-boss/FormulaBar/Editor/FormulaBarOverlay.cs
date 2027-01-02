@@ -254,7 +254,8 @@ internal sealed class FormulaBarOverlay : Window
             if (FormulaBarKeys.IsOptionsKey(key, Keyboard.Modifiers))
             {
                 e.Handled = true;
-                OpenOptions();
+                if (!e.IsRepeat)
+                    OpenOptions();
                 return;
             }
 
@@ -734,7 +735,8 @@ internal sealed class FormulaBarOverlay : Window
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
         KeyGate.Hold();
-        var unchanged = text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
+        // A cell in a spill holds none of its anchor's text, whatever it shows.
+        var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
     }
 
@@ -749,6 +751,18 @@ internal sealed class FormulaBarOverlay : Window
             CancelRequested?.Invoke(source);
         }
 
+        FocusExcel();
+    }
+
+    /// <summary>
+    ///     The edit opened on a cell that isn't the active one (a click before the bar had caught up):
+    ///     leave it, unless something was typed already; then <see cref="CommitRequested" /> is refused.
+    /// </summary>
+    public void LeaveWrongCell()
+    {
+        if (!IsEditing || _committing || Editor.Text != _shownText)
+            return;
+        EndEdit();
         FocusExcel();
     }
 
@@ -904,6 +918,18 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         _options.Activate();
+    }
+
+    /// <summary>The options window goes and comes back with Excel's.</summary>
+    private void ShowOptionsWith(bool excelShown)
+    {
+        if (_options is not { } window || window.IsVisible == excelShown)
+            return;
+        window.ShowActivated = false;
+        if (excelShown)
+            window.Show();
+        else
+            window.Hide();
     }
 
     private void PlaceOptions(Window window)
@@ -1062,6 +1088,7 @@ internal sealed class FormulaBarOverlay : Window
             }
 
             var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
+            ShowOptionsWith(excelShown);
             if (IsFloating)
             {
                 _barThere = excelShown;
