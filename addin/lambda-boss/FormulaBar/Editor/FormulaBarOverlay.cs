@@ -57,6 +57,7 @@ internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey F
 internal sealed class FormulaBarOverlay : Window
 {
     private const int PollMs = 150;
+    private const int AwakeMs = 50;
     private const double ChromeDips = 2 /* border */ + 2 /* editor padding */;
 
     // The floating window's place, kept for the session (also across a switch off and on).
@@ -73,6 +74,8 @@ internal sealed class FormulaBarOverlay : Window
 
     private readonly DispatcherTimer _settle;
     private readonly DispatcherTimer _poll;
+    private readonly DispatcherTimer _awake;
+    private static volatile int _awakeAt;
     private readonly FormulaColorizer _colorizer = new();
     private readonly BracketHighlightRenderer _brackets = new();
     private readonly Border _frame;
@@ -317,6 +320,8 @@ internal sealed class FormulaBarOverlay : Window
             if (IsEditing)
                 EditSettled?.Invoke(this, EventArgs.Empty);
         };
+        _awake = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(AwakeMs) };
+        _awake.Tick += (_, _) => _awakeAt = Environment.TickCount;
         _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(PollMs) };
         _poll.Tick += (_, _) => Poll();
     }
@@ -584,6 +589,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
 
+    /// <summary>Any thread: how long ago, in ms, its thread last ran; up to <see cref="AwakeMs" /> or so when it is free.</summary>
+    public static int AwakeAgoAnyThread => unchecked(Environment.TickCount - _awakeAt);
+
     // ------------------------------------------------------------ lifecycle
 
     /// <summary>Starts following the formula bar of <paramref name="xlMain"/>.</summary>
@@ -600,6 +608,8 @@ internal sealed class FormulaBarOverlay : Window
         Theme.Changed += OnOptionsChanged;
         HwndSource.FromHwnd(hwnd)?.AddHook(OnWindowsColours);
         HwndSource.FromHwnd(hwnd)?.AddHook(OnSystemClose);
+        _awakeAt = Environment.TickCount;
+        _awake.Start();
         _poll.Start();
         Poll();
     }
@@ -614,6 +624,7 @@ internal sealed class FormulaBarOverlay : Window
         _notice?.Close();
         _notice = null;
         _noticeAt = null;
+        _awake.Stop();
         _poll.Stop();
         _settle.Stop();
         _editingFlag = false;
