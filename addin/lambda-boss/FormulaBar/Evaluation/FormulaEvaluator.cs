@@ -97,13 +97,13 @@ internal static class FormulaEvaluator
     ///     <paramref name="workbookName" /> as for <see cref="EvaluateAsync" />.
     /// </summary>
     public static Task<EvalResult> EvaluateFormulaAsync(string evaluableFormula, string? sourceAddress = null,
-        string? workbookName = null, bool asked = true, bool? mayClearUndo = null)
+        string? workbookName = null, bool asked = true, bool? mayClearUndo = null, string? sheetName = null)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(evaluableFormula))
                 return Task.FromResult(EvalResult.Refused("There is no formula to evaluate."));
-            return QueueEvaluation(evaluableFormula, null, sourceAddress, workbookName, asked, mayClearUndo);
+            return QueueEvaluation(evaluableFormula, sheetName, sourceAddress, workbookName, asked, mayClearUndo);
         }
         catch (Exception ex)
         {

@@ -72,23 +72,35 @@ internal sealed class EvalSafety
         var position = false;
         var ownRow = false;
         string? onItsSheet = null;
+        var ends = new HashSet<FormulaNode>(); // the A and C of A:C
+        var notEnds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in StateStepParser.Walk(root))
             switch (node)
             {
                 case FunctionCallNode call:
                     var name = Bare(call.Name);
+                    // Even where a LET name or parameter is spelled like it: LET(cell, B2, CELL("row", cell)).
+                    if (SheetBound.Contains(name) || SheetBoundMacros.Contains(name))
+                        onItsSheet ??= name.ToUpperInvariant();
                     if (Unsafe.Contains(name) || name.StartsWith("CUBE", StringComparison.OrdinalIgnoreCase))
                         why ??= name;
                     position |= name.ToUpperInvariant() is "ROW" or "COLUMN" && call.Arguments.All(a => a is EmptyArgNode);
                     break;
-                case BinaryNode { Operator: ":" } range when isName:
-                    position |= IsRelativeEnd(range.Left) || IsRelativeEnd(range.Right);
+                case BinaryNode { Operator: ":" } range:
+                    var (left, right) = (IsRelativeEnd(range.Left), IsRelativeEnd(range.Right));
+                    position |= isName && (left || right);
+                    if (left)
+                        ends.Add(range.Left);
+                    if (right)
+                        ends.Add(range.Right);
                     break;
                 case UnaryNode { Operator: "@" }:
                     ownRow = true;
                     why ??= "@"; // it gives a range's first value, not the one on the cell's row
                     break;
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
+                    if (!ends.Contains(leaf)) // a range comes before its ends
+                        notEnds.Add(leaf.Text);
                     if (leaf.Text.Contains("[@") || leaf.Text.IndexOf("#This Row", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         ownRow = true;
@@ -105,13 +117,11 @@ internal sealed class EvalSafety
             }
 
         var reads = SubExpressionBuilder.FreeReads(root);
-        // By what it reads, so that a LET name or parameter called cell or sheet isn't the function.
-        // Without brackets too: MAP(a, INDIRECT).
-        onItsSheet ??= (reads.Calls.Concat(reads.Names).Select(Bare).FirstOrDefault(SheetBound.Contains)
-                        ?? reads.Calls.FirstOrDefault(SheetBoundMacros.Contains))?.ToUpperInvariant();
+        // Without brackets too: MAP(a, INDIRECT). Not a LET name or parameter called cell or sheet.
+        onItsSheet ??= reads.Names.Select(Bare).FirstOrDefault(SheetBound.Contains)?.ToUpperInvariant();
         return new EvalSafety(why, position,
             reads.Calls.Where(c => !ExcelFunctions.IsNative(Bare(c))).ToList(),
-            reads.Names.Where(IsDefinedName).ToList())
+            reads.Names.Where(n => notEnds.Contains(n) && IsDefinedName(n)).ToList())
         {
             OnItsSheet = onItsSheet,
             ReadsOwnRow = ownRow
@@ -150,6 +160,7 @@ internal sealed class EvalSafety
 
     private static bool IsDefinedName(string text) =>
         text.IndexOfAny(new[] { '[', '$' }) < 0
+        && !text.EndsWith("!", StringComparison.Ordinal) // the sheet of Data!#REF!
         && !LetToLambdaBuilder.IsGridCell(text.Substring(text.LastIndexOf('!') + 1))
         && !text.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
         && !text.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
