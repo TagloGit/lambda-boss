@@ -363,7 +363,8 @@ public partial class GatherWindow
             return;
         const string keys = "Alt+\u2192 / Alt+\u2190 writes the result further right";
         SinkLabel.Text = classic ? $"Sink  ({keys})" : "Writes to";
-        WalkHintText.Text = classic ? BuildWalkHint(_result) : "\u2193 goes to the names \u00B7 " + keys + " \u00B7 " + BuildPlainHint(_result);
+        WalkHintText.TextWrapping = classic ? TextWrapping.NoWrap : TextWrapping.Wrap;
+        WalkHintText.Text = classic ? BuildWalkHint(_result) : "\u2193 goes to the names \u00B7 Alt+\u2192 writes further right \u00B7 " + BuildPlainHint(_result);
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
