@@ -71,6 +71,9 @@ internal interface IKeyWorld
     /// <summary>The workbook's window in front before that one; 0: none.</summary>
     long WindowBefore { get; }
 
+    /// <summary>Since when it was that one.</summary>
+    int WindowBeforeSince { get; }
+
     /// <summary>The overlay isn't opening, and no commit is running.</summary>
     bool IsSettled { get; }
 
@@ -199,6 +202,9 @@ internal sealed class GateKeeper
 
     /// <summary>Some of the kept keys were typed in another workbook than the rest.</summary>
     private bool _isMixed;
+
+    /// <summary>The workbook of the keys kept since the gate was last open; 0: not known.</summary>
+    private long _typedIn;
 
     /// <summary>Of the keys being played back, the letters still to come.</summary>
     private int _comingLetters;
@@ -356,6 +362,7 @@ internal sealed class GateKeeper
             _downAtFirst = new HashSet<ushort>(CommitKeys.Modifiers.Where(m => _world.WasDown(m) && !_upsUnheard.Contains(m)));
             _evened = false;
             _isMixed = false;
+            _typedIn = _home;
             _upLooks = 0;
             _isAway = _isBack = _isClicked = false;
         }
@@ -729,7 +736,9 @@ internal sealed class GateKeeper
     ///     A thread takes keys and clicks late when it is busy. Only when it has had none waiting since this
     ///     window came in front was the one it takes now made here.
     /// </summary>
-    private bool IsSinceWindow(int freeAt) => freeAt - _world.WindowSince > 0;
+    private bool IsSinceWindow(int freeAt) => IsSince(freeAt, _world.WindowSince);
+
+    private static bool IsSince(int freeAt, int then) => freeAt - then > 0;
 
     /// <summary>Excel has gone to this window: what is kept is for there.</summary>
     public void LeadTo(long window) => _home = window;
@@ -758,6 +767,16 @@ internal sealed class GateKeeper
         var isHere = IsSinceWindow(_world.OnExcelThread ? _world.ExcelFreeAt : _world.OverlayFreeAt);
         if (_home == 0) // also with the overlay open: it may yet fail to open
             _home = clicked != 0 ? clicked : isHere || _world.WindowBefore == 0 ? last : _world.WindowBefore;
+        // Typed in both while Excel was busy, and nobody can tell which is for where: what the open formula
+        // doesn't take is given up.
+        if (isHere && clicked == 0)
+        {
+            _isMixed |= _typedIn != 0 && _typedIn != last;
+            _typedIn = last;
+        }
+        else if (!isHere)
+            _isMixed |= _world.WindowBefore != 0 && !IsSince(_world.OnExcelThread ? _world.ExcelFreeAt : _world.OverlayFreeAt, _world.WindowBeforeSince);
+
         // For the open formula, unless one of those before it enters that.
         if (_world.IsOverlayOpen && !_enterComing && !_heldAgain.Concat(_held).Any(Enters))
             return;
