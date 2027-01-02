@@ -122,7 +122,10 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Enter | close open brackets, write with Formula2, move down as Excel's Enter (`FormulaBarEnterMovesDown`, default on; reads Excel's MoveAfterReturn and direction): from a merged area's edge, over hidden rows/columns, within a one-block selection (wrapping; a selection with merges or several areas stays); stays at the sheet's edge or where a protected sheet won't select the cell; unchanged text writes nothing but still moves |
 | Editing | Shift+Enter | write and move up (the reverse direction) |
 | Editing | Ctrl+Enter, Alt+Enter | new line |
-| Editing | Tab | two spaces; straight after a name, complete it (`FormulaBarAutocomplete`) |
+| Editing | Tab | two spaces; inside a LET straight after a name, complete it |
+| Editing | Ctrl+Left/Right (+Shift), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
+| Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
+| Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
@@ -130,8 +133,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Ctrl+Space | open the list (also with it closed) |
 | List open | Up, Down, PgUp, PgDn | move |
 | List open | Tab | insert the selected item |
-| List open | Enter | insert an item picked with the arrows that the typed word is a strict prefix of; otherwise close the list and commit |
-| List open | `(` | insert the selected function and its bracket |
+| List open | Enter | close the list and commit what's typed; with `accept` on `tab-enter`, finish a half-typed word or insert an item picked with the arrows |
+| List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | a chain link at the caret, else the selection, else the innermost call (read-only too) |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
@@ -200,6 +203,21 @@ taste decides, both ways exist behind an option.
   1,093 in 95 ms. The same keys typed one by one took 1.3 s and 10.7 s. An unbalanced formula opens
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
+
+### Typing
+
+- **Typing always wins.** A key changes the text and nothing else. The list, the tip and the markers
+  are worked out in one pass after the key is drawn, and no typed character accepts anything: `(`
+  used to insert the selected function, which turned `=SUM(` typed fast into whatever was selected.
+- **The list opens** on the first letter (`autocomplete` = `instant`), not over a finished cell
+  reference, in a string, or on a new LET name. Where a LET's next argument may be a new name or the
+  result, it waits for three letters, unless one of the formula's own names fits.
+- **Order:** starts with what's typed, then a later word does, then contains it. Within each: the
+  formula's own names, then what the formula and the workbook use, then everyday functions.
+- **Tables:** inside `[ ]` the columns, `@`, `#Headers` and so on. Arguments with fixed values
+  (match_mode, GROUPBY's function) list them with their meanings (`Assist/ArgumentValues.cs`).
+- **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
+  settings.json, logs the time from key to drawn text for each edit.
 
 ### Options
 

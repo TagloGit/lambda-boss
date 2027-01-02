@@ -66,13 +66,18 @@ internal sealed class RenameBox : Adorner
             return null;
         var box = new RenameBox(editor, offset, name, submit, closed) { _layer = layer };
         layer.Add(box);
-        box.Dispatcher.BeginInvoke(new Action(() =>
-        {
-            box._box.Focus();
-            Keyboard.Focus(box._box);
-            box._box.SelectAll();
-        }), System.Windows.Threading.DispatcherPriority.Input);
+        layer.UpdateLayout();
+        // At once: a name typed straight after the shortcut must go into the box, not the formula.
+        box.TakeKeyboard();
+        if (!box._box.IsKeyboardFocused)
+            box.Dispatcher.BeginInvoke(new Action(box.TakeKeyboard), System.Windows.Threading.DispatcherPriority.Loaded);
         return box;
+    }
+
+    private void TakeKeyboard()
+    {
+        Keyboard.Focus(_box);
+        _box.SelectAll();
     }
 
     /// <summary>Removes the box and gives the editor the keyboard back.</summary>

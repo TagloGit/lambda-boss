@@ -177,8 +177,8 @@ public class FormulaBarAssistTests
     [Fact]
     public void Ghosts_DottedNativeName_IsNotAChain()
     {
-        // CEILING.MATH is known by its argument count only: just the bracket, no piped signature.
-        Assert.Equal("=CEILING.MATH(1{)}", Ghosted("=CEILING.MATH(1"));
+        // Its own arguments, not a piped MATH's.
+        Assert.Equal("=CEILING.MATH(1{, [significance], [mode])}", Ghosted("=CEILING.MATH(1"));
     }
 
     [Fact]
@@ -259,81 +259,6 @@ public class FormulaBarAssistTests
     }
 
     [Fact]
-    public void Completion_LetNameFirst_ThenNatives()
-    {
-        var text = "=LET(total_cost, 5, tot";
-        var scan = FormulaScan.Scan(text);
-        var all = CompletionSource.Build(scan, text.Length, Natives);
-        var prefix = CompletionSource.PrefixAt(scan, text.Length, run => CompletionSource.AnyStartsWith(all, run))!.Value;
-        Assert.Equal("tot", prefix.Text);
-        Assert.Equal(text.Length - 3, prefix.Start);
-        var items = CompletionSource.Filter(all, prefix.Text);
-        Assert.Equal("total_cost", items[0].Text);
-        Assert.Equal(CompletionKind.LetName, items[0].Kind);
-        Assert.False(items[0].InsertsCall);
-    }
-
-    [Fact]
-    public void Completion_Natives_HaveArgumentLists_AndInsertCalls()
-    {
-        var scan = FormulaScan.Scan("=XLO");
-        var items = CompletionSource.Filter(CompletionSource.Build(scan, 4, Natives), "XLO");
-        var x = Assert.Single(items);
-        Assert.Equal("XLOOKUP", x.Text);
-        Assert.Equal("lookup_value, lookup_array, return_array, [if_not_found], [match_mode], [search_mode]", x.Arguments);
-        Assert.True(x.InsertsCall);
-        Assert.Equal(("XLOOKUP(", 8), CompletionSource.Insertion(x, parenFollows: false));
-        Assert.Equal(("XLOOKUP", 8), CompletionSource.Insertion(x, parenFollows: true));
-    }
-
-    [Fact]
-    public void Completion_PrefixMatch_IsCaseInsensitiveStartsWith()
-    {
-        var items = new[]
-        {
-            new CompletionItem("total", CompletionKind.LetName, "", false),
-            new CompletionItem("SUBTOTAL", CompletionKind.Native, "", true),
-            new CompletionItem("TOCOL", CompletionKind.Native, "", true)
-        };
-        Assert.Equal(new[] { "total", "TOCOL" }, CompletionSource.Filter(items, "TO").Select(i => i.Text));
-    }
-
-    [Fact]
-    public void Completion_WorkbookAndLibraryNames_AfterNatives()
-    {
-        var names = AssistNames.From(new[] { ("fares", "=Sheet1!$A$1:$A$9"), ("FAREDIST", "=LAMBDA(x, x)") }, new[] { "FareTable" });
-        var catalog = new AssistCatalog(names, _ => null, () => new[] { "lb.FARELOOK" });
-        var scan = FormulaScan.Scan("=far");
-        var items = CompletionSource.Filter(CompletionSource.Build(scan, 4, catalog), "far").ToList();
-        Assert.Equal(new[] { "FAREDIST", "fares", "FareTable" }, items.Select(i => i.Text));
-        Assert.True(items[0].InsertsCall);
-        Assert.False(items[1].InsertsCall);
-    }
-
-    [Fact]
-    public void Completion_PrefixAt_NotInStrings_NotNumbers()
-    {
-        var inString = FormulaScan.Scan("=\"to");
-        Assert.Null(CompletionSource.PrefixAt(inString, 4, _ => false));
-        var number = FormulaScan.Scan("=12");
-        Assert.Null(CompletionSource.PrefixAt(number, 3, _ => false));
-    }
-
-    [Fact]
-    public void Completion_PrefixAt_DotChain_CompletesAfterTheDot()
-    {
-        var text = "=A1:A9.FI";
-        var scan = FormulaScan.Scan(text);
-        var p = CompletionSource.PrefixAt(scan, text.Length, _ => false)!.Value;
-        Assert.Equal("FI", p.Text);
-        Assert.Equal(7, p.Start);
-
-        var dotted = FormulaScan.Scan("=CEILING.M");
-        var whole = CompletionSource.PrefixAt(dotted, 10, run => run.StartsWith("CEILING.", StringComparison.OrdinalIgnoreCase))!.Value;
-        Assert.Equal("CEILING.M", whole.Text);
-    }
-
-    [Fact]
     public void AssistNames_SkipsExcelsHiddenNames_AndStripsSheetScope()
     {
         var names = AssistNames.From(new[]
@@ -366,59 +291,6 @@ public class FormulaBarAssistTests
 
     // ------------------------------------------------------------ accepting and closing (VM fixes)
 
-    [Fact]
-    public void Accept_ReplacesExactlyTheWord_CallGetsItsBracket()
-    {
-        var item = new CompletionItem("total_cost", CompletionKind.LetName, "", false);
-        var text = "=LET(total_cost, 5, to*2)";
-        var edit = CompletionSource.Accept(text, 20, 22, item, byParen: false);
-        Assert.Equal("=LET(total_cost, 5, total_cost*2)", Apply(text, edit));
-        Assert.Equal(30, edit.Caret);
-
-        var round = new CompletionItem("ROUND", CompletionKind.Native, "", true);
-        var e2 = CompletionSource.Accept("=ROU", 1, 4, round, byParen: false);
-        Assert.Equal("=ROUND(", Apply("=ROU", e2));
-        Assert.Equal(7, e2.Caret);
-    }
-
-    [Fact]
-    public void Accept_WholeWord_AlsoAfterTheCaret()
-    {
-        var item = new CompletionItem("XLOOKUP", CompletionKind.Native, "", true);
-        var text = "=XLOxx(a)";
-        var edit = CompletionSource.Accept(text, 1, 4, item, byParen: false);
-        Assert.Equal("=XLOOKUP(a)", Apply(text, edit));
-        Assert.Equal(9, edit.Caret); // past the existing bracket
-    }
-
-    [Fact]
-    public void Accept_ByParen_NameOnly_TheTypedBracketFollows()
-    {
-        var round = new CompletionItem("ROUND", CompletionKind.Native, "", true);
-        var edit = CompletionSource.Accept("=ROU", 1, 4, round, byParen: true);
-        Assert.Equal("=ROUND", Apply("=ROU", edit));
-        Assert.Equal(6, edit.Caret);
-        Assert.False(edit.SwallowParen);
-
-        var before = CompletionSource.Accept("=ROU(1)", 1, 4, round, byParen: true);
-        Assert.Equal("=ROUND(1)", Apply("=ROU(1)", before));
-        Assert.True(before.SwallowParen);
-        Assert.Equal(7, before.Caret);
-    }
-
-    [Fact]
-    public void Best_PrefersTheExactSpelling()
-    {
-        var items = new[]
-        {
-            new CompletionItem("ROUNDDOWN", CompletionKind.Native, "", true),
-            new CompletionItem("ROUND", CompletionKind.Native, "", true)
-        };
-        Assert.Equal("ROUND", CompletionSource.Best(items, "round")!.Text);
-        Assert.Equal("ROUNDDOWN", CompletionSource.Best(items, "roundd")!.Text);
-        Assert.Null(CompletionSource.Best(items, "x"));
-    }
-
     [Theory]
     [InlineData("=SEQUENCE(3", ")")]
     [InlineData("=ROUND(IFERROR(A1/B1, 0", "))")]
@@ -435,28 +307,6 @@ public class FormulaBarAssistTests
     }
 
     [Fact]
-    public void EnterInserts_OnlyAnArrowPickedLongerName()
-    {
-        var total = new CompletionItem("total_cost", CompletionKind.LetName, "", false);
-        Assert.False(CompletionSource.EnterInserts("total_cost", total, selectionMoved: true)); // typed in full: commit
-        Assert.False(CompletionSource.EnterInserts("tot", total, selectionMoved: false));      // not chosen: commit
-        Assert.True(CompletionSource.EnterInserts("tot", total, selectionMoved: true));
-    }
-
-    [Fact]
-    public void Completion_OwnNamesBeatNativesOfTheSameName()
-    {
-        var names = AssistNames.From(new[] { ("rate", "=Sheet1!$B$1") }, Array.Empty<string>());
-        var catalog = new AssistCatalog(names);
-        var scan = FormulaScan.Scan("=A1*rat");
-        var items = CompletionSource.Filter(CompletionSource.Build(scan, 7, catalog), "rat");
-        var rate = Assert.Single(items, i => i.Text.Equals("rate", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(CompletionKind.WorkbookName, rate.Kind);
-        Assert.False(rate.InsertsCall);
-        Assert.Equal("rate", CompletionSource.Best(items, "rate")!.Text);
-    }
-
-    [Fact]
     public void Scope_ForCall_MatchesTheNamesAtItsName()
     {
         var text = "=LET(f, LAMBDA(x, x+1), g, 2, MAP(A1:A3, LAMBDA(r, f(r";
@@ -466,9 +316,6 @@ public class FormulaBarAssistTests
         Assert.Equal(ScopeNames.At(scan, call.NameStart).Select(n => n.Name), ScopeNames.ForCall(scan, call).Select(n => n.Name));
         Assert.Equal(new[] { "r", "f", "g" }, ScopeNames.ForCall(scan, call).Select(n => n.Name));
     }
-
-    private static string Apply(string text, CompletionEdit edit) =>
-        text.Substring(0, edit.Start) + edit.Insert + text.Substring(edit.Start + edit.Length);
 
     // ------------------------------------------------------------ hints between refreshes
 

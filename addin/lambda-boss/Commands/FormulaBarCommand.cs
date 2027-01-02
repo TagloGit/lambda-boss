@@ -107,8 +107,8 @@ internal static class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
-                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
                     }
                     catch (Exception ex)
                     {
@@ -433,6 +433,7 @@ internal static class FormulaBarCommand
     {
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        FormulaBarOverlay.Opening();
         Post(o => o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true));
         return true;
     }

@@ -12,7 +12,11 @@ internal enum ScopeKind
 ///     A name in scope at a point of a formula: a LET name or a LAMBDA parameter. A LET name bound to
 ///     a LAMBDA (<c>LET(f, LAMBDA(x, [y], …), …)</c>) carries that LAMBDA's parameters.
 /// </summary>
-internal sealed record ScopeName(string Name, ScopeKind Kind, IReadOnlyList<FunctionParameter>? LambdaParameters);
+internal sealed record ScopeName(string Name, ScopeKind Kind, IReadOnlyList<FunctionParameter>? LambdaParameters)
+{
+    /// <summary>The start of a LET name's value as written, on one line; empty for a parameter.</summary>
+    public string Value { get; init; } = "";
+}
 
 /// <summary>The LET names and LAMBDA parameters visible at an offset (#24: offered first by autocomplete).</summary>
 internal static class ScopeNames
@@ -44,7 +48,10 @@ internal static class ScopeNames
                     {
                         var name = call.ArgumentText(text, j);
                         if (FormulaScan.IsIdentifier(name) && seen.Add(name))
-                            result.Add(new ScopeName(name, ScopeKind.LetName, LambdaBoundTo(scan, call, j + 1)));
+                            result.Add(new ScopeName(name, ScopeKind.LetName, LambdaBoundTo(scan, call, j + 1))
+                            {
+                                Value = OneLine(call, text, j + 1)
+                            });
                     }
 
                     break;
@@ -58,6 +65,17 @@ internal static class ScopeNames
         }
 
         return result;
+    }
+
+    private static string OneLine(ScannedCall call, string text, int argument)
+    {
+        const int most = 80;
+        var a = call.Arguments[argument];
+        var start = a.Start;
+        while (start < a.End && char.IsWhiteSpace(text[start]))
+            start++;
+        var value = text.Substring(start, Math.Min(most, a.End - start)).TrimEnd();
+        return string.Join(" ", value.Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>

@@ -138,9 +138,44 @@ internal sealed class OccurrenceEditing : IBackgroundRenderer
         return ok;
     }
 
+    /// <summary>
+    ///     An item accepted from the list while active: in every occurrence, as one undo step.
+    ///     <paramref name="at" /> gives the edit for the word so many characters after the caret's. False
+    ///     when not active.
+    /// </summary>
+    public bool Accept(Func<int, Assist.CompletionEdit> at)
+    {
+        if (!IsActive || PrimaryIndex() is not { } primary)
+            return false;
+        var edits = _spans.Select(s => at(s.Start - _spans[primary].Start)).ToList();
+        if (LinkedEdit.Each(_spans, edits, primary) is not { } result)
+            return false;
+        var doc = _editor.Document;
+        _applying = true;
+        try
+        {
+            using (doc.RunUpdate())
+                foreach (var e in edits.OrderByDescending(e => e.Start))
+                    doc.Replace(e.Start, e.Length, e.Insert);
+            _spans = result.Spans.ToList();
+            _editor.Select(result.Caret, 0);
+            _editor.CaretOffset = result.Caret;
+        }
+        finally
+        {
+            _applying = false;
+        }
+
+        if (PrimaryIndex() is null)
+            End(); // past a bracket that was there already: typing goes on in one place
+        else
+            Redraw();
+        return true;
+    }
+
     private void OnTextEntering(object sender, TextCompositionEventArgs e)
     {
-        if (!IsActive || string.IsNullOrEmpty(e.Text))
+        if (e.Handled || !IsActive || string.IsNullOrEmpty(e.Text))
             return;
         if (Primary() is not { } p)
         {
