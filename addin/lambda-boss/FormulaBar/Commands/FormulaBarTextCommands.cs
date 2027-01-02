@@ -340,6 +340,13 @@ internal sealed class FormulaBarTextCommands
                     return null;
                 case ChainCommitKind.Refuse:
                     _toldAbout = decision.Message == ChainCommit.NamesMissing ? text : null;
+                    if (_toldAbout is not null && _namesGeneration == _generation)
+                    {
+                        // The read failed (Excel was busy): once more, for the next Enter.
+                        _namesGeneration = -1;
+                        CaptureNames(_generation, _overlay.Source?.Workbook);
+                    }
+
                     _overlay.SetStatus(decision.Message);
                     LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
                     return null;

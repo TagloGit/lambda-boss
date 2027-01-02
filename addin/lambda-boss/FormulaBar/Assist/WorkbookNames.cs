@@ -64,6 +64,7 @@ internal static class WorkbookNames
             TableCounts.Clear();
             Restarts++;
         }
+
         public int Slices;
         public double Longest;
     }
