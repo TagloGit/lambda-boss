@@ -674,6 +674,8 @@ internal static partial class FormulaBarCommand
 
     // ------------------------------------------------------------ keys and mouse (main thread, inside the hooks)
 
+    private static int _openings;
+
     private static bool OnOverlayKey(OverlayKey key)
     {
         if (key == OverlayKey.Options)
@@ -687,7 +689,10 @@ internal static partial class FormulaBarCommand
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
+        var awakeAgo = FormulaBarOverlay.AwakeAgoAnyThread;
+        var reading = System.Diagnostics.Stopwatch.StartNew();
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
+        reading.Stop();
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
         if (key == OverlayKey.F2 && (_view != CellView.Covered || FormulaBarOptions.Is(FormulaBarOptions.OpenWith, "click")))
@@ -728,6 +733,9 @@ internal static partial class FormulaBarCommand
         KeyGate.ReleaseOnce(() => opening.IsSettled, release =>
         {
             FormulaBarOverlay.Opened();
+            // The figures for when to leave an edit to Excel.
+            KeyGate.Log(FormattableString.Invariant(
+                $"FormulaBar: opening {++_openings} ({key}, {(opening.IsOpen ? "open" : "given up")}): editor's thread last ran {awakeAgo} ms before, cell read in {reading.Elapsed.TotalMilliseconds:0.0} ms, {opening.Times}"));
             if (opening.IsOpen)
             {
                 Post(_ => release());
