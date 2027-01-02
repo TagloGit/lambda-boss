@@ -274,46 +274,46 @@ public class CloseHoldTests
     [InlineData(100, false, true)] // a double click
     [InlineData(600, false, false)]
     [InlineData(600, true, true)] // Alt+F4 held down
+    [InlineData(6000, true, false)]
     [InlineData(600000, false, false)]
     public void StillEditing_ClosingAgainGivesItUp(int later, bool isRepeat, bool held)
     {
         var hold = new CloseHold();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
-        Assert.Equal(held, hold.HoldsEdit(true, false, true, 0, isRepeat, later));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 0));
+        Assert.Equal(held, hold.HoldsEdit(false, true, 0, isRepeat, later));
     }
 
     [Theory]
-    [InlineData(false, false, true)]
-    [InlineData(true, true, true)]
-    [InlineData(true, false, false)] // nothing typed
-    public void StillEditing_NotHeld(bool usersOwn, bool endsSession, bool typed) =>
-        Assert.False(new CloseHold().HoldsEdit(usersOwn, endsSession, typed, 0, false, 0));
+    [InlineData(true, true)]
+    [InlineData(false, false)] // nothing typed
+    public void StillEditing_NotHeld(bool endsSession, bool typed) =>
+        Assert.False(new CloseHold().HoldsEdit(endsSession, typed, 0, false, 0));
 
     [Fact]
     public void TheNextEdit_IsHeldAgain()
     {
         var hold = new CloseHold();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 0));
         hold.NoteNewEdit();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 5000));
     }
 
     [Fact]
     public void TypedOnSince_IsHeldAgain()
     {
         var hold = new CloseHold();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
-        Assert.True(hold.HoldsEdit(true, false, true, 3000, false, 5000));
-        Assert.False(hold.HoldsEdit(true, false, true, 3000, false, 6000));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 0));
+        Assert.True(hold.HoldsEdit(false, true, 3000, false, 5000));
+        Assert.False(hold.HoldsEdit(false, true, 3000, false, 6000));
     }
 
     [Fact]
     public void RefusedSince_IsHeldAgain()
     {
         var hold = new CloseHold();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 0));
         hold.End();
-        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+        Assert.True(hold.HoldsEdit(false, true, 0, false, 5000));
     }
 
     [Fact]

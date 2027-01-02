@@ -31,19 +31,20 @@ internal sealed class CloseHold
     }
 
     /// <summary>
-    ///     The same for a formula still being edited: called off once. Closing again, with the message there
-    ///     to see, gives it up.
+    ///     The same for a formula still being edited: called off once, whoever closes. Closing again, with the
+    ///     message there to see, gives it up.
     /// </summary>
     /// <param name="typed">The edit holds something its cell doesn't.</param>
     /// <param name="typedAt">When it last changed: the message was about what stood there then.</param>
     /// <param name="isRepeat">The key is just held down.</param>
-    public bool HoldsEdit(bool usersOwn, bool endsSession, bool typed, int typedAt, bool isRepeat, int now)
+    public bool HoldsEdit(bool endsSession, bool typed, int typedAt, bool isRepeat, int now)
     {
-        if (!usersOwn || endsSession || !typed)
+        if (endsSession || !typed)
             return false;
         if (_toldOfEdit is not { } told || unchecked(typedAt - told) > 0)
             _toldOfEdit = told = now;
-        return isRepeat || unchecked(now - told) < SeenMs;
+        // A macro that closes again and again never lets Excel hear of the key's release.
+        return unchecked(now - told) < (isRepeat ? LongestMs : SeenMs);
     }
 
     /// <summary>Another edit begins: nobody has been told about that one.</summary>
