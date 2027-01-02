@@ -4,15 +4,14 @@ namespace LambdaBoss.FormulaBar.Undo;
 
 /// <summary>
 ///     Whether the overlay opens for a key it took, decided once: open, or left to Excel. Excel's thread
-///     gives up when the overlay hasn't begun in a second, or isn't ready for the keyboard in five. Time
-///     in which Excel itself was busy doesn't count: the overlay may have been waiting for it. An overlay
+///     gives up when the overlay hasn't gone for the keyboard in time: until then Excel's thread has every
+///     key typed since, and Excel's own edit can have them all. Time in which Excel itself was busy doesn't count: the overlay may have been waiting for it. An overlay
 ///     that comes later finds it decided, and undoes what it began. Once it takes the keyboard, what is
 ///     typed waits for the overlay, and only the overlay can still say that it didn't open.
 /// </summary>
 internal sealed class Opening
 {
-    public const int StartMs = 1000;
-    public const int FocusMs = 5000;
+    public const int UsualLimitMs = 600;
 
     /// <summary>Excel looks every 10 ms or so; a longer gap is Excel being busy.</summary>
     private const int LookMsAtMost = 50;
@@ -23,6 +22,7 @@ internal sealed class Opening
     private const int Open = 3;
     private const int Failed = 4;
 
+    private readonly int _limitMs;
     private readonly Func<int> _now;
     private readonly Func<double> _clock;
     private readonly double _askedAt;
@@ -35,8 +35,9 @@ internal sealed class Opening
     private volatile bool _tookKeyboard;
 
     /// <param name="clock">In ms, for the log only: finer than <paramref name="now" />.</param>
-    public Opening(Func<int>? now = null, Func<double>? clock = null)
+    public Opening(Func<int>? now = null, Func<double>? clock = null, int limitMs = UsualLimitMs)
     {
+        _limitMs = limitMs;
         _clock = clock ?? (() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency);
         _askedAt = _clock();
         _now = now ?? (() => Environment.TickCount);
@@ -99,10 +100,12 @@ internal sealed class Opening
             var now = _now();
             _age += Math.Min(unchecked(now - _lookedAt), LookMsAtMost);
             _lookedAt = now;
-            if (_age > StartMs)
+            if (_age > _limitMs)
+            {
                 Interlocked.CompareExchange(ref _state, Failed, Asked);
-            if (_age > FocusMs)
                 Interlocked.CompareExchange(ref _state, Failed, Started);
+            }
+
             return Volatile.Read(ref _state) >= Open;
         }
     }

@@ -704,7 +704,9 @@ public class OpeningTests
     {
         var now = 0;
         var opening = new Opening(() => now);
-        Look(opening, ref now, Opening.StartMs + 100);
+        Look(opening, ref now, Opening.UsualLimitMs - 100);
+        Assert.False(opening.IsSettled);
+        Look(opening, ref now, 200);
         Assert.True(opening.IsGivenUp);
         Assert.False(opening.Start());
         Assert.False(opening.IsOpen);
@@ -716,9 +718,9 @@ public class OpeningTests
         var now = 0;
         var opening = new Opening(() => now);
         Assert.True(opening.Start());
-        Look(opening, ref now, Opening.StartMs + 100);
+        Look(opening, ref now, Opening.UsualLimitMs - 100);
         Assert.False(opening.IsSettled);
-        Look(opening, ref now, Opening.FocusMs);
+        Look(opening, ref now, 200);
         Assert.True(opening.IsGivenUp);
         Assert.False(opening.TakeKeyboard());
     }
@@ -730,7 +732,7 @@ public class OpeningTests
         var opening = new Opening(() => now);
         Assert.True(opening.Start());
         Assert.True(opening.TakeKeyboard());
-        Look(opening, ref now, Opening.FocusMs * 3);
+        Look(opening, ref now, Opening.UsualLimitMs * 20);
         Assert.False(opening.IsSettled);
     }
 

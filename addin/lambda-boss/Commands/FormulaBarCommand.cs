@@ -631,8 +631,8 @@ internal static partial class FormulaBarCommand
                 if (parts is null)
                     return;
                 FormulaBar.Assist.FormulaBarAssist.NamesFrom(source, parts);
-                SelectionAddress();
                 FormulaBar.Assist.FormulaBarAssist.ReadFormulasOnce(source.Workbook);
+                SelectionAddress(); // last: it fails while Excel has no active window yet
             }
             catch (Exception ex)
             {
@@ -683,8 +683,14 @@ internal static partial class FormulaBarCommand
         }
 
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
-        if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
+        if (_dispatcher is null)
             return false;
+        if (!FormulaBarOverlay.CanTakeKeysAnyThread)
+        {
+            KeyGate.Log($"FormulaBar: {key} left to Excel, the overlay can't take it ({FormulaBarOverlay.DoingAnyThread}, its thread last ran {FormulaBarOverlay.AwakeAgoAnyThread} ms before)");
+            return false;
+        }
+
         var awakeAgo = FormulaBarOverlay.AwakeAgoAnyThread;
         var reading = System.Diagnostics.Stopwatch.StartNew();
         ReadActiveCell(); // always: whatever the bar shows, the edit is of the active cell
@@ -696,7 +702,7 @@ internal static partial class FormulaBarCommand
         PlaceEdit();
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
-        var opening = new Opening();
+        var opening = new Opening(limitMs: int.Parse(FormulaBarOptions.Get(FormulaBarOptions.SlowToOpen), System.Globalization.CultureInfo.InvariantCulture));
         FormulaBarOverlay.Opening(opening);
         FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);

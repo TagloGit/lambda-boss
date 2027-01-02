@@ -22,6 +22,12 @@ public partial class KeyGateRandomTests
     [InlineData(Scene.OtherBookStuck, 30, 970)]
     public void Keys(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
 
+    /// <summary>The overlay sticks for 0.7 to 2.5 s as the <c>=</c> is typed. The second: on in another workbook.</summary>
+    [Theory]
+    [InlineData(Scene.OpeningStuck, 0, 0)]
+    [InlineData(Scene.OpeningStuckOtherBook, 0, 0)]
+    public void Openings(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
+
     /// <summary>
     ///     A click among the keys. With Excel busy most go wrong as it is today. Meant to come: none wrong, and no
     ///     more than 3 in 100 lost. With <see cref="Scene.EnterAgain" /> the formula then goes in as it stands.
@@ -51,7 +57,8 @@ public partial class KeyGateRandomTests
         OtherBook, OtherBookBusy, OtherBookStuck,
         ClickAfterEnter, ClickAfterEnterBusyBefore, ClickAfterEnterBusyAfter,
         ClickInFormula, ClickInFormulaBusy,
-        EnterAgain, EnterAgainTooSoon
+        EnterAgain, EnterAgainTooSoon,
+        OpeningStuck, OpeningStuckOtherBook
     }
 
     internal sealed partial class Typing
@@ -61,7 +68,7 @@ public partial class KeyGateRandomTests
         private bool _isUntold;
         private int _written;
 
-        public Typing(int seed, Scene scene) : this(seed, toGrid: scene is Scene.OtherBook or Scene.OtherBookBusy or Scene.OtherBookStuck)
+        public Typing(int seed, Scene scene) : this(seed, toGrid: scene is Scene.OtherBook or Scene.OtherBookBusy or Scene.OtherBookStuck or Scene.OpeningStuckOtherBook)
         {
             _isScene = true;
             _script.Clear();
@@ -121,6 +128,20 @@ public partial class KeyGateRandomTests
                         _script.Enqueue((_random.Next(1, 60), () => _busyUntil = Now + _random.Next(300, 500)));
                     C();
                     Formula(3);
+                    K(Enter);
+                    break;
+                case Scene.OpeningStuck or Scene.OpeningStuckOtherBook:
+                    _overlayBusyUntil = Now + 300 + _random.Next(700, 2500);
+                    Formula(3);
+                    if (scene == Scene.OpeningStuckOtherBook)
+                    {
+                        _gap = _random.Next(100, 400);
+                        _script.Enqueue((_gap.Value, OtherBook));
+                        _gap = _random.Next(150, 400);
+                        _script.Enqueue((_gap.Value, () => { }));
+                        K(Letter());
+                    }
+
                     K(Enter);
                     break;
                 default:
