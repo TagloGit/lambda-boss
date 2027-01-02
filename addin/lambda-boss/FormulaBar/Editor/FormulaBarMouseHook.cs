@@ -137,6 +137,8 @@ internal static class FormulaBarMouseHook
                 KeyGate.NoteMouse();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown)
                 _isFirstLost = false;
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonDblClk)
+                _swallowsRelease = false; // the lost press was released where we don't hear of it
             if (code == 0 && _lateAt is { } late && wParam.ToInt64() is WmLButtonDown or WmLButtonDblClk && GetMessageTime() == late)
             {
                 _lateAt = null;
