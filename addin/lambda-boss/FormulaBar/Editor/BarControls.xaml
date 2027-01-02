@@ -136,7 +136,7 @@
                             <Setter TargetName="Row" Property="Background" Value="{DynamicResource Lb.Selection}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter Property="Opacity" Value="0.5" />
+                            <Setter Property="Foreground" Value="{DynamicResource Bar.CardMuted}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

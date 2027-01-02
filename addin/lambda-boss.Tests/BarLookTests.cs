@@ -56,6 +56,9 @@ public class BarLookTests
         Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFC26A00", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
         Assert.Null(BarLook.Excel.Controls);
         Assert.Equal(1, BarLook.Excel.TextScale);
+        Assert.Null(BarLook.Excel.Selection);
+        Assert.Null(BarLook.Excel.SelectionEdge);
+        Assert.Equal(0.55, BarLook.Excel.OldCardOpacity);
 
         static string Text(object value) => value switch
         {
@@ -97,7 +100,7 @@ public class BarLookTests
         var pairs = new List<(string Text, string On)>();
         void Each(string[] texts, params string[] backs) => pairs.AddRange(from t in texts from b in backs select (t, b));
         Each(formula, behind);
-        Each(new[] { "LineNumbers", "FoldMarker", "FoldMarkerSelected" }, "Background", "CurrentLine");
+        Each(new[] { "LineNumbers", "FoldMarkerSelected" }, "Background", "CurrentLine");
         Each(new[] { "ButtonForeground", "HelpForeground", "PopupText", "WindowText", "CardLink", "SheetMuted", "StatusForeground", "PanelText" }, "Background");
         Each(new[] { "StatusForeground", "CardLink" }, "StatusBackground");
         Each(new[] { "PanelText", "CardLink" }, "CurrentLine");
@@ -117,16 +120,24 @@ public class BarLookTests
                     faint.Add($"{name}: {what} is {BarLook.Contrast(text, on):0.00}");
             }
 
+            // And the same selected.
+            var selection = ((SolidColorBrush)look.Selection!).Color;
+            void OnIt(string what, Color text, Color on)
+            {
+                Check(what, text, on);
+                Check(what + ", selected", text, BarLook.Over(selection, on));
+            }
+
             foreach (var (text, on) in pairs)
                 Check($"{text} on {on}", Of(text), Of(on));
             // A mark is see-through: over the page, the current line and a bracket's own colour.
-            var colours = formula.Select(f => (f, Of(f))).Concat(look.Brackets.Select((b, i) => ($"bracket {i + 1}", ((SolidColorBrush)b).Color))).ToList();
+            var colours = formula.Append("FoldMarker").Select(f => (f, Of(f))).Concat(look.Brackets.Select((b, i) => ($"bracket {i + 1}", ((SolidColorBrush)b).Color))).ToList();
             foreach (var (what, colour) in colours)
                 foreach (var on in behind)
                 {
-                    Check($"{what} on {on}", colour, Of(on));
+                    OnIt($"{what} on {on}", colour, Of(on));
                     foreach (var mark in new[] { "Evaluated", "ErrorOrigin", "Occurrence" })
-                        Check($"{what} on {mark} over {on}", colour, BarLook.Over(Of(mark), Of(on)));
+                        OnIt($"{what} on {mark} over {on}", colour, BarLook.Over(Of(mark), Of(on)));
                 }
 
             // The theme's own controls, where the bar puts them.
@@ -135,6 +146,13 @@ public class BarLookTests
             Check("chosen preset", Theme(ThemeKeys.OnAccent), Theme(ThemeKeys.Accent));
             Check("table text on the step", Of("PanelText"), Theme(ThemeKeys.Selection));
             Check("table text under the pointer", Of("PanelText"), Theme(ThemeKeys.Hover));
+            Check("a menu item that is off", Of("CardMuted"), Theme(ThemeKeys.Surface));
+            Check("menu keys", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Surface));
+            // WPF draws a text box's selection over its text, at 0.4.
+            var chosen = Theme(ThemeKeys.FocusBorder);
+            chosen.A = 102;
+            Check("text selected in a box", BarLook.Over(chosen, Theme(ThemeKeys.Text)), BarLook.Over(chosen, Theme(ThemeKeys.Field)));
+            Assert.Equal(1, look.OldCardOpacity);
             Check("menu keys on the chosen row", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Selection));
         }
 

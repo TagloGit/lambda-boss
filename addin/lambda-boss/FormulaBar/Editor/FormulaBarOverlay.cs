@@ -987,6 +987,18 @@ internal sealed class FormulaBarOverlay : Window
         Editor.Background = FormulaBarTheme.Background;
         Editor.LineNumbersForeground = FormulaBarTheme.LineNumbers;
         Editor.TextArea.TextView.CurrentLineBackground = FormulaBarTheme.CurrentLine;
+        var (area, look) = (Editor.TextArea, FormulaBarTheme.Look);
+        if (look.Selection is null)
+        {
+            area.ClearValue(ICSharpCode.AvalonEdit.Editing.TextArea.SelectionBrushProperty);
+            area.ClearValue(ICSharpCode.AvalonEdit.Editing.TextArea.SelectionBorderProperty);
+        }
+        else
+        {
+            area.SelectionBrush = look.Selection;
+            area.SelectionBorder = look.SelectionEdge;
+        }
+
         FoldingMargin.SetFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarker);
         FoldingMargin.SetFoldingMarkerBackgroundBrush(Editor, FormulaBarTheme.Background);
         FoldingMargin.SetSelectedFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarkerSelected);

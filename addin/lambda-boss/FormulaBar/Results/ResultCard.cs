@@ -31,10 +31,16 @@ internal sealed class ResultCard : Border
     /// <summary>Draws the value again, in another look: a grid of cells has its colours from the start.</summary>
     private Action? _draw;
 
+    private bool _old;
+
     public ResultCard()
     {
         this.Paint(BackgroundProperty, nameof(FormulaBarTheme.CardBackground)).Paint(BorderBrushProperty, nameof(FormulaBarTheme.CardBorder));
-        FormulaBarTheme.Attach(this, changed: () => _draw?.Invoke());
+        FormulaBarTheme.Attach(this, changed: () =>
+        {
+            Grey(_old);
+            _draw?.Invoke();
+        });
         BorderThickness = new Thickness(1);
         Margin = new Thickness(2, 1, 2, 1);
         Padding = new Thickness(4, 1, 4, 2);
@@ -129,7 +135,7 @@ internal sealed class ResultCard : Border
     /// </summary>
     public void ShowResult(string expression, EvalResult result, IReadOnlyList<DateKind>? dates = null, string? step = null)
     {
-        Opacity = 1;
+        Grey(false);
         Shown = result;
         _title.Text = ResultTargets.Shorten(expression);
         _title.ToolTip = expression;
@@ -214,14 +220,22 @@ internal sealed class ResultCard : Border
     /// </summary>
     public void MarkOld(string why)
     {
-        Opacity = 0.55;
+        Grey(true);
         _meta.Text = why;
+    }
+
+    private void Grey(bool old)
+    {
+        _old = old;
+        var opacity = FormulaBarTheme.Look.OldCardOpacity;
+        Opacity = old ? opacity : 1;
+        TextElement.SetFontStyle(this, old && opacity == 1 ? FontStyles.Italic : FontStyles.Normal);
     }
 
     /// <summary>Greys the card with a message (a pinned expression that's gone from the formula).</summary>
     public void ShowStale(string message)
     {
-        Opacity = 0.55;
+        Grey(true);
         Shown = null;
         _meta.Text = "";
         _draw = null;
@@ -231,7 +245,7 @@ internal sealed class ResultCard : Border
     /// <summary>A card of lines (error origins): a title and the lines under it.</summary>
     public void ShowLines(string title, string meta, IEnumerable<(string Text, bool Muted)> lines)
     {
-        Opacity = 1;
+        Grey(false);
         Shown = null;
         _title.Text = title;
         _title.ToolTip = null;

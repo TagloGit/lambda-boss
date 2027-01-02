@@ -19,6 +19,7 @@ internal sealed class BarLook
     public const double EditorFontSize = 11 * 96.0 / 72.0;
 
     private const double TextClearOfMarks = 0.6;
+    private const double SelectionStrength = 0.25;
 
     // As Excel colours them. Before Excel, which is made from it.
     private static readonly Color[] ExcelBrackets =
@@ -40,6 +41,14 @@ internal sealed class BarLook
 
     /// <summary>Brackets by depth: the outermost pair has the text's colour, then this cycle.</summary>
     public IReadOnlyList<Brush> Brackets { get; private set; } = Array.Empty<Brush>();
+
+    /// <summary>Behind selected text in the formula, over any marks, and its edge; null: Windows' own.</summary>
+    public Brush? Selection { get; private set; }
+
+    public Pen? SelectionEdge { get; private set; }
+
+    /// <summary>How a card with an old value is greyed: by its opacity, or in italics, which stay readable.</summary>
+    public double OldCardOpacity { get; private set; } = 0.55;
 
     /// <summary>The bar as it was before it followed the theme: white, dark text, Excel's green.</summary>
     public static BarLook Excel { get; } = MakeExcel();
@@ -160,6 +169,13 @@ internal sealed class BarLook
         // All that can lie behind a letter of the formula.
         var plain = new[] { page, line, match, lone };
         var behind = plain.Concat(from mark in new[] { evaluated, origin, occurrence } from p in plain select Over(mark, p)).ToArray();
+        // The editor's text colours stay as they are when selected, so they have to do for that too. The fill
+        // is faint to leave them their colour: the edge shows where it ends.
+        var selection = WithAlpha(Of(ThemeKeys.FocusBorder), SelectionStrength);
+        behind = behind.Concat(behind.Select(b => Over(selection, b))).ToArray();
+        look.Selection = Frozen(selection);
+        look.SelectionEdge = FrozenPen(Of(ThemeKeys.FocusBorder));
+        look.OldCardOpacity = 1;
         var panels = new[] { page, panel, line, status, tip };
         var rows = new[] { page, row };
 
@@ -179,7 +195,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.WindowText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PanelText), Readable(Of(ThemeKeys.Text), panels));
         Set(nameof(FormulaBarTheme.PopupText), Readable(Of(ThemeKeys.Text), panels));
-        Set(nameof(FormulaBarTheme.FoldMarker), Readable(Of(ThemeKeys.Muted), page, line));
+        Set(nameof(FormulaBarTheme.FoldMarker), Readable(Of(ThemeKeys.Muted), behind));
         Set(nameof(FormulaBarTheme.FoldMarkerSelected), Readable(Of(ThemeKeys.Text), page, line));
 
         Set(nameof(FormulaBarTheme.CardBackground), panel);
