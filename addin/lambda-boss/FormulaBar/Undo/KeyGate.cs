@@ -19,6 +19,7 @@ namespace LambdaBoss.FormulaBar.Undo;
 internal static class KeyGate
 {
     private const int WhKeyboard = 2;
+    private const int WhGetMessage = 3;
 
     /// <summary>Scan codes of our keys: none is assigned to a key (0x64 to 0x6E are F13 to F23).</summary>
     private const ushort BatchScan = 0x6F;
@@ -36,6 +37,9 @@ internal static class KeyGate
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _excelHook;
     private static IntPtr _overlayHook;
+    private static FormulaBarNative.HookProc? _messageProc; // kept alive while installed
+    private static IntPtr _messageHook;
+    private static bool _emptyNext; // Excel's thread only
     private static uint _excelThread;
 
     private const int LookMs = 10;
@@ -65,6 +69,12 @@ internal static class KeyGate
             hook = FormulaBarNative.SetWindowsHookEx(WhKeyboard, _proc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
             if (hook == IntPtr.Zero)
                 Log($"FormulaBar: key gate not installed (error {Marshal.GetLastWin32Error()}); fast typing after Enter may be lost");
+            if (!excelThread || hook == IntPtr.Zero)
+                return;
+            _messageProc ??= OnMessage;
+            _messageHook = FormulaBarNative.SetWindowsHookEx(WhGetMessage, _messageProc, IntPtr.Zero, FormulaBarNative.GetCurrentThreadId());
+            if (_messageHook == IntPtr.Zero)
+                Log($"FormulaBar: message hook not installed (error {Marshal.GetLastWin32Error()}); very fast typing after Enter may come out of order");
         }
     }
 
@@ -76,7 +86,9 @@ internal static class KeyGate
                 FormulaBarNative.UnhookWindowsHookEx(_excelHook);
             if (_overlayHook != IntPtr.Zero)
                 FormulaBarNative.UnhookWindowsHookEx(_overlayHook);
-            _excelHook = _overlayHook = IntPtr.Zero;
+            if (_messageHook != IntPtr.Zero)
+                FormulaBarNative.UnhookWindowsHookEx(_messageHook);
+            _excelHook = _overlayHook = _messageHook = IntPtr.Zero;
             StopTimer();
             Keeper.GiveUp("stopping");
         }
@@ -232,6 +244,37 @@ internal static class KeyGate
 
     public static bool IsDown(ushort vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
+    /// <summary>
+    ///     What a keyboard hook returns for a key its window isn't to get. Excel looks at a key first,
+    ///     then asks for the next message of that kind, press or release. Swallowed, the same call would
+    ///     go on through all others of that kind, past those of the other kind between them: the 1 of
+    ///     =C6+1 came before Shift was up. So on Excel's thread the key goes through, emptied: the call
+    ///     ends with it, and Excel has nothing to do.
+    /// </summary>
+    public static IntPtr Swallow()
+    {
+        if (_messageHook == IntPtr.Zero || FormulaBarNative.GetCurrentThreadId() != _excelThread)
+            return new IntPtr(1);
+        _emptyNext = true;
+        return IntPtr.Zero;
+    }
+
+    /// <summary>Called as Excel's thread is given a message, right after the keyboard hooks if it is a key.</summary>
+    private static IntPtr OnMessage(int code, IntPtr wParam, IntPtr lParam)
+    {
+        const int removed = 1; // PM_REMOVE
+        if (code == 0 && _emptyNext && (wParam.ToInt64() & removed) != 0
+            && Marshal.ReadInt32(lParam, IntPtr.Size) is 0x100 or 0x101 or 0x104 or 0x105)
+        {
+            _emptyNext = false;
+            Marshal.WriteInt32(lParam, IntPtr.Size, 0); // WM_NULL
+            Marshal.WriteIntPtr(lParam, 2 * IntPtr.Size, IntPtr.Zero);
+            Marshal.WriteIntPtr(lParam, 3 * IntPtr.Size, IntPtr.Zero);
+        }
+
+        return FormulaBarNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
+    }
+
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
         using var quiet = QuietWaits.Begin();
@@ -239,6 +282,8 @@ internal static class KeyGate
         {
             if (code == 0)
             {
+                if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
+                    _emptyNext = false;
                 var scan = ScanOf(lParam);
                 if (scan == BatchScan)
                 {
@@ -249,11 +294,11 @@ internal static class KeyGate
                 if (!Keeper.IgnoresKeys)
                 {
                     if (CommitKeys.IsLock((ushort)wParam.ToInt64()) && (lParam.ToInt64() & 0xC0000000L) == 0x40000000L && !IsPlayBackScan(scan))
-                        return new IntPtr(1); // held down it repeats, and turns nothing over
+                        return Swallow(); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
                         if (Keeper.Takes(key, IsPlayBackScan(scan)))
-                            return new IntPtr(1);
+                            return Swallow();
                 }
             }
         }
