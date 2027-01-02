@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using LambdaBoss.Common;
@@ -308,6 +309,7 @@ public sealed class Settings
 
             if (settings == null)
                 return Fresh();
+            settings._asRead = settings.Parts();
 
             if (MovePopupShortcut(settings))
                 settings.Save(filePath);
@@ -326,7 +328,10 @@ public sealed class Settings
         catch (Exception ex)
         {
             Logger.Error("Settings.Load", ex);
-            return new Settings();
+            // Only what is changed from here is ever written over a file that couldn't be read.
+            var settings = new Settings();
+            settings._asRead = settings.Parts();
+            return settings;
         }
     }
 
@@ -347,25 +352,80 @@ public sealed class Settings
         return true;
     }
 
+    // Each setting's text when it was last read or saved here; null when it came from no file.
+    private Dictionary<string, string>? _asRead;
+
+    private JsonObject AsJson() => (JsonObject)JsonSerializer.SerializeToNode(this, JsonOptions)!;
+
+    private Dictionary<string, string> Parts() =>
+        AsJson().ToDictionary(p => p.Key, p => p.Value?.ToJsonString() ?? "null");
+
     /// <summary>
-    ///     Saves the current settings to disk.
+    ///     Saves to disk what has changed since these settings were read or last saved. The rest of the
+    ///     file stays as it is: another Excel may have saved since, and a newer version may have
+    ///     settings this one doesn't know.
     /// </summary>
     public void Save(string? path = null)
     {
         var filePath = path ?? SettingsPath;
+        string? temporary = null;
 
         try
         {
-            var dir = Path.GetDirectoryName(filePath)!;
-            Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
 
-            var json = JsonSerializer.Serialize(this, JsonOptions);
-            File.WriteAllText(filePath, json);
+            var exists = File.Exists(filePath);
+            var file = exists ? ReadForSave(filePath) : null;
+            var mine = AsJson();
+            var parts = Parts();
+            foreach (var part in parts)
+                if (file != null && (_asRead == null || !_asRead.TryGetValue(part.Key, out var was) || was != part.Value))
+                    file[part.Key] = JsonNode.Parse(part.Value);
+
+            // Swapped in whole, so that no other Excel reads half a file.
+            temporary = $"{filePath}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(temporary, (file ?? mine).ToJsonString(JsonOptions));
+            if (exists)
+                File.Replace(temporary, filePath, null);
+            else
+                File.Move(temporary, filePath);
+            _asRead = parts;
         }
         catch (Exception ex)
         {
             Logger.Error("Settings.Save", ex);
+            try
+            {
+                if (temporary != null)
+                    File.Delete(temporary);
+            }
+            catch (Exception)
+            {
+                // Left behind, it does no harm.
+            }
         }
+    }
+
+    /// <summary>
+    ///     The file's settings, or null when it can't be read as settings: a copy of it is kept beside it
+    ///     then. A file that can't be opened throws, and isn't written over.
+    /// </summary>
+    private static JsonObject? ReadForSave(string filePath)
+    {
+        var text = File.ReadAllText(filePath);
+        try
+        {
+            if (JsonSerializer.Deserialize<Settings>(text, JsonOptions) != null && JsonNode.Parse(text) is JsonObject file)
+                return file;
+        }
+        catch (JsonException)
+        {
+            // Kept below.
+        }
+
+        if (text.Trim().Length > 0)
+            File.Copy(filePath, filePath + ".unreadable", overwrite: true);
+        return null;
     }
 
     /// <summary>
