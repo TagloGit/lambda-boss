@@ -82,6 +82,12 @@ internal sealed record EvalResult
     /// </summary>
     public bool NeedsConfirm { get; init; }
 
+    /// <summary>
+    ///     Functions of other add-ins or VBA that the value came from, or null. They may look at where
+    ///     the formula is, which nothing here can tell, so the value is shown with a hint.
+    /// </summary>
+    public string? FromAddIn { get; init; }
+
     /// <summary>The result is a single error value.</summary>
     public bool IsError => Rows == 1 && Cols == 1 && Values.Length > 0 && Values[0, 0] is EvalError;
 

@@ -131,9 +131,11 @@ internal sealed class ResultCard : Border
 
     /// <summary>
     ///     Shows an evaluation: the grid, "function", or the refusal. <paramref name="dates" /> says
-    ///     which columns are dates; <paramref name="step" /> where a fold was ("step 2 / 5 of SCAN").
+    ///     which columns are dates; <paramref name="step" /> where a fold was ("step 2 / 5 of SCAN");
+    ///     <paramref name="brief" />: nobody asked for it just now, so a hint is short.
     /// </summary>
-    public void ShowResult(string expression, EvalResult result, IReadOnlyList<DateKind>? dates = null, string? step = null)
+    public void ShowResult(string expression, EvalResult result, IReadOnlyList<DateKind>? dates = null, string? step = null,
+        bool brief = false)
     {
         Grey(false);
         Shown = result;
@@ -149,10 +151,28 @@ internal sealed class ResultCard : Border
                 .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardBoolean));
         else
         {
-            _draw = () => _body.Content = BuildGrid(result, dates);
+            _draw = () => _body.Content = result.FromAddIn is null
+                ? BuildGrid(result, dates)
+                : WithHint(BuildGrid(result, dates), AddInHint(result.FromAddIn, brief));
             _draw();
             _body.ToolTip = "Click to copy";
         }
+    }
+
+    /// <summary>What to know about a value that another add-in's function gave.</summary>
+    /// <param name="functions">Their names.</param>
+    /// <param name="brief">For a value nobody asked for: shorter.</param>
+    internal static string AddInHint(string functions, bool brief = false) => brief
+        ? "from another add-in: " + functions
+        : functions + (functions.Contains(", ") ? " come from another add-in; if they look" : " comes from another add-in; if it looks")
+                    + " at where the formula is, this value can be wrong.";
+
+    private static UIElement WithHint(UIElement grid, string hint)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(grid);
+        stack.Children.Add(Note(hint));
+        return stack;
     }
 
     /// <summary>The muted words after the expression: step, size, time when slow, and what to watch for.</summary>
