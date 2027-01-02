@@ -460,6 +460,7 @@ internal static class FormulaBarCommand
             }
             finally
             {
+                FormulaBarOverlay.Opened();
                 KeyGate.Release();
             }
         });

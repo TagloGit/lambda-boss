@@ -170,7 +170,8 @@ internal static class ExcelEditCommit
         var front = FormulaBarNative.GetForegroundWindow();
         if (front == IntPtr.Zero)
             return; // between two windows
-        if (!KeyGate.IsOurs(front))
+        var ours = KeyGate.IsOurs(front);
+        if (!ours)
         {
             if (!_away)
             {
@@ -182,14 +183,12 @@ internal static class ExcelEditCommit
             if (_opening || KeyGate.BatchDelivered)
                 _clipboard?.Restore(); // Excel has pasted already, or won't
         }
-        else
-        {
-            _ticks++;
-        }
 
         if (KeyGate.IsSwitching)
             return; // wait for Alt or Win to come up, and see who is in front then
 
+        if (ours)
+            _ticks++;
         if (_ticks > MaxTicks)
         {
             Logger.Info("FormulaBar: Excel didn't finish the edit in time");
@@ -234,6 +233,7 @@ internal static class ExcelEditCommit
             {
                 _opening = false;
                 _notDelivered = 0;
+                KeyGate.Hold(); // after a long wait for Alt it may have opened
                 var modifiers = KeyGate.HeldModifiers();
                 if (!KeyGate.SendBatch(CommitKeys.Fill(Down(modifiers), _content, job.Finish), modifiers, job.ExcelWindow))
                 {

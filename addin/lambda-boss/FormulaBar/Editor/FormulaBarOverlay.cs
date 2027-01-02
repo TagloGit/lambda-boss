@@ -325,6 +325,9 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public static void Opening() => _openingFlag = true;
 
+    /// <summary>The overlay has opened, or couldn't.</summary>
+    public static void Opened() => _openingFlag = false;
+
     /// <summary>Any thread: the cell being edited (pointing qualifies references against it).</summary>
     public static SourceCell? EditSourceAnyThread => _editSourceFlag;
 
