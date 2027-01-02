@@ -65,6 +65,86 @@ public class FormulaBarRefusalTests
             throw new InvalidOperationException(failed.Message, failed);
     }
 
+    /// <summary>
+    ///     A double-click on the fill handle right after Enter and Up: the click isn't done, and then the Up
+    ///     played back selects the cell with the formula.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AClickLostAfterEnter_IsTold_WhateverCellComesNext(bool duringTheCommit)
+    {
+        var lost = KeyGate.LostText(1, afterEnter: false, isOpen: false);
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            FormulaBarOverlay? overlay = null;
+            try
+            {
+                var source = new SourceCell("Book1", "Sheet1", "A1");
+                overlay = new FormulaBarOverlay();
+                var asked = 0;
+                overlay.CommitRequested += _ => asked++;
+                overlay.ShowCell(source, "=1", CellView.Covered);
+                Assert.True(overlay.BeginEdit("=1+2", caretAtEnd: true));
+                overlay.RetryCommit();
+                Assert.Equal(1, asked);
+                if (duringTheCommit)
+                {
+                    overlay.TellOfKeys(lost);
+                    overlay.CommitFailed("Refused."); // told here as well
+                    Assert.Equal($"Refused. {lost}", overlay.Status);
+                    overlay.RetryCommit();
+                    Assert.Equal(2, asked);
+                    overlay.TellOfKeys(lost);
+                }
+
+                overlay.CommitSucceeded();
+                if (!duringTheCommit)
+                    overlay.TellOfKeys(lost);
+                Assert.Equal(lost, overlay.Status);
+
+                overlay.ShowCell(source with { Address = "A2" }, "", CellView.Excels);
+                Assert.Equal(lost, overlay.Status);
+                overlay.ShowCell(source, "=1+2", CellView.Covered);
+                Assert.Equal(lost, overlay.Status);
+
+                lost = KeyGate.LostText(2, afterEnter: false, isOpen: false);
+                overlay.TellOfKeys(lost); // the count, not a second message
+                Assert.Equal(lost, overlay.Status);
+
+                overlay.Tell("Close it again."); // doesn't take the place of it
+                Assert.Equal($"Close it again. {lost}", overlay.Status);
+                overlay.SetPassingStatus("Entered directly.");
+                Assert.Equal($"Entered directly. Close it again. {lost}", overlay.Status);
+                overlay.ShowCell(source with { Address = "A3" }, "=3", CellView.Covered);
+                Assert.Equal($"Entered directly. Close it again. {lost}", overlay.Status);
+            }
+            catch (Exception ex)
+            {
+                failed = ex;
+            }
+            finally
+            {
+                KeyGate.Drop("the test is over");
+                overlay?.Close();
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failed is not null)
+            throw new InvalidOperationException(failed.Message, failed);
+    }
+
+    [Theory]
+    [InlineData(1, false, false, "1 key or click was lost. If something didn't happen, do it again.")]
+    [InlineData(2, false, true, "2 keys or clicks were lost. Check the formula before you press Enter.")]
+    [InlineData(2, true, false, "2 keys or clicks after Enter were dropped.")]
+    public void WhatIsSaidOfLostKeys(int keys, bool afterEnter, bool isOpen, string said) =>
+        Assert.Equal(said, KeyGate.LostText(keys, afterEnter, isOpen));
+
     private const BindingFlags Statics = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
 
     private static FieldInfo Field(string name) => typeof(FormulaBarCommand).GetField(name, Statics)!;

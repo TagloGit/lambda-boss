@@ -411,6 +411,7 @@ internal sealed class FormulaBarOverlay : Window
     public void SetStatus(string? message)
     {
         _statusPasses = false;
+        _noticeAt = null;
         Status = message ?? "";
         _status.Text = Status;
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -422,18 +423,59 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (IsEditing)
             return;
+        if (_noticeAt is not null)
+        {
+            Tell($"{message} {Status}"); // what has to be acted on stays, with this before it
+            return;
+        }
+
         SetStatus(message);
         _statusPasses = true;
         _passesFrom = Environment.TickCount + 1000;
     }
 
-    /// <summary>A message in an edit as well as outside one.</summary>
+    /// <summary>
+    ///     A message the user has to act on, in an edit as well as outside one. There it stays for as long as
+    ///     <see cref="Notice" /> says, also on a cell where the bar is hidden.
+    /// </summary>
     public void Tell(string message)
     {
+        if (_noticeAt is not null && _keysMessage is { } keys && Status.EndsWith(keys, StringComparison.Ordinal) && !message.EndsWith(keys, StringComparison.Ordinal))
+            message = $"{message} {keys}"; // both are for the user to know
+        SetStatus(message);
         if (IsEditing)
-            SetStatus(message);
-        else
-            SetPassingStatus(message);
+            return;
+        _noticeAt = Environment.TickCount;
+        FollowNotice();
+    }
+
+    private int? _noticeAt;
+    private NoticeStrip? _notice;
+
+    /// <summary>Takes the message away once it's no longer due, and shows it under Excel's bar while ours is hidden.</summary>
+    private void FollowNotice()
+    {
+        try
+        {
+            var isInFront = KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow());
+            _noticeAt = Notice.CountsFrom(_noticeAt, isInFront, Environment.TickCount);
+            if (_noticeAt is { } at && !Notice.IsDue(at, KeyGate.ExcelActedAt, Environment.TickCount))
+                SetStatus(null);
+            var bar = _noticeAt is null || !isInFront || IsVisible || !_barThere ? null : FormulaBarNative.RectOf(FormulaBarNative.FindFormulaBar(_xlMain));
+            if (bar is not { IsEmpty: false } rect)
+            {
+                if (_notice?.IsVisible == true)
+                    _notice.Hide();
+                return;
+            }
+
+            _notice ??= new NoticeStrip(new WindowInteropHelper(this).EnsureHandle());
+            _notice.ShowUnder(rect, _status.Text, VisualTreeHelper.GetDpi(this).DpiScaleY);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/notice", ex);
+        }
     }
 
     /// <summary>The edit goes on, with this message: the keyboard comes back to it.</summary>
@@ -569,6 +611,9 @@ internal sealed class FormulaBarOverlay : Window
         Theme.Changed -= OnOptionsChanged;
         _options?.Close();
         _keySheet.Close();
+        _notice?.Close();
+        _notice = null;
+        _noticeAt = null;
         _poll.Stop();
         _settle.Stop();
         _editingFlag = false;
@@ -775,30 +820,46 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitSucceeded()
     {
         _view = CellView.Covered; // stays until the next cell is read, so it doesn't blink
+        var keys = _keysLater;
         EndEdit();
+        if (keys is not null)
+            TellOfKeys(keys);
     }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
     public void CommitFailed(string message)
     {
         _committing = false;
+        var keys = _keysLater;
+        _keysLater = null;
         UpdateFlags();
         SetStatus(message);
+        if (keys is not null)
+            TellOfKeys(keys);
         Activate();
         Keyboard.Focus(Editor.TextArea);
     }
 
-    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    /// <summary>
+    ///     Keys or clicks of the user's are gone: said behind what is there already. After an edit, which is when
+    ///     a click made during the commit is found not to be ours to make, it stays like any <see cref="Tell" />,
+    ///     whatever cell is selected next.
+    /// </summary>
     public void TellOfKeys(string message)
     {
-        if (!IsEditing || _committing)
+        if (_committing)
+        {
+            _keysLater = message; // the end of the edit takes the status away
             return;
+        }
+
         var before = _keysMessage is { } last && Status.EndsWith(last, StringComparison.Ordinal) ? Status.Substring(0, Status.Length - last.Length).TrimEnd() : Status;
         _keysMessage = message; // the count goes up
-        SetStatus($"{before} {message}".TrimStart());
+        Tell($"{before} {message}".TrimStart()); // in an edit no more than SetStatus
     }
 
     private string? _keysMessage;
+    private string? _keysLater; // told once the formula is in
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -1047,6 +1108,7 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing)
             return;
         IsEditing = false;
+        _keysLater = null;
         _settle.Stop();
         _committing = false;
         _pointed = null;
@@ -1406,6 +1468,12 @@ internal sealed class FormulaBarOverlay : Window
     // ------------------------------------------------------------ following the bar
 
     private void Poll()
+    {
+        FollowBar();
+        FollowNotice();
+    }
+
+    private void FollowBar()
     {
         try
         {
