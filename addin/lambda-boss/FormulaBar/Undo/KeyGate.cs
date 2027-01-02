@@ -779,7 +779,8 @@ internal static class KeyGate
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
-            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
+            // A window of our own with no workbook behind it (a list, say) is not another workbook.
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window && FormulaBarNative.GetWindowThreadProcessId(now, out _) == _excelThread)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
             return (_window, _windowSince, _windowBefore);
         }
