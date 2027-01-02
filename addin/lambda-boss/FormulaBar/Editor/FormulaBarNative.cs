@@ -130,6 +130,12 @@ internal static class FormulaBarNative
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
+    public const int WmSysCommand = 0x112;
+    public const int ScClose = 0xF060;
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
     public const int SwHide = 0;
     private const int GwlpHwndParent = -8;
 

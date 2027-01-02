@@ -368,7 +368,7 @@ internal static class KeyGate
         const int removed = 1; // PM_REMOVE
         // The taskbar's Close, say: no press of ours to see.
         if (code == 0 && Marshal.ReadInt32(lParam, IntPtr.Size) is var message
-            && (message == 0x10 || (message == 0x112 && (Marshal.ReadIntPtr(lParam, 2 * IntPtr.Size).ToInt64() & 0xFFF0) == 0xF060)))
+            && (message == 0x10 || (message == FormulaBarNative.WmSysCommand && (Marshal.ReadIntPtr(lParam, 2 * IntPtr.Size).ToInt64() & 0xFFF0) == FormulaBarNative.ScClose)))
             NoteUserActs();
         if (code == 0 && _emptyNext && (wParam.ToInt64() & removed) != 0
             && Marshal.ReadInt32(lParam, IntPtr.Size) is 0x100 or 0x101 or 0x104 or 0x105)

@@ -520,6 +520,7 @@ internal sealed class FormulaBarOverlay : Window
         FormulaBarOptions.Changed += OnOptionsChanged;
         Theme.Changed += OnOptionsChanged;
         HwndSource.FromHwnd(hwnd)?.AddHook(OnWindowsColours);
+        HwndSource.FromHwnd(hwnd)?.AddHook(OnSystemClose);
         _poll.Start();
         Poll();
     }
@@ -1161,6 +1162,18 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>An option, or Lambda Boss's look (raised on any thread, which doesn't wait).</summary>
     private void OnOptionsChanged() => Dispatcher.BeginInvoke(new Action(ApplyOptions));
+
+    /// <summary>Alt+F4 in the bar is for Excel. Before, it closed the overlay alone, and the text with it.</summary>
+    private IntPtr OnSystemClose(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == FormulaBarNative.WmSysCommand && (wParam.ToInt64() & 0xFFF0) == FormulaBarNative.ScClose)
+        {
+            handled = true;
+            FormulaBarNative.PostMessage(_xlMain, message, wParam, IntPtr.Zero);
+        }
+
+        return IntPtr.Zero;
+    }
 
     /// <summary>Windows went light or dark: a look that follows it changes now, not when a dialog next opens.</summary>
     private IntPtr OnWindowsColours(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
