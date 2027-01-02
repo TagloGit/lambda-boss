@@ -153,6 +153,7 @@ internal sealed class FormulaBarResults
         };
         overlay.LocationChanged += (_, _) => FollowOverlay();
         overlay.SizeChanged += (_, _) => FollowOverlay();
+        overlay.MessageMoved += FollowOverlay;
         overlay.IsVisibleChanged += (_, _) => FollowOverlay();
         FormulaBarOptions.Changed += OnOptionsChanged;
         Relayout();
@@ -1175,8 +1176,11 @@ internal sealed class FormulaBarResults
         var bottom = view.PointToScreen(view.GetVisualPosition(position, VisualYPosition.LineBottom) - view.ScrollOffset);
         var height = Math.Max(1, (int)(bottom.Y - top.Y));
         // The argument tip sits under this line too: leave it its row.
-        if (_overlay.IsEditing && FormulaBarOptions.Get(FormulaBarOptions.Hints) is ("tip" or "both"))
-            height += height * 3 / 2;
+        var tip = _overlay.IsEditing && FormulaBarOptions.Get(FormulaBarOptions.Hints) is ("tip" or "both") ? height * 3 / 2 : 0;
+        height += tip;
+        // A message under the text has to be read: below it, and below the tip, which goes there too.
+        if (_overlay.MessageRect is { } message)
+            height = Math.Max(height, message.Bottom + tip - (int)top.Y);
         // Something open under the text (the debugger): below all of it, not over its buttons.
         if (_overlay.ExtrasPanel.ActualHeight > 0)
             height = Math.Max(height, overlay.Bottom - (int)top.Y);

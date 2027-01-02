@@ -66,6 +66,25 @@ internal static class OverlayGeometry
     }
 
     /// <summary>
+    ///     The tops of the argument tip and the list under it: below the caret's line, or both above it when the
+    ///     screen ends first. What would cover the message under the text goes below that. Null: no room without
+    ///     covering it. A height of 0 is one that isn't shown.
+    /// </summary>
+    public static (int Tip, int List)? ByLine(int lineTop, int lineBottom, int tip, int list, int gap, PixelRect? message, PixelRect area)
+    {
+        int Clear(int top, int height) =>
+            height > 0 && message is { } m && top < m.Bottom && top + height > m.Top ? m.Bottom + gap : top;
+
+        var tipTop = Clear(lineBottom + gap, tip);
+        var listTop = Clear(tip > 0 ? tipTop + tip + gap : lineBottom + gap, list);
+        var end = list > 0 ? listTop + list : tipTop + tip;
+        var above = lineTop - gap - (tip > 0 ? tip + gap : 0) - list;
+        if (end > area.Bottom && above >= area.Top)
+            return (lineTop - gap - tip, above);
+        return end > area.Bottom && message is not null ? null : (tipTop, listTop);
+    }
+
+    /// <summary>
     ///     The docked overlay's rect: the bar's left, top and width, and the taller of the bar and
     ///     <paramref name="contentDips"/> (when growing), kept above <paramref name="screenBottom"/>.
     /// </summary>
