@@ -7,6 +7,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>
@@ -58,7 +60,27 @@ public partial class RefactorToLetWindow
         RefactorResult initial,
         Func<IReadOnlyList<RefactorRowState>, RefactorResult> recompute)
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Refactor to LET",
+            Root = Root,
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, original, false) },
+            EditLabel = EditLabel,
+            Edit = EditFrame,
+            Extras = new FrameworkElement[] { PromotablesHeader, PromotablesBorder, CalcBindingsHeader, CalcBindingsBorder },
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame, PromotablesBorder, CalcBindingsBorder },
+            Capped = new FrameworkElement[] { EditFrame }
+        });
+        LookFrame.Attach(this, "refactor", l => LookFrame.DialogSize(l), layout.Arrange);
         _result = initial;
         _recompute = recompute;
 
@@ -71,6 +93,7 @@ public partial class RefactorToLetWindow
         UpdatePromotables(initial.Promotables);
         _rows.CollectionChanged += Rows_CollectionChanged;
         InputsList.ItemsSource = _rows;
+        preview?.Follow(InputsList, row => (row as RefactorInputRowVm)?.Name);
         CalcBindingsList.ItemsSource = _calcRows;
         PromotablesList.ItemsSource = _promotables;
 
@@ -85,6 +108,13 @@ public partial class RefactorToLetWindow
         SavedFormula = _result.SynthesisedLet;
         DialogResult = true;
         Close();
+    }
+
+    // The rows take their brushes from code, so they are asked for them again.
+    private void OnThemeChanged()
+    {
+        foreach (var row in _rows)
+            row.Restyle();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -174,6 +204,7 @@ public partial class RefactorToLetWindow
             _calcRows.Add(new RefactorCalcBindingVm(c.Name, c.RewrittenRhs));
 
         var show = calcBindings.Count > 0;
+        CalcBindingsHeader.Text = Theme.Words("Calculation bindings", "Steps");
         CalcBindingsHeader.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CalcBindingsBorder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -426,7 +457,7 @@ public partial class RefactorToLetWindow
         {
             inputCount == 1 ? "1 input" : inputCount + " inputs",
             promotableCount + " promotable",
-            calcCount == 1 ? "1 calculation binding" : calcCount + " calculation bindings"
+            calcCount == 1 ? Theme.Words("1 calculation binding", "1 step") : calcCount + Theme.Words(" calculation bindings", " steps")
         };
         var summary = string.Join(", ", parts);
         if (mergeCount > 0)
@@ -447,20 +478,15 @@ public partial class RefactorToLetWindow
 /// </summary>
 public class RefactorInputRowVm : INotifyPropertyChanged
 {
-    private static readonly Brush ActiveNameBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#dcdcaa"));
+    private static Brush ActiveNameBrush => Theme.Brush(ThemeKeys.Name);
 
-    private static readonly Brush ActiveRhsBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#cccccc"));
+    private static Brush ActiveRhsBrush => Theme.Brush(ThemeKeys.Text);
 
-    private static readonly Brush MutedBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6a6a6a"));
+    private static Brush MutedBrush => Theme.Brush(ThemeKeys.Off);
 
-    private static readonly Brush InvalidNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush InvalidNameBorderBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush DefaultNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3e3e3e"));
+    private static Brush DefaultNameBorderBrush => Theme.Brush(ThemeKeys.FieldBorder);
 
     private bool _include = true;
     private bool _isNameValid = true;
@@ -556,6 +582,9 @@ public class RefactorInputRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

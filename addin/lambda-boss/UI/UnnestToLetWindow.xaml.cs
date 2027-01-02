@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
+using LambdaBoss.UI.Theming;
+
 namespace LambdaBoss.UI;
 
 /// <summary>
@@ -49,7 +51,26 @@ public partial class UnnestToLetWindow
         UnnestResult initial,
         Func<IReadOnlyList<UnnestRowState>, UnnestResult> recompute)
     {
+        Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
+        Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.SetKey(CancelButton, "Esc");
+        var (original, _) = FormulaView.Over(OriginalFormulaText);
+        var (_, preview) = FormulaView.Over(PreviewText);
+        var layout = new DialogLayout(new DialogParts
+        {
+            Title = "Unnest",
+            Root = Root,
+            Context = new (FrameworkElement, FrameworkElement, bool)[] { (OriginalLabel, original, false) },
+            EditLabel = EditHeader,
+            Edit = EditFrame,
+            Result = ResultPanel,
+            Footer = Footer,
+            Status = StatusText,
+            Frames = new[] { EditFrame },
+            Capped = new FrameworkElement[] { EditFrame }
+        });
+        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), layout.Arrange);
         _result = initial;
         _recompute = recompute;
 
@@ -58,6 +79,7 @@ public partial class UnnestToLetWindow
 
         BuildRowsFromSteps(initial.Steps);
         StepsList.ItemsSource = _rows;
+        preview?.Follow(StepsList, row => (row as UnnestStepRowVm)?.Name);
 
         NoStepsText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -73,6 +95,13 @@ public partial class UnnestToLetWindow
         SavedFormula = _result.SynthesisedLet;
         DialogResult = true;
         Close();
+    }
+
+    // The rows take their brushes from code, so they are asked for them again.
+    private void OnThemeChanged()
+    {
+        foreach (var row in _rows)
+            row.Restyle();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -308,20 +337,15 @@ public partial class UnnestToLetWindow
 /// </summary>
 public class UnnestStepRowVm : INotifyPropertyChanged
 {
-    private static readonly Brush ActiveNameBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#dcdcaa"));
+    private static Brush ActiveNameBrush => Theme.Brush(ThemeKeys.Name);
 
-    private static readonly Brush ActiveRhsBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#cccccc"));
+    private static Brush ActiveRhsBrush => Theme.Brush(ThemeKeys.Text);
 
-    private static readonly Brush MutedBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6a6a6a"));
+    private static Brush MutedBrush => Theme.Brush(ThemeKeys.Off);
 
-    private static readonly Brush InvalidNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#f48771"));
+    private static Brush InvalidNameBorderBrush => Theme.Brush(ThemeKeys.FieldError);
 
-    private static readonly Brush DefaultNameBorderBrush =
-        new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3e3e3e"));
+    private static Brush DefaultNameBorderBrush => Theme.Brush(ThemeKeys.FieldBorder);
 
     private bool _include;
     private bool _isNameValid = true;
@@ -397,6 +421,9 @@ public class UnnestStepRowVm : INotifyPropertyChanged
     public Brush NameBorderBrush => IsNameValid ? DefaultNameBorderBrush : InvalidNameBorderBrush;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>The theme changed: every bound value is read again, and what is being typed stays.</summary>
+    internal void Restyle() => OnPropertyChanged("");
 
     private void OnPropertyChanged([CallerMemberName] string? prop = null)
     {

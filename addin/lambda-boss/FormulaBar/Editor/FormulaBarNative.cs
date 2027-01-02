@@ -68,10 +68,19 @@ internal static class FormulaBarNative
     /// <summary>The top-level window <paramref name="hwnd"/> sits in (a grid's <c>XLMAIN</c>), or zero.</summary>
     public static IntPtr TopLevelOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
 
+    /// <summary>The same, and from there on to its owner: for the overlay or a dialog, the workbook's window.</summary>
+    public static IntPtr RootOwnerOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, 3); // GA_ROOTOWNER
+
     private const uint GaRoot = 2;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    /// <summary>In front of this program's other windows, without the keyboard.</summary>
+    public static void Raise(IntPtr hwnd) =>
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, NativeMethods.SwpNoSize | SwpNoMove | NativeMethods.SwpNoActivate);
+
+    private const uint SwpNoMove = 0x2;
 
     public static void MoveTo(IntPtr hwnd, PixelRect rect) =>
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
