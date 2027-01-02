@@ -32,8 +32,9 @@ namespace LambdaBoss.Commands;
 internal static partial class FormulaBarCommand
 {
     private static Excel.Application? _app;
-    private static bool _started;
-    private static Dispatcher? _dispatcher;
+    private static volatile bool _started;
+    private static volatile Dispatcher? _dispatcher; // null until the window thread runs
+    private static int _starts; // which start this is: one overtaken by Stop makes no overlay
 
     /// <summary>True while our own macro moves Excel's selection, so it isn't read as pointing.</summary>
     private static bool _ownSelection;
@@ -118,14 +119,17 @@ internal static partial class FormulaBarCommand
                 typeof(FormulaBarResults), typeof(FormulaBarDebugger));
 
             var xlMain = new IntPtr(_app.Hwnd);
-            ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
+            var start = ++_starts;
+            // From the thread pool: creating the window thread can take seconds, and Excel's thread never
+            // waits for it. Until the overlay is there, a formula is Excel's own.
+            _ = Task.Run(() => OnWindowThread(d =>
             {
                 _dispatcher = d;
                 d.BeginInvoke(new Action(() =>
                 {
                     try
                     {
-                        if (!_started)
+                        if (!_started || start != Volatile.Read(ref _starts))
                             return;
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
@@ -138,6 +142,11 @@ internal static partial class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
+                        ExcelAsyncUtil.QueueAsMacro(() =>
+                        {
+                            if (_started)
+                                ReadActiveCell();
+                        });
                         var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
                         TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
                         d.BeginInvoke(new Action(() => WarmUp(overlay, assist)), DispatcherPriority.Background);
@@ -147,16 +156,27 @@ internal static partial class FormulaBarCommand
                         Logger.Error("FormulaBar.Start/overlay", ex);
                     }
                 }));
-            });
+            }));
 
             FormulaBarOptions.Changed += OnOptionsChanged;
-            ReadActiveCell();
             Logger.Info("FormulaBar: started");
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar.Start", ex);
             Stop();
+        }
+    }
+
+    private static void OnWindowThread(Action<Dispatcher> action)
+    {
+        try
+        {
+            ShowLambdaPopupCommand.InvokeOnWindowThread(action);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar.Start/window thread", ex);
         }
     }
 
