@@ -93,6 +93,9 @@ internal static class ExcelEditCommit
     /// <summary>A dialog that isn't ours to close is up: keys pressed now are the user's answer to it. Excel's thread.</summary>
     public static bool IsTheirDialogUp => _isLeft && _job is { } job && IsWindow(job.ExcelWindow) && !IsWindowEnabled(job.ExcelWindow);
 
+    /// <summary>The commit waits for the user's answer to a dialog. Excel's thread.</summary>
+    public static bool IsWaitingForUser => _isLeft && _job is not null;
+
     private static IntPtr _dialog; // the last one seen; what follows is about it
     private static int _dialogTries;
     private static bool _saidNo;

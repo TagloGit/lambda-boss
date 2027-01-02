@@ -425,10 +425,23 @@ internal static partial class FormulaBarCommand
 
     private static void OnExcelMoved()
     {
-        if (_app is null || _ownSelection || ExcelEditCommit.IsRunning)
+        if (_app is null || _ownSelection)
             return;
         try
         {
+            if (ExcelEditCommit.IsRunning)
+            {
+                // The user's answer can be closing the formula's workbook. Windows destroys a window with its
+                // owner, and the overlay still has the text: another window has to own it by then.
+                if (ExcelEditCommit.IsWaitingForUser)
+                {
+                    var other = new IntPtr(_app.Hwnd);
+                    Post(o => o.SetExcelWindow(other));
+                }
+
+                return;
+            }
+
             var stay = InProtectedView();
             Post(o => o.StayAway(stay));
             if (stay)
