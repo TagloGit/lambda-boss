@@ -166,7 +166,7 @@ public class SelectionEdgeTests
     [InlineData(292, 260, 292, 260, 1, true)] // the handle
     [InlineData(297, 265, 292, 260, 1, true)]
     [InlineData(300, 265, 292, 260, 1, false)]
-    [InlineData(300, 265, 292, 260, 1.5, true)]
+    [InlineData(299, 265, 292, 260, 1.5, true)]
     [InlineData(196, 261, 164, 260, 1, true)] // the border
     [InlineData(99, 230, 36, 220, 1, true)]
     [InlineData(196, 230, 164, 220, 1, false)]
@@ -174,6 +174,15 @@ public class SelectionEdgeTests
     [InlineData(324, 270, 292, 260, 1, false)]
     public void Tells_the_handle_and_the_border_from_a_cell(int x, int y, int left, int top, double scale, bool edge) =>
         Assert.Equal(edge, SelectionEdge.IsOn(new PixelRect(100, 200, 192, 60), new PixelRect(left, top, 64, 20), x, y, scale));
+
+    [Theory]
+    [InlineData(292, 260, 1, true)]
+    [InlineData(295, 257, 1, true)]
+    [InlineData(296, 260, 1, false)] // perhaps the handle: lost, not played
+    [InlineData(296, 264, 1.5, true)]
+    [InlineData(196, 260, 1, false)] // the border
+    public void Is_sure_of_the_handle_only_close_to_the_corner(int x, int y, double scale, bool handle) =>
+        Assert.Equal(handle, SelectionEdge.IsOnHandle(new PixelRect(100, 200, 192, 60), new PixelRect(292, 260, 64, 20), x, y, scale));
 
     // A map of small squares, or a sheet zoomed far out.
     [Theory]
@@ -197,6 +206,63 @@ public class SelectionEdgeTests
     public void Cuts_the_selection_to_what_a_pane_shows(int top, int left, int bottom, int right, string? shown) =>
         Assert.Equal(shown, SelectionEdge.Shown(new CellBox(10, 1, 40, 20), new CellBox(top, left, bottom, right)) is { } b
             ? $"{b.Top},{b.Left},{b.Bottom},{b.Right}" : null);
+}
+
+public class PlayedDoubleClickTests
+{
+    private const int Down = PlayedDoubleClick.WmLButtonDown, Up = PlayedDoubleClick.WmLButtonUp, Second = PlayedDoubleClick.WmLButtonDblClk;
+    private static readonly IntPtr Grid = new(7);
+
+    private static (PlayedDoubleClick Played, string ToExcel) Play(params (int Message, int X)[] came)
+    {
+        var played = new PlayedDoubleClick(Grid, 100, 50);
+        return (played, string.Concat(came.Select(c => played.Passes(c.Message, Grid, c.X, 50) ? c.Message == Up ? 'u' : 'd' : '-')));
+    }
+
+    [Fact]
+    public void Excel_gets_all_four_at_the_handle()
+    {
+        var (played, toExcel) = Play((Down, 100), (Up, 100), (Second, 101), (Up, 101));
+        Assert.Equal("dudu", toExcel);
+        Assert.True(played.IsDone);
+        Assert.False(played.Passes(Down, Grid, 100, 50)); // nothing after that
+    }
+
+    [Theory]
+    [InlineData(103, 103, "----", false)] // the mouse had moved
+    [InlineData(100, 103, "du--", true)]
+    public void Away_from_the_handle_Excel_gets_no_press(int first, int second, string expected, bool began)
+    {
+        var (played, toExcel) = Play((Down, first), (Up, first), (Second, second), (Up, second));
+        Assert.Equal(expected, toExcel);
+        Assert.Equal(began, played.HasBegun);
+        Assert.True(played.IsThrough);
+        Assert.False(played.IsDone);
+    }
+
+    [Fact]
+    public void A_second_press_that_is_no_double_click_isnt_done()
+    {
+        var (played, toExcel) = Play((Down, 100), (Up, 100), (Down, 100), (Up, 100));
+        Assert.Equal("du--", toExcel);
+        Assert.False(played.IsDone);
+    }
+
+    [Fact]
+    public void Another_window_gets_nothing() => Assert.False(new PlayedDoubleClick(Grid, 100, 50).Passes(Down, new IntPtr(8), 100, 50));
+
+    [Fact]
+    public void Given_up_halfway_Excel_still_gets_the_release_and_the_turn_ends_once()
+    {
+        var played = new PlayedDoubleClick(Grid, 100, 50);
+        Assert.True(played.Passes(Down, Grid, 100, 50));
+        Assert.True(played.End());
+        Assert.False(played.End());
+        Assert.True(played.Passes(Up, Grid, 100, 50));
+        Assert.False(played.Passes(Second, Grid, 100, 50));
+        Assert.False(played.Passes(Up, Grid, 100, 50));
+        Assert.False(played.IsDone);
+    }
 }
 
 public class TableReferenceTests
