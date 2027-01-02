@@ -702,7 +702,8 @@ internal static partial class FormulaBarCommand
         PlaceEdit();
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
-        var opening = new Opening(limitMs: int.Parse(FormulaBarOptions.Get(FormulaBarOptions.SlowToOpen), System.Globalization.CultureInfo.InvariantCulture));
+        var opening = new Opening(limitMs: int.Parse(FormulaBarOptions.Get(FormulaBarOptions.SlowToOpen), System.Globalization.CultureInfo.InvariantCulture),
+            isClickKept: KeyGate.IsClickKept);
         FormulaBarOverlay.Opening(opening);
         FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
@@ -763,8 +764,7 @@ internal static partial class FormulaBarCommand
 
         void ToExcel(Action release)
         {
-            FormulaBarKeyHook.LeaveNextToExcel = true;
-            KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
+            FormulaBarKeyHook.LeaveNextToExcel = KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
             release();
         }
 

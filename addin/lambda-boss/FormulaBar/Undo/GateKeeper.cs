@@ -386,18 +386,22 @@ internal sealed class GateKeeper
         _held.HandOver();
     }
 
-    /// <summary>The key that began this hold is to be played back too, before all others.</summary>
-    public void PutBack(ushort vk)
+    /// <summary>A click waits for the keys before it.</summary>
+    public bool IsClickKept => _clicks.Count > 0;
+
+    /// <summary>The key that began this hold is to be played back too, before all others. False: it is lost.</summary>
+    public bool PutBack(ushort vk)
     {
         if (_mode != Mode.Holding || _isDropping)
         {
             _world.Dropped(new[] { new KeyStroke(vk, false) }, TypedOn);
             Lose(1, "the overlay didn't open");
-            return;
+            return false;
         }
 
         _heldAgain.PutFirst(new KeyStroke(vk, true));
         _heldAgain.PutFirst(new KeyStroke(vk, false));
+        return true;
     }
 
     /// <summary>Goes on keeping keys, for as long again.</summary>

@@ -725,6 +725,24 @@ public class OpeningTests
         Assert.False(opening.TakeKeyboard());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WithAClickKept_ItHasLonger(bool begun)
+    {
+        var now = 0;
+        var opening = new Opening(() => now, isClickKept: () => true);
+        if (begun)
+            Assert.True(opening.Start());
+        Look(opening, ref now, Opening.ClickLimitMs - 100);
+        Assert.False(opening.IsSettled);
+        Look(opening, ref now, 200);
+        Assert.True(opening.IsGivenUp);
+        Assert.True(opening.IsHandedOver);
+        now += 2000;
+        Assert.False(opening.IsHandedOver);
+    }
+
     [Fact]
     public void WithTheKeyboard_ItIsntGivenUp()
     {

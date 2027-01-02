@@ -188,11 +188,18 @@ internal static class KeyGate
             Keeper.TurnBack();
     }
 
-    /// <summary>The key that began this hold is to be played back too, before all others. Any thread.</summary>
-    public static void PutBack(ushort vk)
+    /// <summary>The key that began this hold is to be played back too, before all others. False: it is lost. Any thread.</summary>
+    public static bool PutBack(ushort vk)
     {
         using (Gate.Enter())
-            Keeper.PutBack(vk);
+            return Keeper.PutBack(vk);
+    }
+
+    /// <inheritdoc cref="GateKeeper.IsClickKept" />
+    public static bool IsClickKept()
+    {
+        using (Gate.Enter())
+            return Keeper.IsClickKept;
     }
 
     /// <summary>Goes on keeping keys, for as long again. Any thread.</summary>

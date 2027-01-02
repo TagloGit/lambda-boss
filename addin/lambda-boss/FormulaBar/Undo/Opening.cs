@@ -13,6 +13,12 @@ internal sealed class Opening
 {
     public const int UsualLimitMs = 600;
 
+    /// <summary>With a click kept: it can't be done while Excel is editing, so it and the keys after it would be lost.</summary>
+    public const int ClickLimitMs = 5000;
+
+    /// <summary>After it is given up, Excel's edit has begun by then, and can be seen.</summary>
+    private const int HandOverMs = 1000;
+
     /// <summary>Excel looks every 10 ms or so; a longer gap is Excel being busy.</summary>
     private const int LookMsAtMost = 50;
 
@@ -23,6 +29,8 @@ internal sealed class Opening
     private const int Failed = 4;
 
     private readonly int _limitMs;
+    private readonly Func<bool> _isClickKept;
+    private int _failedAt;
     private readonly Func<int> _now;
     private readonly Func<double> _clock;
     private readonly double _askedAt;
@@ -36,9 +44,10 @@ internal sealed class Opening
     private volatile bool _tookKeyboard;
 
     /// <param name="clock">In ms, for the log only: finer than <paramref name="now" />.</param>
-    public Opening(Func<int>? now = null, Func<double>? clock = null, int limitMs = UsualLimitMs)
+    public Opening(Func<int>? now = null, Func<double>? clock = null, int limitMs = UsualLimitMs, Func<bool>? isClickKept = null)
     {
         _limitMs = limitMs;
+        _isClickKept = isClickKept ?? (() => false);
         _clock = clock ?? (() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency);
         _askedAt = _clock();
         _now = now ?? (() => Environment.TickCount);
@@ -61,6 +70,9 @@ internal sealed class Opening
 
     /// <summary>Excel has the keys: nothing may go to this edit any more, even before the overlay has ended it.</summary>
     public bool IsGivenUp => Volatile.Read(ref _state) == Failed;
+
+    /// <summary>Given up just now: Excel is about to edit.</summary>
+    public bool IsHandedOver => IsGivenUp && unchecked(_now() - Volatile.Read(ref _failedAt)) < HandOverMs;
 
     /// <summary>The overlay begins. False: too late.</summary>
     public bool Start()
@@ -92,8 +104,10 @@ internal sealed class Opening
     /// <summary>The overlay couldn't open, and has undone what it began.</summary>
     public void Fail()
     {
-        if (!IsOpen)
-            Volatile.Write(ref _state, Failed);
+        if (IsOpen || IsGivenUp)
+            return;
+        Volatile.Write(ref _failedAt, _now());
+        Volatile.Write(ref _state, Failed);
     }
 
     /// <summary>Asked time and again on Excel's thread: it is decided, if need be by this call.</summary>
@@ -104,13 +118,21 @@ internal sealed class Opening
             var now = _now();
             _age += Math.Min(unchecked(now - _lookedAt), LookMsAtMost);
             _lookedAt = now;
-            if (_age > _limitMs)
+            if (_age > _limitMs && (_age > ClickLimitMs || !_isClickKept()))
             {
-                Interlocked.CompareExchange(ref _state, Failed, Asked);
-                Interlocked.CompareExchange(ref _state, Failed, Started);
+                GiveUpFrom(Asked);
+                GiveUpFrom(Started);
             }
 
             return Volatile.Read(ref _state) >= Open;
         }
+    }
+
+    private void GiveUpFrom(int state)
+    {
+        if (Volatile.Read(ref _state) != state)
+            return;
+        Volatile.Write(ref _failedAt, _now());
+        Interlocked.CompareExchange(ref _state, Failed, state);
     }
 }

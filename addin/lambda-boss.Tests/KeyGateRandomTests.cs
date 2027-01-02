@@ -625,6 +625,7 @@ public partial class KeyGateRandomTests
 
         // Excel and the overlay
         private readonly Queue<Action> _macros = new();
+        private static readonly Queue<Action> NoMacros = new();
         private readonly Queue<Action> _posts = new();
         private readonly ForwardedKeys _forwarded = new();
         private readonly Queue<Action> _background = new();
@@ -1597,8 +1598,7 @@ public partial class KeyGateRandomTests
         {
             void ToExcel(Action release)
             {
-                _leaveNext = true;
-                _gate.PutBack(Equal);
+                _leaveNext = _gate.PutBack(Equal);
                 release();
             }
 
@@ -1654,7 +1654,7 @@ public partial class KeyGateRandomTests
                     _overlayBusyUntil = Now + _random.Next(1500);
                 var opens = _isScene || _random.Next(12) != 0;
                 var fails = !_isScene && _random.Next(25) == 0; // after it took the keyboard
-                var opening = new Opening(() => Now);
+                var opening = new Opening(() => Now, isClickKept: () => _gate.IsClickKept);
                 _expected = Who.Overlay;
                 _arrived.RemoveAt(_arrived.Count - 1); // counted once it's in one of the two
                 var came = _lastCame;
@@ -1671,6 +1671,8 @@ public partial class KeyGateRandomTests
 
                     Note("the overlay didn't open");
                     _gate.TurnBack();
+                    if (_front != Who.Other)
+                        BookInFront(_editIn);
                     Focus(Who.Excel);
                     if (!opening.TookKeyboard)
                     {
@@ -1991,7 +1993,7 @@ public partial class KeyGateRandomTests
                 return;
             }
 
-            var posts = _running == Who.Excel ? _macros : _posts;
+            var posts = _running != Who.Excel ? _posts : _excelEdits && _watch is null ? NoMacros : _macros; // none while Excel edits
             if (_running == Who.Overlay && _inHand is { } act)
             {
                 _inHand = null;

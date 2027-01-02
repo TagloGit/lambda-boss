@@ -25,7 +25,8 @@ public partial class KeyGateRandomTests
     /// <summary>The overlay sticks for 0.7 to 2.5 s as the <c>=</c> is typed. The second: on in another workbook, often before the limit.</summary>
     [Theory]
     [InlineData(Scene.OpeningStuck, 0, 0)]
-    [InlineData(Scene.OpeningStuckOtherBook, 0, 694)]
+    [InlineData(Scene.OpeningStuckOtherBook, 0, 4)]
+    [InlineData(Scene.OpeningStuckClick, 0, 0)]
     public void Openings(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
 
     /// <summary>
@@ -58,7 +59,7 @@ public partial class KeyGateRandomTests
         ClickAfterEnter, ClickAfterEnterBusyBefore, ClickAfterEnterBusyAfter,
         ClickInFormula, ClickInFormulaBusy,
         EnterAgain, EnterAgainTooSoon,
-        OpeningStuck, OpeningStuckOtherBook
+        OpeningStuck, OpeningStuckOtherBook, OpeningStuckClick
     }
 
     internal sealed partial class Typing
@@ -130,7 +131,7 @@ public partial class KeyGateRandomTests
                     Formula(3);
                     K(Enter);
                     break;
-                case Scene.OpeningStuck or Scene.OpeningStuckOtherBook:
+                case Scene.OpeningStuck or Scene.OpeningStuckOtherBook or Scene.OpeningStuckClick:
                     _overlayBusyUntil = Now + 300 + _random.Next(700, 2500);
                     Formula(3);
                     if (scene == Scene.OpeningStuckOtherBook)
@@ -139,6 +140,12 @@ public partial class KeyGateRandomTests
                         _script.Enqueue((_gap.Value, OtherBook));
                         _gap = _random.Next(150, 400);
                         _script.Enqueue((_gap.Value, () => { }));
+                        K(Letter());
+                    }
+
+                    if (scene == Scene.OpeningStuckClick)
+                    {
+                        C();
                         K(Letter());
                     }
 

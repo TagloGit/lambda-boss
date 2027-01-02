@@ -184,6 +184,14 @@ internal sealed class FormulaBarOverlay : Window
                 return;
             }
 
+            if (IsExcelsEdit)
+            {
+                // Clicked while the overlay was stuck, and seen only now.
+                e.Handled = true;
+                FocusExcel();
+                return;
+            }
+
             // A click enters edit mode; the click itself then places the caret. Ctrl+Click evaluates
             // (FormulaBarResults) without editing.
             if (!IsEditing && !Results.FormulaBarResults.IsCtrlClick())
@@ -539,6 +547,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>Excel is editing a cell itself, or about to: the overlay may not begin.</summary>
+    private bool IsExcelsEdit => !IsEditing && (FormulaBarKeyHook.ExcelEditingAnyThread || _lastOpening?.IsHandedOver == true);
 
     /// <summary>For the log. Any thread.</summary>
     public static string OpeningState => _lastOpening?.State ?? "none";
@@ -1177,7 +1188,8 @@ internal sealed class FormulaBarOverlay : Window
             if ((key is Key.Enter or Key.F2) && mods == ModifierKeys.None)
             {
                 e.Handled = true;
-                BeginEdit(null, caretAtEnd: true);
+                if (!IsExcelsEdit)
+                    BeginEdit(null, caretAtEnd: true);
             }
             else if (key == Key.Escape && mods == ModifierKeys.None)
             {
