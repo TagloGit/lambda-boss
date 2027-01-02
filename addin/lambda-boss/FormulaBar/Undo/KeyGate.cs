@@ -127,7 +127,7 @@ internal static class KeyGate
     public static void KeepClick(Action<int> turn, bool committing, IntPtr window)
     {
         using (Gate.Enter())
-            Keeper.KeepClick(turn, committing, window.ToInt64());
+            Keeper.KeepClick(turn, committing, window.ToInt64(), GetMessageTime()); // in the mouse hook: the time of this click
     }
 
     /// <summary>The click is done, and the keys after it follow; or it can't be, and they go with it. On the thread that gets them.</summary>
@@ -515,7 +515,7 @@ internal static class KeyGate
                         return Swallow(); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
-                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt))
+                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt, GetMessageTime()))
                             return Swallow();
                 }
             }
@@ -535,6 +535,9 @@ internal static class KeyGate
 
     /// <summary>The hook is told of a key that was played back.</summary>
     public static bool IsPlayedBack(IntPtr lParam) => IsPlayBackScan(ScanOf(lParam));
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessageTime();
 
     private static bool IsPlayBackScan(ushort scan) => scan is PlayBackScan or PlayBackRightShiftScan;
 
@@ -669,6 +672,8 @@ internal static class KeyGate
 
         // Excel's own mode only on its thread, and only what may be asked at any time.
         public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
+
+        public bool IsCommitting => FormulaBarOverlay.CommittingAnyThread;
 
         public bool IsOverlayOpen => FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread;
 

@@ -80,6 +80,9 @@ internal interface IKeyWorld
     /// <summary>A cell is being edited, in the overlay (or about to be) or, asked on its thread, by Excel itself.</summary>
     bool IsEntryOpen { get; }
 
+    /// <summary>A formula is on its way to the cell.</summary>
+    bool IsCommitting { get; }
+
     /// <summary>The overlay has a formula open and isn't committing it: what is typed is for that, whichever workbook is in front.</summary>
     bool IsOverlayOpen { get; }
 
@@ -448,7 +451,8 @@ internal sealed class GateKeeper
     /// <param name="turn">See <see cref="KeyGate.KeepClick" />.</param>
     /// <param name="committing">The keyboard is on its way to Excel, though nothing was kept any more.</param>
     /// <param name="window">The workbook window clicked; 0: not known.</param>
-    public void KeepClick(Action<int> turn, bool committing, long window = 0)
+    /// <param name="madeAt">When, by Windows: keys typed later can have been kept already. Null: not known.</param>
+    public void KeepClick(Action<int> turn, bool committing, long window = 0, int? madeAt = null)
     {
         NotePress();
         if (_playBackLeft == 0)
@@ -474,8 +478,7 @@ internal sealed class GateKeeper
                 _home = window;
         }
 
-        _held.Add(CommitKeys.Click, onFirstThread: false);
-        _held.HandOver();
+        _held.AddClick(madeAt);
         // One that can be older than the change of window was made in its own.
         var isFirst = _world.Front == FrontWindow.Ours && _world.Window != window && IsSinceWindow(_world.ExcelFreeAt);
         _clicks.Add(new KeptTurn(turn, window, isFirst ? _world.Window : window));
@@ -730,7 +733,8 @@ internal sealed class GateKeeper
     ///     Its message says Alt was down. Once another program has come in front, the thread's key state no
     ///     longer does, and Excel goes by the message: F2 still opened Save As.
     /// </param>
-    public bool Takes(KeyStroke key, bool ours, bool withAlt = false)
+    /// <param name="madeAt">When the user pressed or released it, by Windows; null: not known.</param>
+    public bool Takes(KeyStroke key, bool ours, bool withAlt = false, int? madeAt = null)
     {
         if (_mode == Mode.Open)
         {
@@ -796,7 +800,10 @@ internal sealed class GateKeeper
         {
             if (!ours && !key.Up && IsLetter(key.Vk))
                 NoteWindow(0);
-            (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
+            if (ours)
+                _heldAgain.Add(key, _world.OnExcelThread == _fromExcel);
+            else
+                _held.Add(key, _world.OnExcelThread == _fromExcel, madeAt is { } made ? (made, !_world.OnExcelThread && _world.IsCommitting) : null);
             if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
                 _turned.Add(key.Vk);
             if (!ours && !key.Up && _playedUp.Contains(key.Vk))
