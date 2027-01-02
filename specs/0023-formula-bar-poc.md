@@ -387,8 +387,9 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
   the bar's own code is compiled on a background thread (`Precompile.cs`). Then the first commit's reads
   from Excel are done once ahead (`FormulaBarCommand.WarmUp.cs`), one small step per turn, only while
-  Excel is in front with no edit, no dialog, and no key or mouse for 300 ms. They go through the
-  commit's own methods, because .NET works out each `dynamic` call separately, and they only read.
+  Excel is in front with no edit, no dialog, and no key or mouse for 300 ms. Each step makes one or
+  two new calls, then come the commit's own methods. They only read properties, from a plain timer and not
+  a macro, so the copy border, the clipboard, the undo list and the "changed" mark stay as they are.
   Not warmed, since it would touch something: the clipboard, Excel's own edit, and our undo's offer.
 - **Where the time goes:** one log line per edit from F2 or `=` to the first key drawn, and one per commit
   from the finishing key on, step by step (`StepTimes.cs`).

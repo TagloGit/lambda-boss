@@ -12,13 +12,15 @@ namespace LambdaBoss.Commands;
 
 /// <summary>
 ///     The first commit's reads from Excel, done once ahead: .NET works out how to make each call the
-///     first time it's made, and the first Enter of a session had to wait for all of them. The steps go
-///     through the same methods as a commit, since each call in the code is worked out for itself. They
-///     only read: nothing here may touch the clipboard, the selection, the undo list or the workbook.
+///     first time it's made, and the first Enter of a session had to wait for all of them. Each step makes
+///     one or two calls that the steps before it didn't, so that none holds Excel for long; the commit's own
+///     methods come after their parts. They only read: nothing here may set a property, call a method of
+///     Excel's that does something, or run as a macro. So the copy border, the clipboard, the selection, the
+///     undo list and the workbook's "changed" mark stay as they are.
 /// </summary>
 internal static partial class FormulaBarCommand
 {
-    private const uint WarmUpGapMs = 50;
+    private const uint WarmUpGapMs = 20;
     private const uint WarmUpWaitMs = 300; // also how long there must have been no key and no mouse
 
     private static WarmUpSteps? _warmUp;
@@ -79,37 +81,89 @@ internal static partial class FormulaBarCommand
                                           && !KeyGate.IsDown(VkLeftButton) && FormulaBarKeyHook.IsExcelReady();
     }
 
+    /// <summary>Notes what a step got from Excel, to be released after it.</summary>
+    private sealed class Taken : IDisposable
+    {
+        private readonly List<object?> _all = new();
+
+        public T Take<T>(T o)
+        {
+            _all.Add(o);
+            return o;
+        }
+
+        public void Dispose() => _all.ForEach(HiddenSheetEvaluator.Release);
+    }
+
     private static IReadOnlyList<(string, Func<bool>)> WarmUpList()
     {
-        // Each step finds the active cell for itself: the user may have moved on, or closed the workbook.
-        static (string, Func<bool>) OnCell(string name, Action<Excel.Range, SourceCell> read) => (name, () =>
+        // Each step starts from the active cell of that moment: the user may have moved on, or closed the workbook.
+        static (string, Func<bool>) OnCell(string name, Action<Taken, Excel.Range> read) => (name, () =>
         {
-            if (ActiveSource() is not { } source || Resolve(source) is not { } cell)
+            using var taken = new Taken();
+            if (taken.Take<Excel.Range?>(App.ActiveCell) is not { } cell)
                 return false;
-            try
+            read(taken, cell);
+            return true;
+        });
+
+        static (string, Func<bool>) OnBook(string name, Action<Taken, Excel.Workbook, Excel.Worksheet> read) =>
+            OnCell(name, (taken, cell) =>
             {
-                read(cell, source);
-                return true;
-            }
-            finally
-            {
-                HiddenSheetEvaluator.Release(cell);
-            }
+                var sheet = taken.Take(cell.Worksheet);
+                read(taken, taken.Take(BookOf(sheet)), sheet);
+            });
+
+        static (string, Func<bool>) OnSource(string name, Action<Excel.Range, SourceCell> read) => (name, () =>
+        {
+            using var taken = new Taken();
+            if (ActiveSource() is not { } source || taken.Take(Resolve(source)) is not { } cell)
+                return false;
+            read(cell, source);
+            return true;
+        });
+
+        static (string, Func<bool>) OnExcel(string name, Action<Taken, Excel.Application> read) => (name, () =>
+        {
+            using var taken = new Taken();
+            read(taken, App);
+            return true;
         });
 
         return new (string, Func<bool>)[]
         {
-            ("active cell", () => ActiveSource() is not null),
-            OnCell("cell found", (_, _) => { }),
-            OnCell("windows", (cell, _) => OtherWorkbookInFront(cell)),
-            OnCell("selection", (_, source) => IsSelected(source, null)),
-            OnCell("locked", (cell, _) => IsLocked(cell)),
-            OnCell("Excel's window", (cell, _) => OwnWindow(cell, out var _)),
-            OnCell("cell text", (cell, _) => CellText(cell)),
-            ("locale", () => LocaleOf(_app!) is not null),
-            OnCell("format", (cell, _) => FormatOf(cell)),
-            OnCell("still on the cell", (_, source) => IsActive(source)),
-            ("Enter's option", () => EnterOption(_app!) is var _)
+            OnExcel("Excel's window", (taken, app) => _ = app.Hwnd),
+            OnCell("active cell", (_, _) => { }),
+            OnCell("its sheet", (taken, cell) => taken.Take(cell.Worksheet)),
+            OnBook("its workbook", (_, _, _) => { }),
+            OnBook("workbook's name", (taken, book, sheet) => _ = book.Name),
+            OnBook("sheet's name", (taken, book, sheet) => _ = sheet.Name),
+            OnCell("address", (taken, cell) => _ = cell.Address[false, false]),
+            ("active cell, all", () => ActiveSource() is not null),
+            OnExcel("workbooks", (taken, app) => taken.Take(app.Workbooks)),
+            OnBook("workbook by name", (taken, book, _) => taken.Take(taken.Take(App.Workbooks)[book.Name])),
+            OnBook("sheets", (taken, book, _) => taken.Take(book.Worksheets)),
+            OnBook("sheet by name", (taken, book, sheet) => taken.Take((Excel.Worksheet)taken.Take(book.Worksheets)[sheet.Name])),
+            OnSource("cell found", (_, _) => { }),
+            OnBook("windows", (taken, book, _) => taken.Take(book.Windows)),
+            OnBook("how many", (taken, book, unused) => _ = taken.Take(book.Windows).Count),
+            OnBook("a window", (taken, book, unused) => _ = taken.Take(taken.Take(book.Windows)[1]).Hwnd),
+            OnSource("workbook in front", (cell, _) => OtherWorkbookInFront(cell)),
+            OnSource("own window", (cell, _) => OwnWindow(cell, out var _)),
+            OnExcel("selection", (_, _) => CellsSelected()),
+            OnSource("selected", (_, source) => IsSelected(source, null)),
+            OnBook("protected", (taken, book, sheet) => _ = sheet.ProtectContents),
+            OnCell("may be edited", (taken, cell) => _ = cell.AllowEdit),
+            OnSource("locked", (cell, _) => IsLocked(cell)),
+            OnSource("cell text", (cell, _) => CellText(cell)),
+            OnExcel("separators", (taken, app) => _ = app.International[5]),
+            OnExcel("reference style", (taken, app) => _ = app.ReferenceStyle),
+            OnExcel("language settings", (taken, app) => taken.Take(app.LanguageSettings)),
+            OnExcel("locale", (_, app) => LocaleOf(app)),
+            OnSource("format", (cell, _) => FormatOf(cell)),
+            OnSource("still on the cell", (_, source) => IsActive(source)),
+            OnExcel("moves after Enter", (taken, app) => _ = app.MoveAfterReturn),
+            OnExcel("Enter's option", (_, app) => EnterOption(app))
         };
     }
 
