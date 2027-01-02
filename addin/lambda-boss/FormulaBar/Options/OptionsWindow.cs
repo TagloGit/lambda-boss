@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -23,6 +24,11 @@ internal sealed class OptionsWindow : Window
     private readonly Button _off;
     private readonly TextBlock _offNote;
     private bool _refreshing;
+
+    // Held down, the key's repeats would open and close the window in turn: it closes when the key comes
+    // up, and the press that opened it doesn't count. IsRepeat can't tell: the first repeat here isn't one.
+    private bool _openedByHeldKey = IsCommaDown();
+    private bool _closeOnUp;
 
     public OptionsWindow(FormulaBarOverlay overlay)
     {
@@ -92,9 +98,17 @@ internal sealed class OptionsWindow : Window
             if (!FormulaBarKeys.IsOptionsKey(e.Key, Keyboard.Modifiers))
                 return;
             e.Handled = true;
-            if (!e.IsRepeat)
+            _closeOnUp = !_openedByHeldKey;
+        };
+        PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key != Key.OemComma)
+                return;
+            _openedByHeldKey = false;
+            if (_closeOnUp)
                 Close();
         };
+        Activated += (_, _) => _openedByHeldKey &= IsCommaDown();
         FormulaBarOptions.Changed += OnChanged;
         overlay.EditStarted += OnEditChanged;
         overlay.EditEnded += OnEditChanged;
@@ -266,6 +280,11 @@ internal sealed class OptionsWindow : Window
         _refresh.Add(() => box.SelectedItem = option.Choices.First(c => c.Id == FormulaBarOptions.Get(option)));
         return box;
     }
+
+    private static bool IsCommaDown() => (GetAsyncKeyState(OverlayKeys.VkComma) & 0x8000) != 0;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     private void TurnOff()
     {
