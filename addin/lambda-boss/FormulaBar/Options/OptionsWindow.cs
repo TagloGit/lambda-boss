@@ -30,12 +30,14 @@ internal sealed class OptionsWindow : Window
     private bool _openedByHeldKey = IsCommaDown();
     private bool _closeOnUp;
     private readonly List<RadioButton> _presets = new();
+    private readonly List<ColumnDefinition> _choices = new();
+    private double _fits = FormulaBarTheme.OptionsWidth;
 
     public OptionsWindow(FormulaBarOverlay overlay)
     {
         _overlay = overlay;
         Title = "Formula bar options";
-        Width = FormulaBarTheme.OptionsWidth;
+        Width = _fits;
         Height = FormulaBarTheme.OptionsHeight;
         MinWidth = 420;
         MinHeight = 300;
@@ -122,12 +124,23 @@ internal sealed class OptionsWindow : Window
         SourceInitialized += (_, _) => Dress();
     }
 
-    /// <summary>What the theme's values don't reach: the presets' buttons and the title bar.</summary>
+    /// <summary>What the theme's values don't reach: the presets' buttons, the widths and the title bar.</summary>
     private void Dress()
     {
         var style = FormulaBarTheme.Styles?["Bar.Preset"] as Style ?? (Style?)TryFindResource(ToolBar.RadioButtonStyleKey);
         foreach (var button in _presets)
             button.Style = style;
+        foreach (var column in _choices)
+            column.Width = new GridLength(FormulaBarTheme.OptionsChoiceWidth);
+        if (_fits != FormulaBarTheme.OptionsWidth)
+        {
+            // Wider or narrower with the text, from its right edge: that is at the screen's when it opens.
+            var width = Width * FormulaBarTheme.OptionsWidth / _fits;
+            _fits = FormulaBarTheme.OptionsWidth;
+            Left -= width - Width;
+            Width = width;
+        }
+
         var look = FormulaBarTheme.Look;
         FormulaBarNative.PaintTitleBar(new WindowInteropHelper(this).Handle, look.IsDark,
             look.Controls is null ? null : FormulaBarTheme.Background, look.Controls is null ? null : FormulaBarTheme.WindowText);
@@ -238,7 +251,9 @@ internal sealed class OptionsWindow : Window
 
         var row = new Grid { Margin = new Thickness(0, 5, 0, 5) };
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(FormulaBarTheme.OptionsChoiceWidth) });
+        var choices = new ColumnDefinition();
+        _choices.Add(choices);
+        row.ColumnDefinitions.Add(choices);
         Grid.SetColumn(choice, 1);
         row.Children.Add(text);
         row.Children.Add(choice);

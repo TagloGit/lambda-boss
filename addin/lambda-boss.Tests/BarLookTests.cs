@@ -24,14 +24,14 @@ public class BarLookTests
         new(look, dark, text, 1, font, null, true, Colouring: extra);
 
     [Fact]
-    public void WithoutALook_EveryColourAndSizeIsAsBefore()
+    public void WithoutALook_EveryColourAndSizeIsExcelsWhite()
     {
         var before = new Dictionary<string, string>
         {
-            ["Background"] = "#FFFFFFFF", ["Foreground"] = "#FF1F1F1F", ["SpilledForeground"] = "#FF9A9A9A", ["HelpForeground"] = "#FF6A6A6A",
+            ["Background"] = "#FFFFFFFF", ["Foreground"] = "#FF1F1F1F", ["SpilledForeground"] = "#FF8E8E8E", ["HelpForeground"] = "#FF6A6A6A",
             ["ReadOnlyBorder"] = "#FFD4D4D4", ["EditingBorder"] = "#FF217346", ["LineNumbers"] = "#FFA0A0A0", ["CurrentLine"] = "#FFF2F7F4",
             ["StatusBackground"] = "#FFFDECEA", ["StatusForeground"] = "#FFA4262C", ["BracketMatch"] = "#FFC8DCF5", ["BracketLone"] = "#FFF8C4C4",
-            ["ButtonForeground"] = "#FF808080", ["ModeForeground"] = "#FF9A9A9A", ["ModeFontSize"] = "10", ["WindowText"] = SystemColors.ControlTextBrush.ToString(), ["PanelText"] = "#FF000000",
+            ["ButtonForeground"] = "#FF808080", ["ModeForeground"] = "#FF8E8E8E", ["ModeFontSize"] = "10", ["WindowText"] = SystemColors.ControlTextBrush.ToString(), ["PanelText"] = "#FF000000",
             ["PopupText"] = "#FF1F1F1F", ["FoldMarker"] = "#FF808080", ["FoldMarkerSelected"] = "#FF000000",
             ["CardBackground"] = "#FFFAFAFA", ["CardBorder"] = "#FFC8C8C8", ["CardPinned"] = "#FF217346", ["CardHeader"] = "#FF404040",
             ["CardMuted"] = "#FF707070", ["CardError"] = "#FFC00000", ["CardBoolean"] = "#FF0033B3", ["CardGridLine"] = "#FFE6E6E6",
@@ -41,11 +41,11 @@ public class BarLookTests
             ["ListLetName"] = "#FF7A3E9D", ["ListFunction"] = "#FF0033B3", ["ListName"] = "#FF007A7A", ["ListValue"] = "#FF098658",
             ["ListSheet"] = "#FFB35C00", ["ListTable"] = "#FF1E8449", ["ListBorder"] = "#FFC6C6C6", ["ListSelected"] = "#FFD5E8DC",
             ["ListDetail"] = "#FF707070", ["ListKind"] = "#FF9A9A9A", ["ListThumb"] = "#FFC8C8C8", ["TipBackground"] = "#FFFBFBF4",
-            ["Ghost"] = "#FF9A9A9A", ["Problem"] = "#FFC00000", ["ProblemBackground"] = "#FFFDE2E2", ["Evaluated"] = "#559CC3E6",
+            ["Ghost"] = "#FF8E8E8E", ["Problem"] = "#FFC00000", ["ProblemBackground"] = "#FFFDE2E2", ["Evaluated"] = "#559CC3E6",
             ["ErrorOrigin"] = "#40E83B3B", ["Squiggle"] = "#FFD00000", ["Occurrence"] = "#40F0B020", ["OccurrenceEdge"] = "#C0D09010",
             ["MapBackground"] = "#14808080", ["MapInk"] = "#90606070", ["MapView"] = "#283070D0", ["MapViewEdge"] = "#903070D0",
             ["StepperBackground"] = "#FFE8F1EC", ["StepperBorder"] = "#FF9CC3AD", ["StepperForeground"] = "#FF217346", ["StepperOff"] = "#FF999999",
-            ["RenameBorder"] = "#FF3070D0", ["SheetBorder"] = "#FF808080", ["SheetMuted"] = "#FF808080",
+            ["RenameBorder"] = "#FF3070D0", ["BoxSelection"] = "0.4", ["SheetBorder"] = "#FF808080", ["SheetMuted"] = "#FF808080",
             ["Font"] = "Consolas", ["ListFont"] = "Segoe UI",
             ["SmallFontSize"] = "11", ["MetaFontSize"] = "10.5", ["TinyFontSize"] = "10", ["ListFontSize"] = "12", ["OptionsGroupFontSize"] = "14",
             ["CardRowHeight"] = "17", ["CardCellMaxWidth"] = "140", ["NearMaxWidth"] = "560", ["SideWidth"] = "300",
@@ -53,9 +53,10 @@ public class BarLookTests
         };
         var now = BarLook.Excel.Values.ToDictionary(p => p.Key, p => Text(p.Value));
         Assert.Equal(before.OrderBy(p => p.Key), now.OrderBy(p => p.Key));
-        Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFC26A00", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
+        Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFB06000", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
         Assert.Null(BarLook.Excel.Controls);
         Assert.Equal(1, BarLook.Excel.TextScale);
+        Assert.Equal(0.55, BarLook.Excel.OldCardOpacity);
 
         static string Text(object value) => value switch
         {
@@ -97,7 +98,7 @@ public class BarLookTests
         var pairs = new List<(string Text, string On)>();
         void Each(string[] texts, params string[] backs) => pairs.AddRange(from t in texts from b in backs select (t, b));
         Each(formula, behind);
-        Each(new[] { "LineNumbers", "ModeForeground", "FoldMarker", "FoldMarkerSelected" }, "Background", "CurrentLine");
+        Each(new[] { "LineNumbers", "ModeForeground", "FoldMarkerSelected" }, "Background", "CurrentLine");
         Each(new[] { "ButtonForeground", "HelpForeground", "PopupText", "WindowText", "CardLink", "SheetMuted", "StatusForeground", "PanelText" }, "Background");
         Each(new[] { "StatusForeground", "CardLink" }, "StatusBackground");
         Each(new[] { "PanelText", "CardLink" }, "CurrentLine");
@@ -117,16 +118,24 @@ public class BarLookTests
                     faint.Add($"{name}: {what} is {BarLook.Contrast(text, on):0.00}");
             }
 
+            // And the same selected.
+            var selection = ((SolidColorBrush)look.Selection).Color;
+            void OnIt(string what, Color text, Color on)
+            {
+                Check(what, text, on);
+                Check(what + ", selected", text, BarLook.Over(selection, on));
+            }
+
             foreach (var (text, on) in pairs)
                 Check($"{text} on {on}", Of(text), Of(on));
             // A mark is see-through: over the page, the current line and a bracket's own colour.
-            var colours = formula.Select(f => (f, Of(f))).Concat(look.Brackets.Select((b, i) => ($"bracket {i + 1}", ((SolidColorBrush)b).Color))).ToList();
+            var colours = formula.Append("FoldMarker").Select(f => (f, Of(f))).Concat(look.Brackets.Select((b, i) => ($"bracket {i + 1}", ((SolidColorBrush)b).Color))).ToList();
             foreach (var (what, colour) in colours)
                 foreach (var on in behind)
                 {
-                    Check($"{what} on {on}", colour, Of(on));
+                    OnIt($"{what} on {on}", colour, Of(on));
                     foreach (var mark in new[] { "Evaluated", "ErrorOrigin", "Occurrence" })
-                        Check($"{what} on {mark} over {on}", colour, BarLook.Over(Of(mark), Of(on)));
+                        OnIt($"{what} on {mark} over {on}", colour, BarLook.Over(Of(mark), Of(on)));
                 }
 
             // The theme's own controls, where the bar puts them.
@@ -135,14 +144,71 @@ public class BarLookTests
             Check("chosen preset", Theme(ThemeKeys.OnAccent), Theme(ThemeKeys.Accent));
             Check("table text on the step", Of("PanelText"), Theme(ThemeKeys.Selection));
             Check("table text under the pointer", Of("PanelText"), Theme(ThemeKeys.Hover));
+            Check("a menu item that is off", Of("CardMuted"), Theme(ThemeKeys.Surface));
+            Check("menu keys", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Surface));
+            // WPF draws a text box's selection over its text.
+            var chosen = Theme(ThemeKeys.FocusBorder);
+            chosen.A = (byte)(255 * (double)look.Values["BoxSelection"]);
+            Check("text selected in a box", BarLook.Over(chosen, Theme(ThemeKeys.Text)), BarLook.Over(chosen, Theme(ThemeKeys.Field)));
+            Assert.Equal(1, look.OldCardOpacity);
             Check("menu keys on the chosen row", Theme(ThemeKeys.Muted), Theme(ThemeKeys.Selection));
         }
 
-        Assert.Empty(faint);
+        Assert.True(faint.Count == 0, string.Join("\n", faint.Take(40)));
     }
 
     [Fact]
     public void AChoiceReadsAsItsLabel() => Assert.Equal("Excel's white", new BarChoice("excel", "Excel's white").ToString());
+
+    [Fact]
+    public void WithoutALook_SelectedTextCanBeRead_AndTheSelectionSeen()
+    {
+        var look = BarLook.Excel;
+        Color Of(string key) => ((SolidColorBrush)look.Values[key]).Color;
+        var selection = ((SolidColorBrush)look.Selection).Color;
+        Assert.Equal(255, selection.A);
+        foreach (var name in new[] { "Foreground", "Function", "Reference", "DefinedName", "LetName", "String", "Number", "Error" })
+            Assert.True(BarLook.Contrast(Of(name), selection) >= BarLook.LeastContrast, $"{name}: {BarLook.Contrast(Of(name), selection):0.00}");
+        foreach (var on in new[] { Colors.White, selection })
+        {
+            foreach (var bracket in look.Brackets.Select(b => ((SolidColorBrush)b).Color))
+                Assert.True(BarLook.Contrast(bracket, on) >= BarLook.LeastContrast, $"{bracket} on {on}: {BarLook.Contrast(bracket, on):0.00}");
+            // Grey on purpose, and clearly paler than the formula.
+            foreach (var name in new[] { "SpilledForeground", "Ghost" })
+                Assert.InRange(BarLook.Contrast(Of(name), on), 3, 4);
+        }
+
+        var edge = ((SolidColorBrush)look.SelectionEdge.Brush).Color;
+        var plain = new[] { "Background", "CurrentLine", "BracketMatch", "BracketLone", "ProblemBackground" }.Select(Of).ToList();
+        foreach (var on in plain.Concat(from m in new[] { "Evaluated", "ErrorOrigin", "Occurrence" } from p in plain select BarLook.Over(Of(m), p)).Append(selection))
+            Assert.True(BarLook.Contrast(edge, on) >= 3, $"edge on {on}: {BarLook.Contrast(edge, on):0.00}");
+    }
+
+    /// <summary>The editor's own style turns selected text that has no colour of its own white.</summary>
+    [Fact]
+    public void SelectedText_KeepsItsColour() => OnWindowThread(() =>
+    {
+        var editor = new ICSharpCode.AvalonEdit.TextEditor { Text = "=a,b" };
+        var window = new Window { Content = editor, Width = 300, Height = 100, ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None };
+        try
+        {
+            FormulaBarOverlay.DressSelection(editor);
+            window.Show();
+            window.UpdateLayout();
+            Assert.Null(editor.TextArea.SelectionForeground);
+            Assert.Same(BarLook.Excel.Selection, editor.TextArea.SelectionBrush);
+            Color Comma() => ((SolidColorBrush)editor.TextArea.TextView.GetOrConstructVisualLine(editor.Document.Lines[0]).Elements
+                .First(e => e.RelativeTextOffset + e.DocumentLength > 2).TextRunProperties.ForegroundBrush).Color;
+            var before = Comma();
+            editor.SelectAll();
+            editor.TextArea.TextView.Redraw();
+            Assert.Equal(before, Comma());
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
 
     [Fact]
     public void TextSizeAndFontFollowTheLook()
