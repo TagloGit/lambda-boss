@@ -1057,7 +1057,7 @@ internal static partial class FormulaBarCommand
         return new CommitEnd.Written(window, stays ? request with { Finish = FinishKey.None } : request, () =>
         {
             if (tell && writes)
-                Post(o => o.SetPassingStatus("Entered directly: Excel's earlier undo steps are gone"));
+                Post(o => o.SetPassingStatus("Entered directly: Excel's earlier undo steps are gone."));
             if (undo is not null)
                 DirectUndo.Add(undo); // last: any change after it would clear it
             else if (writes)

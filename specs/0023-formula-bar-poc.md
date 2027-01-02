@@ -344,7 +344,7 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
 - **A message to act on** ("Save again", "close it again"; `Notice`) stays until the next key or click in
-  Excel, 10 s at most; what comes in its first second doesn't count. On a cell where the bar is hidden it shows
+  Excel, 10 s at most, counted while Excel is in front; what comes in its first second doesn't count. On a cell where the bar is hidden it shows
   in a strip under Excel's own bar (`NoticeStrip`), which takes no clicks and no keys.
 - **A save in Excel with a formula open** (`SaveHold`, in `BeforeSave`): a commit can't finish inside the
   event, so the save is called off once, the formula entered, and the user asked to save again. We don't repeat
