@@ -77,7 +77,7 @@ internal sealed class FormulaBarTextCommands
     private string? _formattedFrom;
     private string? _formatted;
 
-    private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results, Func<Assist.AssistCatalog> catalog)
+    private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results, Assist.FormulaBarAssist assist)
     {
         _overlay = overlay;
         _results = results;
@@ -92,7 +92,8 @@ internal sealed class FormulaBarTextCommands
         overlay.SidePanel.Children.Add(_minimap);
 
         _occurrences = new OccurrenceEditing(_editor, overlay.SetStatus);
-        _ = new TextKeys(overlay, catalog, () => _occurrences.IsActive);
+        _ = new TextKeys(overlay, () => assist.Catalog, () => _occurrences.IsActive, () => results?.ClosingBracketTyped());
+        assist.AcceptLinked = _occurrences.Accept;
 
         _foldTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _foldTimer.Tick += (_, _) => UpdateFoldings();
@@ -121,7 +122,7 @@ internal sealed class FormulaBarTextCommands
 
     /// <summary>Adds the text features to the overlay. Window thread.</summary>
     public static FormulaBarTextCommands Attach(FormulaBarOverlay overlay, FormulaBarResults? results,
-        Func<Assist.AssistCatalog> catalog) => new(overlay, results, catalog);
+        Assist.FormulaBarAssist assist) => new(overlay, results, assist);
 
     // ------------------------------------------------------------ the overlay's events
 

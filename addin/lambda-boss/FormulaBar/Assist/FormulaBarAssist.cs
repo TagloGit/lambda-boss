@@ -175,6 +175,12 @@ internal sealed class FormulaBarAssist
     /// <summary>The names and signatures of the workbook being edited.</summary>
     public AssistCatalog Catalog => _catalog;
 
+    /// <summary>
+    ///     Accepts at every occurrence Ctrl+D is editing: given the edit for the word so many characters
+    ///     further on, true when it did. Null or false: only the word at the caret.
+    /// </summary>
+    public Func<Func<int, CompletionEdit>, bool>? AcceptLinked { get; set; }
+
     private static AssistCatalog NewCatalog(AssistNames names) =>
         new(names, LambdaHints.Catalog.TryGetDoc, () => LambdaHints.Catalog.Names());
 
@@ -347,25 +353,33 @@ internal sealed class FormulaBarAssist
             return;
         CloseList();
         var text = _editor.Text;
-        var edit = CompletionSource.Accept(text, _editor.CaretOffset, spot, item, FormulaBarOptions.IsOn(FormulaBarOptions.AutoBrackets));
-        var document = _editor.Document;
-        document.BeginUpdate();
-        try
+        var caret = _editor.CaretOffset;
+        var brackets = FormulaBarOptions.IsOn(FormulaBarOptions.AutoBrackets);
+        // The same word further on by `by` characters (Ctrl+D: each occurrence gets its own brackets).
+        CompletionEdit At(int by) => CompletionSource.Accept(text, caret + by,
+            spot with { Start = spot.Start + by, WordEnd = spot.WordEnd + by }, item, brackets);
+        var edit = At(0);
+        if (AcceptLinked?.Invoke(At) != true)
         {
-            if (document.GetText(edit.Start, edit.Length) != edit.Insert)
-                document.Replace(edit.Start, edit.Length, edit.Insert);
-            _editor.CaretOffset = Math.Min(document.TextLength, edit.Caret);
-        }
-        finally
-        {
-            document.EndUpdate();
+            var document = _editor.Document;
+            document.BeginUpdate();
+            try
+            {
+                if (document.GetText(edit.Start, edit.Length) != edit.Insert)
+                    document.Replace(edit.Start, edit.Length, edit.Insert);
+                _editor.CaretOffset = Math.Min(document.TextLength, edit.Caret);
+            }
+            finally
+            {
+                document.EndUpdate();
+            }
         }
 
         _editor.TextArea.Caret.BringCaretToView();
         // What comes next may have a list of its own (a function's first argument, a column after @),
         // but the word just put in doesn't need one.
-        _closedAt = (edit.Start, 1);
-        _afterBracket = spot.Kind == SpotKind.TablePart && edit.Insert.EndsWith("]", StringComparison.Ordinal) ? _editor.CaretOffset : -1;
+        _closedAt = (_editor.CaretOffset - (edit.Caret - edit.Start), 1);
+        _afterBracket = edit.ClosesTable ? _editor.CaretOffset : -1;
         _typed = true;
         SchedulePass();
     }
@@ -602,7 +616,7 @@ internal sealed class FormulaBarAssist
                 e.Handled = true;
                 break;
             case Key.Enter:
-                if (FormulaBarOptions.Is(FormulaBarOptions.Accept, "tab-enter") && CompletionSource.EnterAccepts(spot, item, _moved))
+                if (FormulaBarOptions.Is(FormulaBarOptions.Accept, "tab-enter") && CompletionSource.EnterAccepts(spot, _list.Items, item, _moved))
                 {
                     Accept(item);
                     e.Handled = true;

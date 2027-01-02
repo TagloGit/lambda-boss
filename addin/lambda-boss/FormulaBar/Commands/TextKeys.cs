@@ -25,13 +25,16 @@ internal sealed class TextKeys
     private readonly TextEditor _editor;
     private readonly Func<AssistCatalog> _catalog;
     private readonly Func<bool> _occurrencesActive;
+    private readonly Action _closingTyped;
 
-    public TextKeys(FormulaBarOverlay overlay, Func<AssistCatalog> catalog, Func<bool> occurrencesActive)
+    public TextKeys(FormulaBarOverlay overlay, Func<AssistCatalog> catalog, Func<bool> occurrencesActive,
+        Action closingTyped)
     {
         _overlay = overlay;
         _editor = overlay.Editor;
         _catalog = catalog;
         _occurrencesActive = occurrencesActive;
+        _closingTyped = closingTyped;
         // Excel copies nothing without a selection; AvalonEdit would take the whole line.
         _editor.Options.CutCopyWholeLine = false;
         _editor.Options.EnableRectangularSelection = false;
@@ -136,9 +139,12 @@ internal sealed class TextKeys
                 return;
             if (edit.Length == 1 && edit.Insert == e.Text)
             {
-                // Stepping over: typed in place of the one that's there, so everything that follows a
-                // typed bracket still happens.
-                _editor.Select(edit.Start, 1);
+                // Stepping over changes nothing, so there's nothing to undo; what follows a typed )
+                // still happens.
+                e.Handled = true;
+                _editor.Select(edit.Caret, 0);
+                if (e.Text == ")")
+                    _closingTyped();
                 return;
             }
 

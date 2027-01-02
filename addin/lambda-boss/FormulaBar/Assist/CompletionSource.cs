@@ -48,9 +48,10 @@ internal sealed record CompletionItem(string Text, CompletionKind Kind, string A
 
 /// <summary>
 ///     Accepting a completion: replace <see cref="Length"/> characters at <see cref="Start"/> with
-///     <see cref="Insert"/> and put the caret at <see cref="Caret"/>.
+///     <see cref="Insert"/> and put the caret at <see cref="Caret"/>. <see cref="ClosesTable"/>: it wrote
+///     the table's own <c>]</c>, just before the caret.
 /// </summary>
-internal readonly record struct CompletionEdit(int Start, int Length, string Insert, int Caret);
+internal readonly record struct CompletionEdit(int Start, int Length, string Insert, int Caret, bool ClosesTable = false);
 
 /// <summary>The autocomplete list (#24): what it offers, in what order, and what accepting does. Pure.</summary>
 internal sealed class CompletionSource
@@ -127,8 +128,8 @@ internal sealed class CompletionSource
                 var tier = Tier(item.Text, typed, spot.MaybeNewName || spot.LooksLikeCell);
                 if (tier < 0 || !seen.Add(item.Text))
                     continue;
-                // One letter is the start of a LET name sooner than all of T( or N(.
-                var exact = (typed.Length > 1 || group < 2) && string.Equals(item.Text, typed, StringComparison.OrdinalIgnoreCase);
+                // One letter is the start of a word sooner than all of T( or N(, unless it's a name of the user's.
+                var exact = (typed.Length > 1 || IsOwnWord(item)) && string.Equals(item.Text, typed, StringComparison.OrdinalIgnoreCase);
                 ranked.Add((item, tier, exact ? -1 : group, group < 2 ? 0 : Score(item, scan, typed), ranked.Count));
             }
         }
@@ -147,7 +148,10 @@ internal sealed class CompletionSource
     private int Score(CompletionItem item, FormulaScan scan, string typed)
     {
         var score = 0;
-        if (scan.WordCounts.TryGetValue(item.Text, out var here))
+        scan.WordCounts.TryGetValue(item.Text, out var here);
+        if (string.Equals(item.Text, typed, StringComparison.OrdinalIgnoreCase))
+            here--; // the word being typed isn't a use of it
+        if (here > 0)
             score += 40 + Math.Min(here, 5);
         if (_catalog.Workbook.Usage.TryGetValue(item.Text, out var n) && n > 0)
             score += 20 + Math.Min(n, 10);
@@ -322,7 +326,7 @@ internal sealed class CompletionSource
         if (spot.Typed.Length == 0)
             return spot.Values is not null;
         return !spot.MaybeNewName || spot.Typed.Length >= MaybeNewNameLetters
-                                  || items[0].Kind is CompletionKind.LetName or CompletionKind.LambdaParameter;
+                                  || items.Any(i => i.Kind is CompletionKind.LetName or CompletionKind.LambdaParameter);
     }
 
     /// <summary>The only item is what's typed already.</summary>
@@ -333,17 +337,23 @@ internal sealed class CompletionSource
     public static bool IsFinished(CompletionSpot spot, CompletionItem item) =>
         !item.InsertsCall && string.Equals(item.Insert ?? item.Text, spot.Typed, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A name of the user's, a fixed value or a table part: it means something as it stands, without a bracket.</summary>
+    private static bool IsOwnWord(CompletionItem item) =>
+        !item.InsertsCall || item.Kind is CompletionKind.LetName or CompletionKind.LambdaParameter or CompletionKind.WorkbookLambda;
+
     /// <summary>
-    ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the item
-    ///     was picked with the arrows, or the word typed is the unfinished start of it. A name typed in
-    ///     full, or a cell reference, never costs a second Enter.
+    ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the word
+    ///     typed is the unfinished start of the item, or the item was picked with the arrows. A word that
+    ///     means something already (a name, a table, a cell reference) is never changed, whatever's
+    ///     selected: Tab does that.
     /// </summary>
-    public static bool EnterAccepts(CompletionSpot spot, CompletionItem selected, bool moved)
+    public static bool EnterAccepts(CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
     {
         var typed = spot.Typed;
-        if (string.Equals(typed, selected.Text, StringComparison.OrdinalIgnoreCase))
+        bool IsTyped(CompletionItem i) => string.Equals(i.Text, typed, StringComparison.OrdinalIgnoreCase);
+        if (IsTyped(selected) || spot.LooksLikeCell || items.Any(i => IsOwnWord(i) && IsTyped(i)))
             return false;
-        return moved || (typed.Length > 0 && !spot.LooksLikeCell && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+        return moved || (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -373,15 +383,14 @@ internal sealed class CompletionSource
                     end = rest;
                 // Inside two brackets a typed ] could mean either, so it's left to the user, as in Excel.
                 var close = autoBrackets && !closed && insert != "@" && spot.Depth == 1 ? "]" : "";
-                return new CompletionEdit(start, end - start, insert + close, start + insert.Length + close.Length);
+                return new CompletionEdit(start, end - start, insert + close, start + insert.Length + close.Length, close.Length > 0);
             }
         }
 
-        while (end < text.Length && FormulaScan.IsNameChar(text[end]))
-            end++;
+        end = Math.Max(end, spot.WordEnd);
         if (item.Kind == CompletionKind.Sheet && end < text.Length && text[end] == '!')
             end++;
-        if (!item.InsertsCall)
+        if (!item.InsertsCall || (spot.TakesFunction && item.Text != "LAMBDA"))
             return new CompletionEdit(start, end - start, insert, start + insert.Length);
         if (end < text.Length && text[end] == '(')
             return new CompletionEdit(start, end - start, insert, start + insert.Length + 1);

@@ -28,7 +28,7 @@ internal sealed class CompletionPopup
 
     public CompletionItem? Selected => _rows.Selected;
 
-    public int Count => _rows.Items.Count;
+    public IReadOnlyList<CompletionItem> Items => _rows.Items;
 
     /// <summary>An item was clicked.</summary>
     public event Action<CompletionItem>? Clicked;

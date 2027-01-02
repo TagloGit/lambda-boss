@@ -131,6 +131,32 @@ internal static class TokenOccurrences
 internal static class LinkedEdit
 {
     /// <summary>
+    ///     An edit of its own in each span (accepting from the list: <c>(</c> may follow one and not the
+    ///     next), in the spans' order. The spans after all of them, and the caret, which
+    ///     <paramref name="primary" />'s edit sets. Null when an edit starts outside its span.
+    /// </summary>
+    public static (IReadOnlyList<TextSpan> Spans, int Caret)? Each(IReadOnlyList<TextSpan> spans,
+        IReadOnlyList<Assist.CompletionEdit> edits, int primary)
+    {
+        var result = new TextSpan[spans.Count];
+        var caret = 0;
+        var shift = 0;
+        foreach (var i in Enumerable.Range(0, spans.Count).OrderBy(i => spans[i].Start))
+        {
+            var (s, e) = (spans[i], edits[i]);
+            if (e.Start < s.Start || e.Start > s.End)
+                return null;
+            var rest = Math.Max(0, s.End - (e.Start + e.Length));
+            result[i] = new TextSpan(s.Start + shift, e.Start - s.Start + e.Insert.Length + rest);
+            if (i == primary)
+                caret = e.Caret + shift;
+            shift += e.Insert.Length - e.Length;
+        }
+
+        return (result, caret);
+    }
+
+    /// <summary>
     ///     Replaces <paramref name="removeLength" /> characters at <paramref name="offsetInSpan" /> of
     ///     each span with <paramref name="insert" />. Spans are disjoint; the result's spans are in the
     ///     same order, resized. Null when the edit doesn't fit inside every span.

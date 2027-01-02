@@ -1,4 +1,5 @@
 using LambdaBoss.FormulaBar.Assist;
+using LambdaBoss.FormulaBar.Commands;
 using LambdaBoss.FormulaBar.Text;
 using Xunit;
 
@@ -169,14 +170,103 @@ public class FormulaBarTypingTests
         Assert.Equal("=Sales[Amount|", Accepted("=Sales[Am|", "Amount", brackets: false));
     }
 
-    [Fact]
-    public void Enter_NeverHoldsUpAFinishedWord()
+    private static bool Enter(string marked, string selected, bool moved = false, AssistCatalog? catalog = null)
     {
-        CompletionItem Item(string marked, string name) => Items(marked).First(i => i.Text == name);
-        Assert.False(CompletionSource.EnterAccepts(Spot("=LET(total, 5, total|")!, Item("=LET(total, 5, total|", "total"), moved: false));
-        Assert.True(CompletionSource.EnterAccepts(Spot("=ROU|")!, Item("=ROU|", "ROUND"), moved: false));
-        Assert.False(CompletionSource.EnterAccepts(Spot("=XLOOKUP(a,b,c,,|")!, Items("=XLOOKUP(a,b,c,,|")[0], moved: false));
-        Assert.True(CompletionSource.EnterAccepts(Spot("=XLOOKUP(a,b,c,,|")!, Items("=XLOOKUP(a,b,c,,|")[1], moved: true));
+        var items = Items(marked, catalog);
+        return CompletionSource.EnterAccepts(Spot(marked, catalog)!, items, items.First(i => i.Text == selected), moved);
+    }
+
+    private static AssistCatalog WithName(string name)
+    {
+        var names = AssistNames.From(new[] { (name, "=Sheet1!$A$1"), (name + "f", "=LAMBDA(a, a)") }, new[] { name + "t" });
+        names.Usage = new Dictionary<string, int> { ["XLOOKUP"] = 50 };
+        return new AssistCatalog(names);
+    }
+
+    [Fact]
+    public void Enter_FinishesAHalfTypedWord_ButNotAFullOne()
+    {
+        Assert.True(Enter("=ROU|", "ROUND"));
+        Assert.False(Enter("=LET(total, 5, total|", "total"));
+        Assert.False(Enter("=XLOOKUP(a,b,c,,|", "0"));
+        Assert.True(Enter("=XLOOKUP(a,b,c,,|", "-1", moved: true));
+    }
+
+    [Theory] // whatever is selected, also picked with the arrows
+    [InlineData("=XLOOKUP(a,b,c)*x|", "XLOOKUP")]
+    [InlineData("=SUM(xt|", "xt")]
+    [InlineData("=LET(x1y, 5, t, 2, t|", "TEXT")]
+    [InlineData("=LET(a1, 5, a12, 2, a1|", "a12")]
+    [InlineData("=MAP(A1:A3, xf|", "xf")]
+    public void Enter_NeverChangesAWordThatMeansSomething(string marked, string selected)
+    {
+        Assert.False(Enter(marked, selected, moved: false, WithName("x")));
+        Assert.False(Enter(marked, selected, moved: true, WithName("x")));
+    }
+
+    [Fact]
+    public void List_OneLetterNameOfYourOwnComesFirst() =>
+        Assert.Equal("x", Items("=XLOOKUP(a,b,c)*x|", WithName("x"))[0].Text);
+
+    [Fact]
+    public void List_TheWordBeingTypedIsntAUseOfIt()
+    {
+        Assert.NotEqual("T", Items("=T|")[0].Text);
+        Assert.NotEqual("N", Items("=N|")[0].Text);
+    }
+
+    [Theory] // a typed ] is taken as done only when accepting wrote the table's own
+    [InlineData("=Sales[@Un|", "Unit price", false, false)]
+    [InlineData("=Sales[Cost|", "Cost #1", false, false)]
+    [InlineData("=Sales[[#Headers],Am|", "Amount", false, false)]
+    [InlineData("=Sales[[#Headers],[Am|", "Amount", true, false)]
+    [InlineData("=Sales[Am|]", "Amount", true, false)]
+    [InlineData("=Sales[@Un|", "Unit price", true, true)]
+    [InlineData("=Sales[Am|", "Amount", true, true)]
+    public void Accept_SaysWhetherItClosedTheTable(string marked, string item, bool brackets, bool closes)
+    {
+        var (text, caret) = At(marked);
+        Assert.Equal(closes, CompletionSource.Accept(text, caret, Spot(marked)!, Items(marked).First(i => i.Text == item), brackets).ClosesTable);
+    }
+
+    [Theory]
+    [InlineData("=A1:A9.UNI|.SORT", "UNIQUE", "=A1:A9.UNIQUE(|.SORT")]
+    [InlineData("=CEILING.M|ATH(1)", "CEILING.MATH", "=CEILING.MATH(|1)")]
+    [InlineData("=BYROW(r,LEN|", "LEN", "=BYROW(r,LEN|")]
+    [InlineData("=BYROW(r,LAM|", "LAMBDA", "=BYROW(r,LAMBDA(|)")]
+    [InlineData("=REDUCE(0,r,SU|)", "SUM", "=REDUCE(0,r,SUM|)")]
+    public void Accept_LeavesTheNextLinkAndAFunctionGivenByName(string marked, string item, string expected)
+    {
+        Assert.Equal(expected, Accepted(marked, item));
+    }
+
+    [Fact]
+    public void Accept_DuringCtrlD_ChangesEveryOccurrence()
+    {
+        // Ctrl+D on qty three times, then "tot" typed: the caret is in the last.
+        const string text = "=LET(total,1,tot*2+tot+tot)";
+        var spans = new[] { 13, 19, 23 }.Select(s => new TextSpan(s, 3)).ToList();
+        Assert.Equal("=LET(total,1,total*2+total+total|)", Linked(text, spans, 2, "total"));
+        Assert.Equal("=LET(total,1,total|*2+total+total)", Linked(text, spans, 0, "total"));
+    }
+
+    [Fact]
+    public void Accept_DuringCtrlD_EachGetsTheBracketItNeeds() =>
+        Assert.Equal("=ROUND(1,2)+ROUND(|)", Linked("=ROU(1,2)+ROU", new[] { new TextSpan(1, 3), new TextSpan(10, 3) }, 1, "ROUND"));
+
+    private static string Linked(string text, IReadOnlyList<TextSpan> spans, int primary, string item)
+    {
+        var caret = spans[primary].End;
+        var marked = text.Insert(caret, "|");
+        var spot = Spot(marked)!;
+        var chosen = Items(marked).First(i => i.Text == item);
+        var edits = spans.Select(s => s.Start - spans[primary].Start).Select(by => CompletionSource.Accept(text, caret + by,
+            spot with { Start = spot.Start + by, WordEnd = spot.WordEnd + by }, chosen, true)).ToList();
+        var result = LinkedEdit.Each(spans, edits, primary)!.Value;
+        foreach (var e in edits.OrderByDescending(e => e.Start))
+            text = text.Substring(0, e.Start) + e.Insert + text.Substring(e.Start + e.Length);
+        Assert.All(result.Spans, s => Assert.StartsWith(item, text.Substring(s.Start, s.Length)));
+        return text.Insert(result.Caret, "|");
     }
 
     // ------------------------------------------------------------ the argument tip
@@ -232,6 +322,8 @@ public class FormulaBarTypingTests
     [InlineData("=SUM((A1|)", ")", "=SUM((A1)|)")] // one short: typed, not stepped over
     [InlineData("=IF(A1=|)", "\"", "=IF(A1=\"|\")")]
     [InlineData("=\"a|", "(", "=\"a(|")]
+    [InlineData("=\"[0-9|]\"", "]", "=\"[0-9]|]\"")]
+    [InlineData("=Sales[Amount|]", "]", "=Sales[Amount]|")]
     [InlineData("note |", "(", "note (|")]
     public void Brackets_Typed(string marked, string keys, string expected) => Assert.Equal(expected, Typed(marked, keys));
 

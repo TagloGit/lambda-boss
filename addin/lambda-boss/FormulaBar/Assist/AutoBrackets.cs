@@ -40,7 +40,8 @@ internal static class AutoBrackets
                 // Over the one that's there, when another would be one too many.
                 return next == ')' && !scan.IsInLiteral(at) && scan.IsBalanced ? Over(at, c) : null;
             case ']':
-                return next == ']' && scan.OpenLiteral is null ? Over(at, c) : null;
+                // Over a table's own, not one inside a string.
+                return next == ']' && scan.LiteralAt(at) is { Open: false } table && text[table.Start] == '[' ? Over(at, c) : null;
             default:
                 if (scan.LiteralAt(at) is { } literal)
                     return text[literal.Start] == '"' && next == '"' && !literal.Open && !IsDoubled(text, at) ? Over(at, c) : null;

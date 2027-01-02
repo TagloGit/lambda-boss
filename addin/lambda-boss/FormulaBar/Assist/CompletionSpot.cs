@@ -33,13 +33,19 @@ internal sealed record CompletionSpot(SpotKind Kind, int Start, string Typed)
     /// <summary>The caret is inside a word, not at its end.</summary>
     public bool InsideWord { get; init; }
 
+    /// <summary>
+    ///     Where the word ends after the caret; accepting replaces up to there. It stops at a dot
+    ///     (<c>A1:A9.UNI|.SORT</c>: the next link stays) unless the whole dotted word is a name's.
+    /// </summary>
+    public int WordEnd { get; init; }
+
     /// <summary>A finished cell reference (A1, AB12): only the formula's own names may follow it.</summary>
     public bool LooksLikeCell { get; init; }
 
     /// <summary>The fixed values of the argument being typed, if it has them.</summary>
     public IReadOnlyList<ArgumentValue>? Values { get; init; }
 
-    /// <summary>The argument takes a function by name (GROUPBY's function): no bracket after one.</summary>
+    /// <summary>The argument takes a function by name (GROUPBY's function, BYROW's lambda): no bracket after one.</summary>
     public bool TakesFunction { get; init; }
 
     /// <summary>The table whose brackets these are; empty for the table the edited cell is in.</summary>
@@ -89,7 +95,7 @@ internal static class CompletionSpots
             if (scan.SignatureOf(call, catalog) is { Source: SignatureSource.Native } sig && sig.ParameterAt(index) is { } parameter)
             {
                 values = ArgumentValues.For(sig.Name, parameter.Name);
-                takesFunction = values is not null && parameter.Name is "function" or "lambda";
+                takesFunction = parameter.Name is "function" or "lambda";
             }
 
             if (values is not null && IsNumberStart(typedArgument) && IsBlankTo(text, caret, call.Arguments[index].End))
@@ -115,8 +121,18 @@ internal static class CompletionSpots
         if (start == wholeStart && !CanStartName(text, start, run))
             return null;
 
+        var wordEnd = caret;
+        while (wordEnd < text.Length && FormulaScan.IsNameChar(text[wordEnd]) && text[wordEnd] != '.')
+            wordEnd++;
+        var dottedEnd = wordEnd;
+        while (dottedEnd < text.Length && FormulaScan.IsNameChar(text[dottedEnd]))
+            dottedEnd++;
+        if (dottedEnd > wordEnd && isKnownPrefix(text.Substring(start, dottedEnd - start)))
+            wordEnd = dottedEnd;
+
         var spot = new CompletionSpot(SpotKind.Name, start, run)
         {
+            WordEnd = wordEnd,
             InsideWord = caret < text.Length && FormulaScan.IsNameChar(text[caret]),
             LooksLikeCell = start == wholeStart && IsCell(run),
             Values = typedArgument == run ? values : null,
