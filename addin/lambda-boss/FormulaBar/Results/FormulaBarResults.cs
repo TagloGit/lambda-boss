@@ -55,6 +55,7 @@ internal sealed class FormulaBarResults
     private readonly DispatcherTimer _autoTimer;
     private readonly DispatcherTimer _caretTimer;
     private readonly DispatcherTimer _pinTimer;
+    private readonly DispatcherTimer _workingTimer;
     private readonly Dictionary<SourceCell, List<Pin>> _pins = new();
 
     private ResultWindow? _window;
@@ -72,6 +73,7 @@ internal sealed class FormulaBarResults
     // F9's ladder, for one state of the editor.
     private TargetLadder? _ladder;
     private EditorAt? _ladderAt;
+    private readonly ResultClosing _closing = new();
     // What F9 does while the card shown asks about the undo list; null when it doesn't.
     private Action? _yes;
     private bool _askedByStep;
@@ -94,14 +96,15 @@ internal sealed class FormulaBarResults
         _host.Children.Add(_errorBar);
         _line = new TextBlock
         {
-            FontFamily = FormulaBarTheme.Font,
-            FontSize = FormulaBarTheme.SmallFontSize,
-            Foreground = FormulaBarTheme.CardHeader,
-            Background = FormulaBarTheme.CardBackground,
             Padding = new Thickness(6, 1, 6, 1),
             TextTrimming = TextTrimming.CharacterEllipsis,
             Visibility = Visibility.Collapsed
         };
+        _line.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+            .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardHeader))
+            .Paint(TextBlock.BackgroundProperty, nameof(FormulaBarTheme.CardBackground));
+        FormulaBarTheme.Attach(_host, controls: true, changed: PlaceWindow);
         System.Windows.Automation.AutomationProperties.SetAutomationId(_line, "ResultLine");
         _line.MouseLeftButtonUp += (_, _) =>
         {
@@ -117,13 +120,17 @@ internal sealed class FormulaBarResults
         _caretTimer.Tick += (_, _) => EvaluateAtCaret();
         _pinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _pinTimer.Tick += (_, _) => RefreshPins();
+        _workingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _workingTimer.Tick += (_, _) => SayWorking();
 
         editor.PreviewMouseLeftButtonDown += OnMouseDown;
         editor.TextArea.PreviewKeyDown += OnKeyDown;
         editor.TextArea.TextEntered += OnTextEntered;
         editor.TextArea.Caret.PositionChanged += (_, _) => OnCaretMoved();
         editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => FollowOverlay();
+        editor.TextArea.SelectionChanged += (_, _) => NoteMove();
         editor.TextChanged += (_, _) => OnTextChanged();
+        overlay.EscapeFirst = CloseByEscape;
         overlay.SourceChanged += (_, _) => OnSourceChanged();
         overlay.EditStarted += (_, _) =>
         {
@@ -173,10 +180,12 @@ internal sealed class FormulaBarResults
         _autoTimer.Stop();
         _caretTimer.Stop();
         _pinTimer.Stop();
+        _workingTimer.Stop();
         CancelErrorSearch();
         _generation++;
         _pinRun++;
         StepFor = null;
+        _overlay.EscapeFirst = null;
         CloseWindow();
     }
 
@@ -186,11 +195,14 @@ internal sealed class FormulaBarResults
     /// <summary>
     ///     Shows the value of <c>[start, end)</c> of <paramref name="formula" />, a text other than the
     ///     editor's (a chain link's nested form, #25), evaluated in that text's LET scope. Asked for
-    ///     again in the same place, it widens as F9 does.
+    ///     again in the same place, it widens as F9 does. <paramref name="byKey" />: F9 asked, not a click.
     /// </summary>
-    public void EvaluateIn(string formula, int start, int end)
+    public void EvaluateIn(string formula, int start, int end, bool byKey)
     {
+        StopAutoTimer();
         var at = Now();
+        if (byKey)
+            _closing.Asked(at);
         if (_ladder is { } shown && _ladderAt == at && shown.Target.Formula == formula)
             _ladder = shown.Wider();
         else
@@ -225,6 +237,7 @@ internal sealed class FormulaBarResults
     {
         var yes = _yes;
         _yes = null;
+        _closing.Asked(Now());
         yes?.Invoke();
     }
 
@@ -249,9 +262,6 @@ internal sealed class FormulaBarResults
     }
 
     // ------------------------------------------------------------ gestures
-
-    /// <summary>What the editor held when a key was pressed: the same key again means "again" only then.</summary>
-    private sealed record EditorAt(string Text, int SelectionStart, int SelectionLength, int Caret, SourceCell? Source);
 
     private EditorAt Now() => new(_overlay.Text, _overlay.SelectionStart, _overlay.SelectionLength, _overlay.CaretOffset, _overlay.Source);
 
@@ -289,6 +299,8 @@ internal sealed class FormulaBarResults
             if (!e.IsRepeat) // held down, it would start a search per repeat
                 FindErrorOrigin();
         }
+        else if (key == Key.Z && mods == ModifierKeys.Control && _overlay.IsEditing && CloseByUndo(e.IsRepeat))
+            e.Handled = true;
         else if (_place == "near" && _current is not null && !IsModifier(key)
                  && !(mods == ModifierKeys.Alt && key is (Key.Left or Key.Right or Key.Home or Key.End)))
             ClearUnpinned(); // the small card goes at the next key
@@ -297,9 +309,71 @@ internal sealed class FormulaBarResults
     private static bool IsModifier(Key key) => key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
         or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.CapsLock;
 
+    /// <summary>A result that was asked for is shown, or on its way.</summary>
+    public bool IsOpen => _current is { Auto: false } || AwaitsAsked;
+
+    /// <summary>Ctrl+Z straight after F9 only closes the result; false: undo as usual.</summary>
+    public bool CloseByUndo(bool repeat)
+    {
+        var closes = _closing.OnUndo(IsOpen, repeat);
+        if (closes && !repeat)
+            CloseCurrent();
+        return closes;
+    }
+
+    /// <summary>Esc closes the result before it ends the edit.</summary>
+    private bool CloseByEscape(bool repeat)
+    {
+        var closes = _closing.OnEscape(IsOpen, repeat);
+        if (closes && !repeat)
+            CloseCurrent();
+        return closes;
+    }
+
+    /// <summary>The result shown goes, and one on its way is dropped. Pins and the side list's older ones stay.</summary>
+    private void CloseCurrent()
+    {
+        CancelErrorSearch();
+        _generation++;
+        _askedGeneration = -1;
+        _ladder = null;
+        EndWorking();
+        if (_current is { } shown)
+            RemoveCard(shown.Card);
+    }
+
+    private const string Working = "Working out the value…";
+
+    /// <summary>The value asked for takes a while: says so, unless another message is there.</summary>
+    private void SayWorking()
+    {
+        _workingTimer.Stop();
+        if (!AwaitsAsked || (_overlay.Status.Length > 0 && !_saidPaused))
+            return;
+        _saidPaused = false;
+        _overlay.SetStatus(_overlay.IsEditing ? Working + " Esc drops it." : Working);
+    }
+
+    private void EndWorking()
+    {
+        if (AwaitsAsked)
+            return;
+        _workingTimer.Stop();
+        if (_overlay.Status.StartsWith(Working, StringComparison.Ordinal))
+            _overlay.SetStatus(null);
+    }
+
+    private void NoteMove()
+    {
+        if (_closing.IsWatching)
+            _closing.Moved(Now());
+    }
+
     private void OnF9(ModifierKeys mods)
     {
+        StopAutoTimer();
         var at = Now();
+        _closing.Asked(at);
         var replace = mods != ModifierKeys.Shift && F9Replaces != (mods == ModifierKeys.Alt) && _overlay.IsEditing;
         var known = !replace && _ladder is not null && _ladderAt == at && _current is not null;
         if (known)
@@ -342,6 +416,13 @@ internal sealed class FormulaBarResults
         _autoTimer.Start();
     }
 
+    /// <summary>A <c>)</c> typed just before: its value would take the place of the one asked for.</summary>
+    private void StopAutoTimer()
+    {
+        _autoTimer.Stop();
+        _autoTarget = null;
+    }
+
     private void AutoEvaluate()
     {
         _autoTimer.Stop();
@@ -353,6 +434,7 @@ internal sealed class FormulaBarResults
 
     private void OnCaretMoved()
     {
+        NoteMove();
         FollowOverlay();
         _caretTimer.Stop();
         if (_overlay.IsEditing && AutoMode == "caret")
@@ -457,7 +539,12 @@ internal sealed class FormulaBarResults
             return;
         var generation = ++_generation;
         if (ask >= EvalAsk.Asked)
+        {
             _askedGeneration = generation;
+            _workingTimer.Stop();
+            _workingTimer.Start();
+        }
+
         try
         {
             var (result, dates, step) = await EvaluateAsync(target, source, ask,
@@ -495,6 +582,10 @@ internal sealed class FormulaBarResults
         {
             _askedGeneration = -1;
             Logger.Error("FormulaBar/results", ex);
+        }
+        finally
+        {
+            EndWorking();
         }
     }
 
@@ -540,6 +631,8 @@ internal sealed class FormulaBarResults
         }
 
         var generation = _askedGeneration = ++_generation;
+        _workingTimer.Stop();
+        _workingTimer.Start();
         try
         {
             var (result, _, _) = await EvaluateAsync(target, source, ask, () => true);
@@ -575,6 +668,10 @@ internal sealed class FormulaBarResults
         {
             _askedGeneration = -1;
             Logger.Error("FormulaBar/replace", ex);
+        }
+        finally
+        {
+            EndWorking();
         }
     }
 
@@ -912,6 +1009,7 @@ internal sealed class FormulaBarResults
 
     private void OnTextChanged()
     {
+        NoteMove();
         // Typing again before the pause is up: the newest ) decides (OnTextEntered runs after this).
         _autoTimer.Stop();
         _autoTarget = null;
@@ -924,6 +1022,7 @@ internal sealed class FormulaBarResults
             // What is shown, or on its way, is about the text before.
             _generation++;
             CancelErrorSearch();
+            EndWorking();
             if (_place == "side")
             {
                 // The list stays, greyed.
@@ -959,6 +1058,7 @@ internal sealed class FormulaBarResults
         Gate.Forget();
         CancelErrorSearch();
         _generation++;
+        EndWorking();
         _pinRun++;
         ClearUnpinned();
         ShowPins();

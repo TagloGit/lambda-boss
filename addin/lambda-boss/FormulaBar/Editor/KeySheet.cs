@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -26,14 +25,21 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Enter", "Write into every selected cell (option ctrl-enter: new line)"),
         new KeyEntry("Editing", "Ctrl+Shift+Enter", "Write as a legacy array formula"),
         new KeyEntry("Editing", "Alt+Enter", "New line"),
-        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
-        new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "To the previous, next name, number, operator or bracket (Shift selects)"),
+        new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D, a result or this sheet)"),
+        new KeyEntry("Editing", "F2", "Arrow keys: point at cells (Enter mode), or move in the text (Edit mode)"),
+        new KeyEntry("Editing", "F4", "Turn $ on and off: A1, $A$1, A$1, $A1"),
+        new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "In Edit mode (F2): to the previous, next name, number, operator or bracket (Shift selects)"),
         new KeyEntry("Editing", "Double-click", "Select the whole reference or name (A1:B5, Sales[Amount])"),
         new KeyEntry("Editing", "Ctrl+Shift+A", "After a function's name or bracket: write its argument names"),
-        new KeyEntry("Editing", "Click or drag on cells", "Type the reference (pointing)"),
         new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
         new KeyEntry("Editing", "Ctrl+,", "Options (also on the sheet, the gear, or right-click)"),
         new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
+
+        new KeyEntry("Pointing", "Arrows", "Point at a cell; after a finished value, enter the formula and move"),
+        new KeyEntry("Pointing", "Shift, Ctrl, PgUp, PgDn, Home", "Extend, jump to the edge, move by a page, as on the sheet"),
+        new KeyEntry("Pointing", "Ctrl+Space, Shift+Space", "The whole column, the whole row"),
+        new KeyEntry("Pointing", "Click or drag on cells or headers", "Point at them; Shift extends, Ctrl adds another"),
+        new KeyEntry("Pointing", "Ctrl+PgUp, Ctrl+PgDn, sheet tabs", "Another sheet"),
 
         new KeyEntry("Completion list", "Ctrl+Space", "Open the list, also without typing (a table's columns, match_mode's values)"),
         new KeyEntry("Completion list", "Up, Down, PgUp, PgDn", "Move in the list"),
@@ -43,6 +49,7 @@ internal static class FormulaBarKeys
         new KeyEntry("Completion list", "Esc", "Close the list"),
 
         new KeyEntry("Results", "F9", "Show the value of the selection, else the call at the caret, else the formula; again: the call around it (option: put the value in the text)"),
+        new KeyEntry("Results", "Ctrl+Z after F9", "Only close the result; the next one undoes"),
         new KeyEntry("Results", "Shift+F9", "Back to the smaller part"),
         new KeyEntry("Results", "Alt+F9", "The other one: put the value in the text, or show it"),
         new KeyEntry("Results", "Ctrl+Click", "Show the value of the call or name clicked (also read-only)"),
@@ -55,8 +62,8 @@ internal static class FormulaBarKeys
         new KeyEntry("Text", "Ctrl+Shift+R", "Rename the name at the caret (Enter applies, Esc cancels)"),
         new KeyEntry("Text", "Ctrl+D", "Add the next occurrence; type over them all (Esc ends)"),
         new KeyEntry("Text", "Ctrl+Shift+[, Ctrl+Shift+]", "Fold, unfold at the caret (also read-only)"),
-        new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain"),
-        new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls"),
+        new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain (in Edit mode, F2: else it points)"),
+        new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls (in Edit mode)"),
 
         new KeyEntry("Steppers, debugger", "Alt+Left, Alt+Right", "Previous, next step of the REDUCE, SCAN, MAP… at the caret, and its value"),
         new KeyEntry("Steppers, debugger", "Alt+Home, Alt+End", "First, last step"),
@@ -123,23 +130,19 @@ internal sealed class KeySheetPopup
             Add(grid, row, 0, new TextBlock
             {
                 Text = entry.Keys,
-                FontFamily = FormulaBarTheme.Font,
                 Margin = new Thickness(8, 0, 12, 0)
-            });
+            }.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font)));
             Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
         }
 
         Add(grid, row, 0, new TextBlock
         {
             Text = "F1 or Esc closes this.",
-            Foreground = Brushes.Gray,
             Margin = new Thickness(0, 6, 0, 0)
-        }, span: 2);
+        }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.SheetMuted)), span: 2);
 
         var border = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(1),
             Child = new ScrollViewer
             {
@@ -149,7 +152,11 @@ internal sealed class KeySheetPopup
                 Focusable = false
             }
         };
-        System.Windows.Documents.TextElement.SetFontSize(border, 11);
+        border.Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background))
+            .Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.SheetBorder))
+            .Paint(System.Windows.Documents.TextElement.ForegroundProperty, nameof(FormulaBarTheme.PanelText))
+            .Paint(System.Windows.Documents.TextElement.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
+        FormulaBarTheme.Attach(border, controls: true);
         System.Windows.Automation.AutomationProperties.SetAutomationId(border, "KeySheet");
         return border;
     }
