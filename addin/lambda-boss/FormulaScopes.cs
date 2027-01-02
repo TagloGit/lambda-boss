@@ -520,7 +520,7 @@ internal sealed class FormulaScopes
     }
 
     /// <summary>A name with no qualifier, brackets, quotes or <c>$</c>.</summary>
-    private static bool IsPlainName(string text)
+    internal static bool IsPlainName(string text)
     {
         var first = text[0];
         if (!char.IsLetter(first) && first != '_' && first != '\\') return false;

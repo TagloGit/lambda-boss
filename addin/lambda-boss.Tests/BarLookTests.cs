@@ -50,7 +50,8 @@ public class BarLookTests
             ["Font"] = "Consolas", ["ListFont"] = "Segoe UI",
             ["SmallFontSize"] = "11", ["MetaFontSize"] = "10.5", ["TinyFontSize"] = "10", ["ListFontSize"] = "12", ["OptionsGroupFontSize"] = "14",
             ["CardRowHeight"] = "17", ["CardCellMaxWidth"] = "140", ["NearMaxWidth"] = "560", ["SideWidth"] = "300",
-            ["ListWidth"] = "620", ["TipWidth"] = "760", ["OptionsWidth"] = "620", ["OptionsChoiceWidth"] = "230"
+            ["ListWidth"] = "620", ["TipWidth"] = "760", ["OptionsWidth"] = "620", ["OptionsChoiceWidth"] = "230",
+            ["CardsHeight"] = "300", ["SheetTextWidth"] = "460", ["SheetHeight"] = "520", ["StepperCorner"] = "3,3,3,3"
         };
         var now = BarLook.Excel.Values.ToDictionary(p => p.Key, p => Text(p.Value));
         Assert.Equal(before.OrderBy(p => p.Key), now.OrderBy(p => p.Key));
@@ -210,6 +211,21 @@ public class BarLookTests
             window.Close();
         }
     });
+
+    /// <summary>The Palette look's accent is near black or near white: its selection has a colour of its own.</summary>
+    [Fact]
+    public void SelectedText_HasTheThemesColourForIt()
+    {
+        foreach (var dark in new[] { false, true })
+        {
+            var options = Options(Looks.Palette, dark);
+            var wanted = ((SolidColorBrush)ThemeValues.For(options)[(int)ThemeSurface.Editor].Resources[ThemeKeys.TextSelection]).Color;
+            var look = BarLook.For(options, follow: true);
+            Assert.Equal(wanted, ((SolidColorBrush)look.SelectionEdge.Brush).Color);
+            var fill = ((SolidColorBrush)look.Selection).Color;
+            Assert.Equal((wanted.R, wanted.G, wanted.B), (fill.R, fill.G, fill.B));
+        }
+    }
 
     [Fact]
     public void TextSizeAndFontFollowTheLook()

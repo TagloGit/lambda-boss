@@ -23,7 +23,11 @@ internal enum SheetRefKind
 ///     An A1 reference in a formula. <see cref="Start" /> is where its sheet prefix begins (or the
 ///     address, with none) and <see cref="AddressStart" /> where the address does.
 /// </summary>
-internal sealed record SheetRef(int Start, int AddressStart, int End, string Prefix, string Address, SheetRefKind Kind, bool Spill);
+internal sealed record SheetRef(int Start, int AddressStart, int End, string Prefix, string Address, SheetRefKind Kind, bool Spill)
+{
+    /// <summary>The address without the dots of a trimmed range (<c>A1:.B9</c>): all the cells it looks at, as the object model takes it.</summary>
+    public string Cells => Kind == SheetRefKind.Named ? Address : Address.Replace(".", "");
+}
 
 /// <summary>
 ///     Finds the A1 references in formula text, also unfinished text. Skips strings, function names,
@@ -32,11 +36,11 @@ internal sealed record SheetRef(int Start, int AddressStart, int End, string Pre
 internal static class ReferenceScan
 {
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
-    private const string NotAfter = @"(?![A-Za-z0-9_.\\(!\[])";
+    private const string NotAfter = @"(?![A-Za-z0-9_\\(!\[]|\.(?!:))"; // the dot of A1.:B9 is the operator's
 
     private static readonly Regex Cell = new(@"\G\$?([A-Z]{1,3})\$?([1-9]\d{0,6})" + NotAfter, Options);
-    private static readonly Regex Columns = new(@"\G\$?([A-Z]{1,3}):\$?([A-Z]{1,3})" + NotAfter, Options);
-    private static readonly Regex Rows = new(@"\G\$?([1-9]\d{0,6}):\$?([1-9]\d{0,6})" + NotAfter, Options);
+    private static readonly Regex Columns = new(@"\G\$?([A-Z]{1,3})\.?:\.?\$?([A-Z]{1,3})" + NotAfter, Options);
+    private static readonly Regex Rows = new(@"\G\$?([1-9]\d{0,6})\.?:\.?\$?([1-9]\d{0,6})" + NotAfter, Options);
 
     public static IReadOnlyList<SheetRef> Find(string text) => Find(text, named: false);
 
@@ -92,7 +96,7 @@ internal static class ReferenceScan
                 continue;
             }
 
-            if (!IsNameChar(c))
+            if (!IsNameChar(c) || IsTrimDot(text, i))
             {
                 i++;
                 prefixStart = -1;
@@ -157,8 +161,8 @@ internal static class ReferenceScan
             return true;
         }
 
-        if (end + 1 < text.Length && text[end] == ':' && CellAt(text, end + 1) is { } second)
-            end += 1 + second;
+        if (RangeAt(text, end) is > 0 and var range && CellAt(text, end + range) is { } second)
+            end += range + second;
         reference = new SheetRef(start, i, end, prefix, text.Substring(i, end - i), SheetRefKind.Cells, false);
         return true;
     }
@@ -176,9 +180,22 @@ internal static class ReferenceScan
 
     internal static bool IsNameChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '.' or '$' or '\\' or '?';
 
+    /// <summary>A dot that belongs to the range operator beside it, not to a name: <c>A1.:B9</c>, <c>A1:.B9</c>.</summary>
+    internal static bool IsTrimDot(string text, int i) =>
+        text[i] == '.' && ((i + 1 < text.Length && text[i + 1] == ':') || (i > 0 && text[i - 1] == ':'));
+
+    /// <summary>The length of the range operator at <paramref name="i" />, with its dots; 0: none.</summary>
+    internal static int RangeAt(string text, int i)
+    {
+        var colon = i < text.Length && text[i] == '.' ? i + 1 : i;
+        if (colon >= text.Length || text[colon] != ':')
+            return 0;
+        return colon + 1 - i + (colon + 1 < text.Length && text[colon + 1] == '.' ? 1 : 0);
+    }
+
     private static int NameEnd(string text, int i)
     {
-        while (i < text.Length && IsNameChar(text[i]))
+        while (i < text.Length && IsNameChar(text[i]) && !IsTrimDot(text, i))
             i++;
         return i;
     }

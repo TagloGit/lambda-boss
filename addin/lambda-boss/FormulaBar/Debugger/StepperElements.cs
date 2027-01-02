@@ -105,7 +105,7 @@ internal sealed class StepperGenerator : VisualLineElementGenerator
             Background = FormulaBarTheme.StepperBackground,
             BorderBrush = FormulaBarTheme.StepperBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(3),
+            CornerRadius = FormulaBarTheme.StepperCorner,
             Margin = new Thickness(3, 0, 3, 0),
             Padding = new Thickness(1, 0, 1, 0),
             Cursor = Cursors.Arrow,

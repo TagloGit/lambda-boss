@@ -45,6 +45,7 @@ public static class RenameCommand
 
     private static void Open(bool namesWindow)
     {
+        var turn = 0;
         try
         {
             if (!NamesCommand.Enabled)
@@ -58,6 +59,7 @@ public static class RenameCommand
             var wb = app.ActiveWorkbook;
             if (wb is null)
                 return;
+            turn = ShowLambdaPopupCommand.HoldKeys(new IntPtr(app.Hwnd));
             object activeSheet = app.ActiveSheet;
             var ws = activeSheet as Excel.Worksheet;
 
@@ -74,7 +76,7 @@ public static class RenameCommand
             var cell = app.ActiveCell;
             if (namesWindow || ws is null || cell is null)
             {
-                candidates = all.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                candidates = NameRenaming.InOrder(all, UI.Theming.Theme.Options.On);
             }
             else
             {
@@ -104,7 +106,7 @@ public static class RenameCommand
                 var covering = Covering(all, ws, cell);
                 candidates = NameRenaming.Candidates(covering, lets, read);
                 if (candidates.Count == 0)
-                    candidates = all.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    candidates = NameRenaming.InOrder(all, UI.Theming.Theme.Options.On);
             }
 
             // Every formula and name RefersTo, read once, when the first defined name is picked.
@@ -143,6 +145,10 @@ public static class RenameCommand
         catch (Exception ex)
         {
             Logger.Error("Names.Rename", ex);
+        }
+        finally
+        {
+            ShowLambdaPopupCommand.KeysOver(turn);
         }
     }
 

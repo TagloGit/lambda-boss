@@ -11,7 +11,7 @@ internal static class RangeColours
 {
     /// <summary>Two references with the same key are the same cells.</summary>
     public static string KeyOf(SheetRef r) =>
-        (r.Prefix + r.Address + (r.Spill ? "#" : "")).Replace("$", "").ToUpperInvariant();
+        (r.Prefix + r.Cells + (r.Spill ? "#" : "")).Replace("$", "").ToUpperInvariant();
 
     /// <param name="text">The formula.</param>
     /// <param name="onView">Whether the reference is a range on the sheet on view.</param>

@@ -279,6 +279,8 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   than the seven old ones (Excel refuses `=#CALC!` and `=#SPILL!`, also inside an array).
 - A `SCAN` that carries an array makes Excel show its "Nested Arrays" warning bar over the sheet, also
   from the hidden sheet: the Steps table checks with a `REDUCE` first.
+- The editor never takes the keyboard from another window of the add-in (the popup, Gather, or the small one
+  that catches what is typed until they are up). After that it comes back once the cells have it.
 - Outside an edit, a click on the overlay gives the keyboard back to the sheet as the button comes
   up. Only a click in one of the debugger's boxes keeps it, until Enter or Esc.
 - WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
