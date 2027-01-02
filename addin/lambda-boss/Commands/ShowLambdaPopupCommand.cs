@@ -52,13 +52,14 @@ public static class ShowLambdaPopupCommand
     [ExcelCommand]
     public static void ShowLambdaPopup()
     {
+        var turn = 0;
         try
         {
             dynamic app = ExcelDnaUtil.Application;
             var excelHwnd = new IntPtr(app.Hwnd);
 
             _excelHwnd = excelHwnd;
-            HoldKeys(excelHwnd);
+            turn = HoldKeys(excelHwnd);
 
             // Scan Name Manager on the Excel main thread (COM-safe)
             var loaded = ScanLoadedLibraries();
@@ -107,7 +108,7 @@ public static class ShowLambdaPopupCommand
         }
         finally
         {
-            KeysOver();
+            KeysOver(turn);
         }
     }
 
@@ -190,25 +191,31 @@ public static class ShowLambdaPopupCommand
     ///     From Excel's thread, first thing in a command that opens a window: what is typed from here
     ///     on is for that window. <see cref="KeysOver" /> ends it.
     /// </summary>
-    internal static void HoldKeys(IntPtr excelHwnd)
+    /// <returns>What <see cref="KeysOver" /> needs to end it.</returns>
+    internal static int HoldKeys(IntPtr excelHwnd)
     {
         if (!Theme.Options.On)
-            return;
+            return 0;
+        TypeAhead.ReturnTo(excelHwnd);
         // The first time, the thread takes the keyboard before it builds its windows.
         _holdFirst = excelHwnd;
         EnsureWindowThread();
+        var turn = TypeAhead.Turn;
         if (_holdFirst != IntPtr.Zero)
             _windowDispatcher?.Invoke(() =>
             {
                 // The shortcut closes an open popup.
-                if (_window is not { IsVisible: true })
-                    TypeAhead.Hold(excelHwnd);
+                if (_window is { IsVisible: true })
+                    return;
+                TypeAhead.Hold(excelHwnd);
+                turn = TypeAhead.Turn;
             });
         _holdFirst = IntPtr.Zero;
+        return turn;
     }
 
     /// <summary>From Excel's thread, last thing in such a command, whether or not a window came.</summary>
-    internal static void KeysOver() => TypeAhead.Over(_windowDispatcher);
+    internal static void KeysOver(int turn) => TypeAhead.Over(_windowDispatcher, turn);
 
     /// <summary>From Excel's thread, before a message box: it opens over Excel, with the keyboard.</summary>
     internal static void KeysBeforeMessage() => TypeAhead.BeforeMessage(_windowDispatcher);
@@ -222,16 +229,19 @@ public static class ShowLambdaPopupCommand
     internal static void RunFromPopup(System.Windows.Window popup, Action command)
     {
         TypeAhead.Hold(_excelHwnd);
+        var turn = TypeAhead.Turn;
         popup.Hide();
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             try
             {
+                if (Theme.Options.On)
+                    TypeAhead.ReturnTo(new IntPtr(((Microsoft.Office.Interop.Excel.Application)ExcelDnaUtil.Application).Hwnd));
                 command();
             }
             finally
             {
-                KeysOver();
+                KeysOver(turn);
             }
         });
     }

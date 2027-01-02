@@ -26,6 +26,7 @@ internal static class TypeAhead
     private static IntPtr _hwnd;
     private static IntPtr _excel;
     private static DateTime _until;
+    private static volatile int _turn;
 
     // Read and written from both threads.
     private static volatile bool _holding;
@@ -33,6 +34,12 @@ internal static class TypeAhead
     private static volatile bool _arrived;
 
     private static bool OnExcelsThread => Environment.CurrentManagedThreadId == ExcelDnaUtil.MainManagedThreadId;
+
+    /// <summary>The latest hold, for <see cref="Over" />.</summary>
+    public static int Turn => _turn;
+
+    /// <summary>From Excel's thread: the workbook window to go back to, where the popup was left open over another.</summary>
+    public static void ReturnTo(IntPtr excelHwnd) => _excel = excelHwnd;
 
     /// <summary>On the window thread: gives it the keyboard, and stops it reading keys once this action is over.</summary>
     public static void Hold(IntPtr excelHwnd)
@@ -70,6 +77,7 @@ internal static class TypeAhead
                 Drop();
         }));
 
+        _turn++;
         _excel = excelHwnd;
         _until = DateTime.UtcNow.AddMilliseconds(LongestWaitMs);
         _opening = false;
@@ -89,13 +97,18 @@ internal static class TypeAhead
     }
 
     /// <summary>From Excel's thread, when the command is over: Excel gets the keyboard back if no window took it.</summary>
-    public static void Over(Dispatcher? dispatcher)
+    /// <param name="turn">The hold it ends: a command typed ahead may have begun the next one already.</param>
+    public static void Over(Dispatcher? dispatcher, int turn)
     {
-        if (_catcher == null || dispatcher == null || dispatcher.HasShutdownStarted)
+        if (turn != _turn || _catcher == null || dispatcher == null || dispatcher.HasShutdownStarted)
             return;
         _opening = true;
         // After a window that was itself only posted.
-        dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(GiveBack));
+        dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (turn == _turn)
+                GiveBack();
+        }));
     }
 
     /// <summary>From Excel's thread, before it shows a message of its own: Excel has the keyboard when this returns.</summary>
