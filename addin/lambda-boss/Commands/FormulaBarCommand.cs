@@ -551,13 +551,49 @@ internal static partial class FormulaBarCommand
                     Logger.Info($"FormulaBar: Excel refused the formula for {source}");
                     var message = RejectionMessage(request.Text, dialog);
                     Post(o => o.CommitFailed(message));
-                }));
+                },
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
         }
 
+        WriteInstead(request, window, why);
+    }
+
+    /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
+    private static void WriteInstead(CommitRequest request, IntPtr window, string why)
+    {
+        var source = request.Source;
+        var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
+        if (cell is null)
+        {
+            Post(o => o.CommitFailed("The cell can't be reached any more."));
+            return;
+        }
+
         Logger.Info($"FormulaBar: {source} written directly: {why}");
+        var own = _ownSelection;
+        _ownSelection = true;
+        try
+        {
+            WriteInstead(cell, request, window);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/direct commit", ex);
+            var message = $"The formula couldn't be written: {ex.Message}";
+            Post(o => o.CommitFailed(message));
+        }
+        finally
+        {
+            _ownSelection = own;
+        }
+    }
+
+    private static void WriteInstead(dynamic cell, CommitRequest request, IntPtr window)
+    {
+        var source = request.Source;
         IReadOnlyList<CellEdit>? undo = null;
         if (!request.Unchanged)
         {
@@ -905,7 +941,8 @@ internal static partial class FormulaBarCommand
             dynamic ws = active.Worksheet;
             if ((string)ws.Parent.Name == source.Workbook && (string)ws.Name == source.Sheet
                                                          && (string)active.Address(false, false) == source.Address
-                                                         && (selected is null || SelectionAddress() == selected))
+                                                         && (selected is null || SelectionAddress() == selected)
+                                                         && CellsSelected())
                 return;
         }
 
@@ -920,6 +957,22 @@ internal static partial class FormulaBarCommand
 
         sheet.Range[selected].Select();
         cell.Activate();
+    }
+
+    /// <summary>Cells are selected, not a shape or a chart (which would take the keys).</summary>
+    private static bool CellsSelected()
+    {
+        object? selection = null;
+        try
+        {
+            dynamic app = _app!;
+            selection = (object?)app.Selection;
+            return selection is not null && IsRange(selection);
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(selection);
+        }
     }
 
     /// <summary>
