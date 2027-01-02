@@ -323,6 +323,11 @@ internal sealed class NameBoxWindow : Window
                     w.ContentRendered += (_, _) => Place(hwnd, excelHwnd, cell);
                     // The list comes and goes: keep the box on screen as its height changes.
                     w.SizeChanged += (_, _) => Place(hwnd, excelHwnd, cell);
+                    // Being moved and sized while it first draws can leave it black but for the text box
+                    // until the next key, so it is drawn once more when all that is over.
+                    w.ContentRendered += (_, _) => w.Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ContextIdle,
+                        new Action(() => RedrawWindow(hwnd, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwAllChildren)));
                     w.Show();
                     w._shown = true;
                     w.TakeFocus();
@@ -346,4 +351,9 @@ internal sealed class NameBoxWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    private const uint RdwInvalidate = 0x1, RdwAllChildren = 0x80;
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr rect, IntPtr region, uint flags);
 }
