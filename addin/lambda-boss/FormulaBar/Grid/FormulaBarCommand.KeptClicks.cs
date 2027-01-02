@@ -12,10 +12,11 @@ using LambdaBoss.FormulaBar.Undo;
 namespace LambdaBoss.Commands;
 
 /// <summary>
-///     Clicks on the sheet made while typed keys are kept (<see cref="KeyGate" />): the editor is
-///     opening, the formula is being written, or a key waits for Excel. Each takes its turn among the
-///     keys. By then it points in the formula, or, when the edit has ended, selects as Excel would.
-///     One that can't be done takes the keys after it along: they were meant for where it led.
+///     Clicks on the sheet during an edit, or while typed keys are kept (<see cref="KeyGate" />). Each
+///     takes its place behind every key typed before it: the editor may still be at work on those, or be
+///     opening, or Excel may be writing the formula. By its turn it points in the formula, or, when the
+///     edit has ended, selects as Excel would. One that can't be done takes the keys after it along: they
+///     were meant for where it led.
 /// </summary>
 internal static partial class FormulaBarCommand
 {
@@ -38,28 +39,12 @@ internal static partial class FormulaBarCommand
         public (int X, int Y) To { get; set; }
 
         private volatile bool _released;
-        private volatile bool _asked;
-        private volatile bool _over;
-
-        /// <summary>Excel's thread has been asked to do it.</summary>
-        public bool Asked
-        {
-            get => _asked;
-            set => _asked = value;
-        }
 
         /// <summary>The button came up, and <see cref="To" /> is where.</summary>
         public bool Released
         {
             get => _released;
             set => _released = value;
-        }
-
-        /// <summary>Done, or given up.</summary>
-        public bool Over
-        {
-            get => _over;
-            set => _over = value;
         }
     }
 
@@ -71,43 +56,80 @@ internal static partial class FormulaBarCommand
     /// <summary>Less than the gate's own limit, after which the keys would be played without the click.</summary>
     private const int ClickLostMs = 9000;
 
-    /// <summary>Kept keys wait for the end of the drag going on.</summary>
-    private static bool _keysAfterDrag;
-
-    /// <summary>The last press kept, while its button is down and it hasn't had its turn.</summary>
-    private static KeptClick? _keptDown;
+    /// <summary>The turn that ends with the drag going on; 0: none.</summary>
+    private static int _dragTurn;
 
     /// <summary>
-    ///     A kept click's turn. The keys before it are in their window's queue: the editor works through
-    ///     them first, and Excel before it runs a macro. Any thread.
+    ///     How many clicks were kept, and up to which the editor has since taken the keys typed after: those
+    ///     wait in Windows' queue behind the click. Nothing is played to Excel before.
     /// </summary>
-    private static void PlayClick(KeptClick click) =>
+    private static int _clicksKept;
+    private static volatile int _caughtUp;
+
+    /// <summary>The last press kept, while its button is down and it hasn't been done.</summary>
+    private static KeptClick? _keptDown;
+
+    /// <summary>One turn of a click: it can be put back, and get another.</summary>
+    private sealed class ClickTurn
+    {
+        private volatile bool _asked;
+        private volatile bool _over;
+
+        public ClickTurn(KeptClick click, int number) => (Click, Number) = (click, number);
+
+        public KeptClick Click { get; }
+
+        /// <summary>For <see cref="KeyGate.EndTurn" />.</summary>
+        public int Number { get; }
+
+        /// <summary>Excel's thread has been asked to do it.</summary>
+        public bool Asked
+        {
+            get => _asked;
+            set => _asked = value;
+        }
+
+        /// <summary>Done, given up, or put back.</summary>
+        public bool Over
+        {
+            get => _over;
+            set => _over = value;
+        }
+    }
+
+    /// <summary>
+    ///     A click's turn. The editor first finishes the keys it has already taken, all typed before the
+    ///     click; then Excel does it. Any thread.
+    /// </summary>
+    private static void PlayClick(KeptClick click, int number) =>
         _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() =>
         {
+            if (KeyGate.PutBack(number, FormulaBarOverlay.CommittingAnyThread))
+                return; // one of those keys was Enter or Esc, say: after what that does
+            var turn = new ClickTurn(click, number);
             var began = Environment.TickCount;
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ClickLookMs) };
             void Look()
             {
-                if (click.Over)
+                if (turn.Over)
                 {
                     timer.Stop();
                     return;
                 }
 
                 // In the formula a drag goes on live; on the sheet it is done whole.
-                if (!click.Asked && (click.Released || !FormulaBarMouseHook.PrimaryButtonDown() || FormulaBarOverlay.EditingAnyThread))
+                if (!turn.Asked && (click.Released || !FormulaBarMouseHook.PrimaryButtonDown() || FormulaBarOverlay.EditingAnyThread))
                 {
-                    click.Asked = true;
-                    ExcelAsyncUtil.QueueAsMacro(() => DoClick(click));
+                    turn.Asked = true;
+                    ExcelAsyncUtil.QueueAsMacro(() => DoClick(turn));
                 }
 
                 var age = Environment.TickCount - began;
-                if (age < ClickLostMs && !(click.Asked && age > ExcelEditsMs && FormulaBarKeyHook.ExcelEditingAnyThread))
+                if (age < ClickLostMs && !(turn.Asked && age > ExcelEditsMs && FormulaBarKeyHook.ExcelEditingAnyThread))
                     return;
                 timer.Stop();
-                click.Over = true;
-                Logger.Info("FormulaBar: a click made meanwhile couldn't be done; the keys after it are dropped");
-                KeyGate.Drop();
+                turn.Over = true;
+                KeyGate.EndTurn(number, done: false);
             }
 
             timer.Tick += (_, _) => Look();
@@ -115,25 +137,43 @@ internal static partial class FormulaBarCommand
             Look();
         }));
 
-    /// <summary>Excel's thread, as a macro.</summary>
-    private static void DoClick(KeptClick click)
+    /// <summary>Window thread: keys played back can have gone to another window, and no click waits for them for ever.</summary>
+    private static void LookForLost()
     {
-        if (click.Over)
+        if (!KeyGate.LookForLost())
             return;
+        var again = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+        again.Tick += (_, _) =>
+        {
+            again.Stop();
+            LookForLost();
+        };
+        again.Start();
+    }
+
+    /// <summary>Excel's thread, as a macro.</summary>
+    private static void DoClick(ClickTurn turn)
+    {
+        if (turn.Over)
+            return;
+        var click = turn.Click;
         if (!click.Released && !FormulaBarMouseHook.PrimaryButtonDown() && FormulaBarMouseHook.IsMouseWaiting)
         {
-            click.Asked = false; // the end of a quick drag is still behind this macro: look again after it
+            turn.Asked = false; // the end of a quick drag is still behind this macro: look again after it
             return;
         }
 
-        click.Over = true;
+        turn.Over = true;
+        if (KeyGate.PutBack(turn.Number, FormulaBarOverlay.OpeningAnyThread || FormulaBarOverlay.CommittingAnyThread))
+            return;
         if (_keptDown == click)
             _keptDown = null;
+        var pointing = FormulaBarOverlay.EditingAnyThread;
         var done = false;
         try
         {
             if (ExcelGate.Allows("a click"))
-                done = FormulaBarOverlay.EditingAnyThread ? PointWith(click) : SelectWith(click);
+                done = pointing ? PointWith(click) : SelectWith(click);
         }
         catch (Exception ex)
         {
@@ -142,20 +182,22 @@ internal static partial class FormulaBarCommand
         finally
         {
             if (done && _dragging)
-                _keysAfterDrag = true; // the drag goes on live: what is typed comes after all of it
+                _dragTurn = turn.Number; // the drag goes on live: what is typed comes after all of it
+            else if (pointing)
+                Post(_ => KeyGate.EndTurn(turn.Number, done)); // after the reference, or the commit, it asked for
             else
-                Post(_ => LetKeysGo(done));
+                OnceEditorHasItsKeys(() => KeyGate.EndTurn(turn.Number, done));
         }
     }
 
-    /// <summary>Window thread. A click that enters the formula is a commit, which lets the keys go itself.</summary>
-    private static void LetKeysGo(bool done)
-    {
-        if (!done)
-            KeyGate.Drop();
-        else if (!FormulaBarOverlay.CommittingAnyThread)
-            KeyGate.Release();
-    }
+    private static void OnceEditorHasItsKeys(Action onExcel) =>
+        _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            if (_caughtUp == _clicksKept)
+                onExcel();
+            else
+                OnceEditorHasItsKeys(onExcel);
+        })));
 
     private static bool PointWith(KeptClick click)
     {

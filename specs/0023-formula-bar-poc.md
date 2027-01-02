@@ -233,9 +233,12 @@ An arrow or a click that enters the formula goes through Excel's own edit like E
 The move is made once the formula is in, then the cell it leads to is read, then the keys typed meanwhile are
 played back.
 
-**Clicks keep their place among the keys.** While keys are kept (the editor is opening, the formula is being
-written, a key waits for Excel) a press on the sheet is kept with them, with where the button went. In its turn
-it points, or, once the edit has ended, selects what Excel's own click or drag would have. One that can't be
+**Clicks keep their place among the keys.** Every press on the sheet during an edit goes behind the keys typed
+before it: the editor may have taken a comma and not have put it in yet, and the click would enter the formula
+without it. So the gate closes at the click (`GateKeeper.KeepClick`), the editor finishes what it has, and what
+is typed from then on waits for the click. The same while keys are kept already (the editor is opening, the
+formula is being written, a key waits for Excel). Where the button went is kept too. In its turn a press
+points, or, once the edit has ended, selects what Excel's own click or drag would have. One that can't be
 done then (a right or double click, Ctrl, a group button, Excel in an edit of its own) is dropped together with
 the keys after it: they were meant for where it led.
 
@@ -276,6 +279,25 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
+  They are played back only once the window giving the keyboard away has taken every key still waiting
+  for it, a key it takes late goes before the others', and they bring their own Shift and Ctrl. If Alt
+  or Win seems down for 10 s, its release was lost: what was kept is dropped, the commit ends as
+  refused and the keyboard is the user's again.
+  What to keep and what to play back is decided in `GateKeeper`, which makes no Windows calls:
+  `KeyGateRandomTests` runs it through 6,000 random typings on a model of Windows, and checks that
+  every key arrives once, in order and in the right window, and that no modifier stays down. A new rule
+  goes in there first. The one exception: keys still on their way when another program comes in front may
+  lose their Shift or Ctrl, and until Excel has refused that commit, come after keys typed on coming back.
+  Known limit: Ctrl pressed within milliseconds of an AltGr letter can be lost. Known fault, skipped in
+  the test until it is fixed: Excel sometimes takes all waiting presses before the releases between them,
+  so a letter typed after Shift came up can get Shift (seen at 5 to 12 ms a key).
+  Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+- **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
+  for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
+  rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
+  comes later takes nothing (`Opening`).
+- **After a refused formula** the keys typed since Enter are given up only once both threads have
+  taken theirs, so that a late one can't end in the formula that is still open.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown

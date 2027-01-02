@@ -42,54 +42,80 @@ public class CommitKeysTests
     }
 
     [Fact]
-    public void LeftDown_IsAModifierLetGoInAnotherProgram()
+    public void PlayBack_AltLetGoInAnotherProgram_ComesUp()
     {
-        var keys = new[] { Down(Ctrl), Down(A), Up(A), Down(Alt), Down(Shift) };
-        Assert.Equal(new[] { Alt }, CommitKeys.LeftDown(keys, new[] { Ctrl }, vk => vk == Shift));
-    }
-
-    [Fact]
-    public void GivingUp_LetsGoOnlyWhatWePressed_AndTheUserReleased()
-    {
-        Assert.Equal(new[] { Shift }, CommitKeys.StillDownByUs(new[] { Shift, Ctrl }, new[] { Down(A), Up(Shift), Up(Alt) }));
-        Assert.Empty(CommitKeys.StillDownByUs(new[] { Shift }, new[] { Up(Shift), Down(Shift) }));
+        var none = Array.Empty<ushort>();
+        Assert.Equal(new[] { Down(Alt), Down(A), Up(Alt) }, CommitKeys.PlayBack(none, new[] { Down(Alt), Down(A) }, _ => false, none));
+        Assert.Empty(CommitKeys.PlayBack(none, new[] { Down(Alt) }, _ => false, none));
     }
 
     [Fact]
     public void PlayBack_KeepsTheOrder_AndDropsAnEnterComingUp()
     {
         var held = new[] { Up(CommitKeys.VkReturn), Down(A), Up(A), Down(B) };
-        Assert.Equal(new[] { Down(A), Up(A), Down(B) }, CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+        Assert.Equal(new[] { Down(A), Up(A), Down(B) }, PlayBack(held));
     }
 
     [Fact]
     public void PlayBack_ShiftStillDownAfterShiftEnter_StillShifts()
     {
         var held = new[] { Down(A), Up(A), Up(Shift), Down(B) };
-        Assert.Equal(new[] { Down(Shift), Down(A), Up(A), Up(Shift), Down(B) }, CommitKeys.PlayBack(new[] { Shift }, held));
+        Assert.Equal(new[] { Down(Shift), Down(A), Up(A), Up(Shift), Down(B) }, CommitKeys.PlayBack(new[] { Shift }, held, _ => false, new[] { Shift }));
     }
 
     [Fact]
     public void PlayBack_ShiftComingUpAfterItsPressWasPlayed_StillComesUp()
     {
         // =C6 typed fast: C was in the play-back before, and 6 came out as ^ with Shift left down.
+        // The press isn't played again: nothing was typed between it and the release.
         var held = new[] { Up(Shift), Down(A), Up(A) };
-        Assert.Equal(held, CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+        Assert.Equal(new[] { Up(Shift), Down(A), Up(A) }, PlayBack(held, Shift));
     }
 
     [Fact]
-    public void PlayBack_AModifierLetGoUnused_DoesNothing()
+    public void PlayBack_ShiftAlreadyLetGo_TheHeldCapitalIsStillOne_AndItsReleaseIsPassedOn()
     {
-        Assert.Empty(CommitKeys.PlayBack(new[] { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }));
-        Assert.Empty(CommitKeys.PlayBack(Array.Empty<ushort>(), new[] { Down(Alt), Down(Alt), Up(Alt) }));
+        // =SUM typed fast: U was pressed with Shift, which is up again by the time U is played back.
+        var down = new[] { Shift };
+        Assert.Equal(new[] { Down(Shift), Down(A), Up(A) },
+            CommitKeys.PlayBack(down, new[] { Down(A), Up(A) }, _ => false, Array.Empty<ushort>()));
+        // The program never saw the release, though Windows did.
+        Assert.Equal(new[] { Up(Shift) }, CommitKeys.PlayBack(down, new[] { Up(Shift) }, _ => false, Array.Empty<ushort>()));
+    }
+
+    [Fact]
+    public void PlayBack_CtrlAlreadyDownForALaterKey_DoesNotReachThisOne()
+    {
+        // =A1+5 and Ctrl+Enter typed fast: the + must not be Ctrl++, which inserts cells.
+        Assert.Equal(new[] { Up(Ctrl), Down(A) },
+            CommitKeys.PlayBack(Array.Empty<ushort>(), new[] { Down(A) }, vk => vk == Ctrl, Array.Empty<ushort>()));
+    }
+
+    private static List<KeyStroke> PlayBack(KeyStroke[] held, params ushort[] down) =>
+        CommitKeys.PlayBack(down, held, down.Contains, Array.Empty<ushort>());
+
+    [Fact]
+    public void PlayBack_AModifierLetGoUnused_IsOnlyLetGo()
+    {
+        Assert.Equal(new[] { Up(Ctrl) }, CommitKeys.PlayBack(new[] { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }, _ => false, new[] { Ctrl }));
+        Assert.Empty(PlayBack(new[] { Down(Alt), Down(Alt), Up(Alt) }));
     }
 
     [Fact]
     public void PlayBack_ARepeatedLetter_RepeatsButAModifierDoesNot()
     {
         var held = new[] { Down(Shift), Down(Shift), Down(A), Down(A), Up(A), Up(Shift) };
-        Assert.Equal(new[] { Down(Shift), Down(A), Down(A), Up(A), Up(Shift) },
-            CommitKeys.PlayBack(Array.Empty<ushort>(), held));
+        Assert.Equal(new[] { Up(Shift), Down(Shift), Down(A), Down(A), Up(A), Up(Shift) }, PlayBack(held));
+    }
+
+    [Fact]
+    public void PlayBack_CapsLockPressedMeanwhile_IsFirstPutBackAsItWas()
+    {
+        const ushort caps = 0x14;
+        var held = new[] { Down(A), Up(A), Down(caps), Up(caps), Down(A), Up(A) };
+        var tap = new[] { Down(caps), Up(caps) };
+        var keys = CommitKeys.PlayBack(Array.Empty<ushort>(), held, _ => false, Array.Empty<ushort>(), new[] { caps });
+        Assert.Equal(tap.Concat(held), keys);
     }
 }
 
@@ -242,4 +268,154 @@ public class SheetEvaluatorTests
     [InlineData("XFD5", 1, 2, false)]
     public void FitsFrom_TheSheetsEdge(string address, int rows, int cols, bool fits) =>
         Assert.Equal(fits, SheetEvaluator.FitsFrom(address, rows, cols));
+
+    [Fact]
+    public void QuietWaits_ALockStillWaitsForItsOwner_AndTheContextComesBack()
+    {
+        var gate = new object();
+        using var taken = new ManualResetEventSlim();
+        var released = false;
+        var before = SynchronizationContext.Current;
+        var other = new Thread(() =>
+        {
+            lock (gate)
+            {
+                taken.Set();
+                Thread.Sleep(100);
+                released = true;
+            }
+        });
+        other.Start();
+        taken.Wait();
+
+        using (QuietWaits.Begin())
+            lock (gate)
+                Assert.True(released);
+
+        other.Join();
+        Assert.Same(before, SynchronizationContext.Current);
+    }
+
+    [Fact]
+    public void HookLock_KeepsOthersOut_AndLetsItsOwnerInAgain()
+    {
+        var gate = new HookLock();
+        var count = 0;
+        var threads = Enumerable.Range(0, 4).Select(_ => new Thread(() =>
+        {
+            for (var n = 0; n < 20000; n++)
+                using (gate.Enter())
+                using (gate.Enter())
+                    count++;
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+
+        Assert.Equal(80000, count);
+    }
+
+    [Fact]
+    public void HeldKeys_KeyTheBusyThreadTakesLate_GoesBeforeTheOtherThreads()
+    {
+        var held = new HeldKeys();
+        held.Add(new KeyStroke('S', false), onFirstThread: true);
+        held.Add(new KeyStroke('M', false), onFirstThread: false);
+        held.Add(new KeyStroke('U', false), onFirstThread: true);
+
+        Assert.Equal("SUM", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+
+    [Fact]
+    public void HeldKeys_HandedOverAgain_KeysSoFarStayFirst()
+    {
+        var held = new HeldKeys();
+        held.Add(new KeyStroke('1', false), onFirstThread: true);
+        held.Add(new KeyStroke('2', false), onFirstThread: false);
+        held.HandOver();
+        held.Add(new KeyStroke('4', false), onFirstThread: false);
+        held.Add(new KeyStroke('3', false), onFirstThread: true);
+
+        Assert.Equal("1234", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+}
+
+public class OpeningTests
+{
+    [Fact]
+    public void Opens()
+    {
+        var opening = new Opening(() => 0);
+        Assert.False(opening.IsSettled);
+        Assert.True(opening.Start());
+        Assert.True(opening.TakeKeyboard());
+        Assert.False(opening.IsSettled);
+        opening.Opened();
+        Assert.True(opening.IsSettled);
+        Assert.True(opening.IsOpen);
+    }
+
+    [Fact]
+    public void Fails()
+    {
+        var opening = new Opening(() => 0);
+        Assert.True(opening.Start());
+        opening.Fail();
+        Assert.True(opening.IsSettled);
+        Assert.True(opening.IsGivenUp);
+        Assert.False(opening.IsOpen);
+    }
+
+    [Fact]
+    public void NotBegunInTime_ItMayNotBegin()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Look(opening, ref now, Opening.StartMs + 100);
+        Assert.True(opening.IsGivenUp);
+        Assert.False(opening.Start());
+        Assert.False(opening.IsOpen);
+    }
+
+    [Fact]
+    public void NotReadyInTime_ItMayNotTakeTheKeyboard()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        Look(opening, ref now, Opening.StartMs + 100);
+        Assert.False(opening.IsSettled);
+        Look(opening, ref now, Opening.FocusMs);
+        Assert.True(opening.IsGivenUp);
+        Assert.False(opening.TakeKeyboard());
+    }
+
+    [Fact]
+    public void WithTheKeyboard_ItIsntGivenUp()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        Assert.True(opening.TakeKeyboard());
+        Look(opening, ref now, Opening.FocusMs * 3);
+        Assert.False(opening.IsSettled);
+    }
+
+    [Fact]
+    public void ExcelBusy_DoesntCount()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        Look(opening, ref now, 100);
+        now += 20000;
+        Assert.False(opening.IsSettled);
+        Assert.True(opening.TakeKeyboard());
+    }
+
+    /// <summary>As Excel's timer does.</summary>
+    private static void Look(Opening opening, ref int now, int ms)
+    {
+        for (var i = 0; i < ms; i += 10, now += 10)
+            _ = opening.IsSettled;
+    }
 }

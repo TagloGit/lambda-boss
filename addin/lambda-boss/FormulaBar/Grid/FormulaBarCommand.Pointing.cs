@@ -381,21 +381,55 @@ internal static partial class FormulaBarCommand
 
             EndDrag();
             _keptDown = null;
+            // The object model only in Ready mode: a hook also runs inside Excel's own message peeks (a long
+            // recalculation), where a COM call would re-enter Excel. Ours or not, it then waits.
+            if (!KeyGate.IsKeeping && !FormulaBarOverlay.CommittingAnyThread && FormulaBarKeyHook.IsExcelReady() && !IsPointable(x, y, grid))
+                return false;
             var click = new KeptClick(phase, x, y, grid, IsKeyDown(0x10), IsKeyDown(0x11));
-            if (KeyGate.KeepClick(() => PlayClick(click)))
+            if (phase != PointerPhase.RightDown)
+                _keptDown = click;
+            KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread);
+            var number = ++_clicksKept;
+            _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                if (phase != PointerPhase.RightDown)
-                    _keptDown = click;
-                return true;
-            }
-
-            return phase != PointerPhase.RightDown && OnPress(x, y, grid, click.Shift, click.Ctrl);
+                _caughtUp = number;
+                LookForLost();
+            }));
+            return true;
         }
         catch (Exception ex)
         {
             EndDrag();
             Logger.Error("FormulaBar/pointer", ex);
             return false;
+        }
+    }
+
+    /// <summary>On a cell, a header or a sheet's tab; not on a tab button or a scroll bar, which stay Excel's.</summary>
+    private static bool IsPointable(int x, int y, IntPtr grid)
+    {
+        if (NearBottom(y, grid) && SheetTabs.NameAt(x, y) is not null)
+            return true;
+        object? window = null;
+        object? sheet = null;
+        object? book = null;
+        try
+        {
+            window = WindowOf(grid);
+            if (window is null)
+                return false;
+            sheet = (object)((dynamic)window).ActiveSheet;
+            book = (object)((dynamic)sheet).Parent;
+            if (!string.Equals(ActiveBookName(), (string)((dynamic)book).Name, StringComparison.OrdinalIgnoreCase))
+                return true; // no cell is found in a window that isn't active
+            using var view = new SheetView(sheet, window);
+            return view.CellAt(x, y) is not null || OnOutline(view, x, y, grid) || HeaderAt(view, x, y) is not null;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(window);
         }
     }
 
@@ -561,13 +595,14 @@ internal static partial class FormulaBarCommand
             ReleaseCapture();
         _dragging = false;
         _dragCell = null;
-        if (!_keysAfterDrag)
+        if (_dragTurn == 0)
             return;
-        _keysAfterDrag = false;
+        var turn = _dragTurn;
+        _dragTurn = 0;
         Post(o =>
         {
             o.FinishPointing();
-            LetKeysGo(true);
+            KeyGate.EndTurn(turn, done: true);
         });
     }
 

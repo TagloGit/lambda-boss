@@ -39,6 +39,7 @@ internal sealed class GridPointing
     // Enter, an arrow or an editing key was pressed before that answer, and waits for it. The keys
     // after it are kept (KeyGate).
     private Action? _waiting;
+    private int _hold;
     private string _tookTooLong = "";
     private readonly DispatcherTimer _patience;
 
@@ -252,10 +253,9 @@ internal sealed class GridPointing
 
     private static Key KeyOf(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
 
-    /// <summary>F23 is the Shift that <see cref="KeyGate" /> plays back: WPF reads it off the scan code.</summary>
     private static bool IsModifier(KeyEventArgs e) =>
         KeyOf(e) is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt
-            or Key.LWin or Key.RWin or Key.CapsLock or Key.F23;
+            or Key.LWin or Key.RWin or Key.CapsLock;
 
     private static PointKey? MoveFor(Key key, ModifierKeys mods)
     {
@@ -403,7 +403,9 @@ internal sealed class GridPointing
 
         _waiting = null;
         _patience.Stop();
+        var hold = _hold;
         next();
+        KeyGate.Release(hold); // a commit has begun a hold of its own by now, which goes on
     }
 
     /// <summary>
@@ -424,7 +426,7 @@ internal sealed class GridPointing
     {
         _waiting = next;
         _tookTooLong = tookTooLong;
-        KeyGate.Hold();
+        _hold = KeyGate.Hold();
         _patience.Stop();
         _patience.Start();
     }
@@ -460,13 +462,9 @@ internal sealed class GridPointing
             else
             {
                 // Its Ctrl or Shift is up by now: it can't be done as pressed, so nor can what follows.
-                KeyGate.Drop();
+                KeyGate.Drop("a key that can't be pressed again");
                 _overlay.SetStatus("Excel was busy, and the last keys were not used. Press them again.");
-                return;
             }
-
-            if (!FormulaBarOverlay.CommittingAnyThread)
-                KeyGate.Release();
         }, "Excel is still busy finding the cells you pointed at. The keys pressed since were not used; press them again in a moment.");
 
     private void StopWaiting(string why)
@@ -475,7 +473,7 @@ internal sealed class GridPointing
         if (_waiting is null)
             return;
         _waiting = null;
-        KeyGate.Drop();
+        KeyGate.Drop("Excel didn't answer");
         _overlay.SetStatus(why);
     }
 
@@ -494,7 +492,7 @@ internal sealed class GridPointing
         if (_waiting is null)
             return;
         _waiting = null;
-        KeyGate.Release();
+        KeyGate.Release(_hold);
     }
 
     // ------------------------------------------------------------ F4
