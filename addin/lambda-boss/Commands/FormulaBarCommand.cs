@@ -815,7 +815,18 @@ internal static partial class FormulaBarCommand
 
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        var fills = request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
+        if (OtherWorkbookInFront(cell) is { } own)
+        {
+            // Selecting the cell would pull the user back.
+            if (fills && _editSelection is { } noted && noted.Source == source)
+                request = request with { Fill = cell.Worksheet.Range[noted.Address] };
+            return WriteInstead(request, own, "another workbook is in front", tell: true);
+        }
+
         SelectIfMoved(cell, source);
+        if (fills)
+            request = request with { Fill = app.ActiveWindow.RangeSelection };
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
         if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
@@ -865,17 +876,34 @@ internal static partial class FormulaBarCommand
                     return new CommitEnd.Later();
                 }),
                 // Excel's own bar would have entered it. Mostly the user is still away, and a write needs no keyboard.
-                Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() => EndCommit(() =>
-                    // Ctrl+Enter fills the selection: only the one it was pressed for.
-                    request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter && !IsActive(source)
-                        ? new CommitEnd.Refused(RejectionMessage(request.Text, "another program came in front before it was in."))
-                        : WriteInstead(request, window, "another program came in front", tell: true)))));
+                Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() =>
+                    EndCommit(() => WriteInstead(request, window, "another window came in front", tell: true)))));
             if (started)
                 return new CommitEnd.Later();
             return WriteInstead(request, window, "Excel's edit wasn't available", tell: true);
         }
 
         return WriteInstead(request, window, why);
+    }
+
+    /// <summary>The window of the cell's workbook, when another workbook's is in front; else null.</summary>
+    private static IntPtr? OtherWorkbookInFront(dynamic cell)
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
+            return null;
+        dynamic windows = cell.Worksheet.Parent.Windows;
+        var first = IntPtr.Zero;
+        for (var i = 1; i <= (int)windows.Count; i++)
+        {
+            var window = new IntPtr((int)windows[i].Hwnd);
+            if (window == front)
+                return null;
+            if (first == IntPtr.Zero)
+                first = window;
+        }
+
+        return first == IntPtr.Zero ? null : first;
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
@@ -1025,8 +1053,7 @@ internal static partial class FormulaBarCommand
             return new[] { new CellEdit(book, sheet, request.Source.Address, before, CellText(cell), format) };
         }
 
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        dynamic selection = app.ActiveWindow.RangeSelection;
+        dynamic selection = request.Fill ?? throw new InvalidOperationException("the selected cells can't be reached any more.");
         if (request.Finish == FinishKey.CtrlShiftEnter)
         {
             selection.FormulaArray = request.Text;

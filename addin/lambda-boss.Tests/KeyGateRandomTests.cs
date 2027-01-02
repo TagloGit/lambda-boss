@@ -26,9 +26,13 @@ public class KeyGateRandomTests
     [Fact]
     public void KeysPressedJustAsOursAreSent_DontChangeThem() => AllGoRight(gaps: true);
 
-    private static void AllGoRight(bool gaps)
+    /// <summary>The user goes to another workbook of this Excel between a commit's F2, paste and Enter.</summary>
+    [Fact]
+    public void AnotherWorkbookInFront_GetsNoneOfACommitsKeys() => AllGoRight(gaps: false, books: true);
+
+    private static void AllGoRight(bool gaps, bool books = false)
     {
-        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps).Run())).Where(r => r.fault is not null).ToList();
+        var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books).Run())).Where(r => r.fault is not null).ToList();
 
         Assert.True(faults.Count == 0, $"{faults.Count} of 6000 typings went wrong, first:\n"
                                        + string.Join("\n", faults.Take(5).Select(f => $"seed {f.seed}: {f.fault}")));
@@ -374,8 +378,10 @@ public class KeyGateRandomTests
 
         /// <param name="swallows">Kept keys are swallowed, not emptied (<see cref="KeyGate.Swallow" />): goes wrong.</param>
         /// <param name="gaps">The user does something just as our keys are sent.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false)
+        /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false)
         {
+            _books = books;
             _gaps = gaps;
             _swallows = swallows;
             _random = new Random(seed);
@@ -1053,12 +1059,22 @@ public class KeyGateRandomTests
             var key = new KeyStroke(e.Vk, e.Up);
             if (e.From == From.Batch)
             {
-                if (_gate.TakesBatchKey(key, e.Alt))
+                if (_books && _book == _editIn && _front != Who.Other && !e.Up && _random.Next(8) == 0)
+                {
+                    BookInFront(3 - _editIn);
+                    _bookBackAt = Now + 1 + _random.Next(600);
+                    Note("another workbook in front");
+                }
+
+                // An F2 that comes when its commit is over opens nothing (ExcelEditCommit.MayOpen).
+                if (_gate.TakesBatchKey(key, e.Alt, refused: key is { Vk: CommitKeys.VkF2, Up: false } && _watch is null))
                 {
                     Note($"  Excel isn't given {Show(key)}");
                     return;
                 }
 
+                if (_book != _editIn && !e.Up && !CommitKeys.IsModifier(e.Vk))
+                    _wrongKeys ??= $"{Show(key)} of a commit went to the other workbook";
                 if (_meant.TryGetValue(e.Number, out var meant))
                 {
                     if (e.Alt || !meant.SetEquals(_state.Select(CommitKeys.KindOf).Where(k => k != 0)))
@@ -1122,6 +1138,11 @@ public class KeyGateRandomTests
                 _onSheet ??= Show(typed) + $" came to {_running}, its formula is in {_expected}, and";
             Act(typed);
         }
+
+        private readonly bool _books;
+
+        /// <summary>The user went to the other workbook during a commit, and is back in the formula's before typing on; 0: no.</summary>
+        private int _bookBackAt;
 
         private string? _unheard;
 
@@ -1275,7 +1296,7 @@ public class KeyGateRandomTests
         private bool Batch(Func<List<ushort>, List<KeyStroke>> keys)
         {
             var modifiers = Modifiers();
-            if (Front != FrontWindow.Ours || CommitKeys.Switching.Any(IsDown))
+            if (Front != FrontWindow.Ours || _book != _editIn || CommitKeys.Switching.Any(IsDown))
                 return false;
             return _gate.SendBatch(keys(modifiers.Concat(_gate.UpsHeldBack()).Concat(new[] { Enter }.Where(IsDown)).Distinct().ToList()), modifiers);
         }
@@ -1302,7 +1323,7 @@ public class KeyGateRandomTests
             var switching = -1;
             _watch = () =>
             {
-                if (Front == FrontWindow.Other && !away)
+                if ((Front == FrontWindow.Other || _book != _editIn || _gate.IsBatchElsewhere) && !away)
                 {
                     away = true;
                     _awayInCommit = true;
@@ -1464,7 +1485,13 @@ public class KeyGateRandomTests
         {
             Now += _random.Next(3);
             _switchedKeeping &= AreKeysWaiting;
-            if (_script.Count > 0 && Now >= _nextKeyAt && _random.Next(2) == 0)
+            if (_bookBackAt != 0 && Now >= _bookBackAt)
+            {
+                _bookBackAt = 0;
+                BookInFront(_editIn);
+            }
+
+            if (_script.Count > 0 && _bookBackAt == 0 && Now >= _nextKeyAt && _random.Next(2) == 0)
             {
                 _script.Dequeue().Do();
                 if (_script.Count > 0)

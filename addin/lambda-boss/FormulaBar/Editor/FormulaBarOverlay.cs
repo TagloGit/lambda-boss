@@ -24,7 +24,11 @@ internal sealed record SourceCell(string Workbook, string Sheet, string Address)
 }
 
 /// <summary>An edit to write: the text, its cell, the key that ended it, and whether the text is still the cell's own.</summary>
-internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey Finish, bool Unchanged);
+internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey Finish, bool Unchanged)
+{
+    /// <summary>The cells Ctrl+Enter fills (an Excel Range), noted as the commit begins: another workbook can come in front.</summary>
+    public object? Fill { get; init; }
+}
 
 /// <summary>
 ///     The formula bar POC's editor surface (spec 0023, #543; features #1, #11, #19, #22): an
