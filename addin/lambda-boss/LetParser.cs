@@ -76,18 +76,6 @@ public static class LetParser
     }
 
     /// <summary>
-    ///     <see cref="ParsedLet.Trailing" /> exactly as written, for putting back after a rebuilt LET.
-    ///     The space in front counts: <c>LET(…) B:B</c> is an intersection, and <c>LET(…)(5)</c> is a call.
-    /// </summary>
-    internal static string TextAfterLet(string formula)
-    {
-        var match = LetPrefix.Match(formula);
-        if (!match.Success) return "";
-        var close = FindMatchingClose(formula, match.Index + match.Length - 1);
-        return close < 0 ? "" : formula[(close + 1)..].TrimEnd();
-    }
-
-    /// <summary>
     ///     An RHS is a calculation if it contains (at top level, outside strings
     ///     and parens) any operator, an identifier immediately followed by '(',
     ///     or whitespace between two operand tokens (intersection operator).
@@ -266,5 +254,17 @@ public static class LetParser
 
         parts.Add(text[start..]);
         return parts;
+    }
+
+    /// <summary>
+    ///     <see cref="ParsedLet.Trailing" /> exactly as written, for putting back after a rebuilt LET.
+    ///     The space in front counts: <c>LET(…) B:B</c> is an intersection, and <c>LET(…)(5)</c> is a call.
+    /// </summary>
+    internal static string TextAfterLet(string formula)
+    {
+        var match = LetPrefix.Match(formula);
+        if (!match.Success) return "";
+        var close = FindMatchingClose(formula, match.Index + match.Length - 1);
+        return close < 0 ? "" : formula[(close + 1)..].TrimEnd();
     }
 }
