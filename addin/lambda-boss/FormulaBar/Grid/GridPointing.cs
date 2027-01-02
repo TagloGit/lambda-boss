@@ -63,13 +63,13 @@ internal sealed class GridPointing
         _editor = overlay.Editor;
         _modeLabel = new TextBlock
         {
-            Foreground = FormulaBarTheme.ModeForeground,
-            FontSize = FormulaBarTheme.ModeFontSize,
             Margin = new Thickness(6, 2, 4, 0),
             VerticalAlignment = VerticalAlignment.Top,
             Visibility = Visibility.Collapsed,
             ToolTip = "Enter and Point: the arrow keys point at cells. Edit: they move the caret. F2 switches."
         };
+        _modeLabel.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.ModeForeground))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.ModeFontSize));
         System.Windows.Automation.AutomationProperties.SetAutomationId(_modeLabel, "EditMode");
         DockPanel.SetDock(_modeLabel, Dock.Right);
         overlay.SidePanel.Children.Add(_modeLabel);

@@ -33,14 +33,14 @@ internal sealed class ResultWindow : Window
         Focusable = false;
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Background = FormulaBarTheme.Background;
         UseLayoutRounding = true;
         _frame = new Border
         {
-            BorderBrush = FormulaBarTheme.CardBorder,
             BorderThickness = new Thickness(1),
             Child = content
-        };
+        }.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.CardBorder));
+        this.Paint(BackgroundProperty, nameof(FormulaBarTheme.Background)).Paint(ForegroundProperty, nameof(FormulaBarTheme.WindowText));
+        FormulaBarTheme.Attach(this);
         Content = _frame;
         AutomationProperties.SetAutomationId(this, "LambdaBossResults");
     }

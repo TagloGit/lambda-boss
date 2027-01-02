@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -130,23 +129,19 @@ internal sealed class KeySheetPopup
             Add(grid, row, 0, new TextBlock
             {
                 Text = entry.Keys,
-                FontFamily = FormulaBarTheme.Font,
                 Margin = new Thickness(8, 0, 12, 0)
-            });
+            }.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font)));
             Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
         }
 
         Add(grid, row, 0, new TextBlock
         {
             Text = "F1 or Esc closes this.",
-            Foreground = Brushes.Gray,
             Margin = new Thickness(0, 6, 0, 0)
-        }, span: 2);
+        }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.SheetMuted)), span: 2);
 
         var border = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(1),
             Child = new ScrollViewer
             {
@@ -156,7 +151,11 @@ internal sealed class KeySheetPopup
                 Focusable = false
             }
         };
-        System.Windows.Documents.TextElement.SetFontSize(border, 11);
+        border.Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background))
+            .Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.SheetBorder))
+            .Paint(System.Windows.Documents.TextElement.ForegroundProperty, nameof(FormulaBarTheme.PanelText))
+            .Paint(System.Windows.Documents.TextElement.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
+        FormulaBarTheme.Attach(border, controls: true);
         System.Windows.Automation.AutomationProperties.SetAutomationId(border, "KeySheet");
         return border;
     }

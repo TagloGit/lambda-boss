@@ -20,7 +20,7 @@ internal sealed class CompletionPopup
 
     public CompletionPopup()
     {
-        Panel = new FloatingPanel(PopupSurface.Frame(_rows, FormulaBarTheme.Background));
+        Panel = new FloatingPanel(PopupSurface.Frame(_rows, nameof(FormulaBarTheme.Background), _rows.UseLook));
         _rows.Clicked += item => Clicked?.Invoke(item);
     }
 
@@ -63,11 +63,23 @@ internal sealed class CompletionPopup
         private const double Pad = 6;
         private const double ScrollWidth = 6;
 
-        private static readonly Typeface Plain = new(FormulaBarTheme.ListFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        private static readonly Typeface Strong = new(FormulaBarTheme.ListFont, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-
-        private readonly double _rowHeight = Math.Ceiling(FormulaBarTheme.ListFont.LineSpacing * FormulaBarTheme.ListFontSize) + 3;
+        private Typeface _plain = null!;
+        private Typeface _strong = null!;
+        private double _rowHeight;
         private int _top;
+
+        public Rows() => UseLook();
+
+        /// <summary>The fonts of the look in force, and the row they need.</summary>
+        public void UseLook()
+        {
+            var font = FormulaBarTheme.ListFont;
+            _plain = new Typeface(font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+            _strong = new Typeface(font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            _rowHeight = Math.Ceiling(font.LineSpacing * FormulaBarTheme.ListFontSize) + 3;
+            InvalidateMeasure();
+            InvalidateVisual();
+        }
 
         public IReadOnlyList<CompletionItem> Items { get; private set; } = Array.Empty<CompletionItem>();
 
@@ -125,7 +137,7 @@ internal sealed class CompletionPopup
             var nameWidth = 90.0;
             for (var i = _top; i < last; i++)
             {
-                var name = Text(Items[i].Text, Strong, FormulaBarTheme.BrushFor(Items[i].Kind), width * 0.5);
+                var name = Text(Items[i].Text, _strong, FormulaBarTheme.BrushFor(Items[i].Kind), width * 0.5);
                 names.Add(name);
                 nameWidth = Math.Max(nameWidth, name.Width);
             }
@@ -136,12 +148,12 @@ internal sealed class CompletionPopup
                 if (i == SelectedIndex)
                     dc.DrawRectangle(FormulaBarTheme.ListSelected, null, new Rect(0, y, ActualWidth, _rowHeight));
                 dc.DrawText(names[i - _top], new Point(Pad, y + 1));
-                var kind = Text(Items[i].KindName, Plain, FormulaBarTheme.ListKind, 130);
+                var kind = Text(Items[i].KindName, _plain, FormulaBarTheme.ListKind, 130);
                 dc.DrawText(kind, new Point(width - Pad - kind.Width, y + 1));
                 var detailX = Pad + nameWidth + 14;
                 var room = width - Pad - kind.Width - 12 - detailX;
                 if (Items[i].Detail.Length > 0 && room > 20)
-                    dc.DrawText(Text(Items[i].Detail.Replace('\n', ' '), Plain, FormulaBarTheme.ListDetail, room), new Point(detailX, y + 1));
+                    dc.DrawText(Text(Items[i].Detail.Replace('\n', ' '), _plain, FormulaBarTheme.ListDetail, room), new Point(detailX, y + 1));
             }
 
             if (Items.Count > Shown)
