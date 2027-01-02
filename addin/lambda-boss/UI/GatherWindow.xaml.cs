@@ -1335,7 +1335,7 @@ public partial class GatherWindow
         }
         else
         {
-            LambdaNameStatus.Text = lambdaMessage;
+            LambdaNameStatus.Text = isWarning ? Theme.Words(lambdaMessage, lambdaMessage + " Ctrl+Enter to do that.") : lambdaMessage;
             LambdaNameStatus.Foreground = isWarning ? InfoBrush : ErrorBrush;
             LambdaNameStatus.Visibility = Visibility.Visible;
         }
