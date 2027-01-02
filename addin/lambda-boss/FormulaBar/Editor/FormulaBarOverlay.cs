@@ -710,6 +710,8 @@ internal sealed class FormulaBarOverlay : Window
         // At once: waiting for the next look at the bar would show the last cell's formula on this one.
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
+        else
+            StayInFront("cell shown");
         UpdateFlags();
         if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
@@ -1615,7 +1617,7 @@ internal sealed class FormulaBarOverlay : Window
     private void StayInFront(string when)
     {
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsBehind(hwnd, _xlMain))
+        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain) || !FormulaBarNative.IsBehind(hwnd, _xlMain))
             return;
         FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
         Logger.Info($"DIAG behind Excel, {when}; in front again: {!FormulaBarNative.IsBehind(hwnd, _xlMain)}");
