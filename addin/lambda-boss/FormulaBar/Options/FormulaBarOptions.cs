@@ -137,6 +137,10 @@ internal static class FormulaBarOptions
         "Anything else typed on the sheet stays Excel's own.", "f2-equals", "f2-equals", "f2-equals",
         ("f2-equals", "F2 and ="), ("f2", "F2 only"), ("click", "Only a click on it")) with { NextEdit = true };
 
+    public static readonly BarOption SlowToOpen = Pick("slow-to-open", "Editing", "If the editor is slow to open",
+        "Excel's own bar then takes the edit, with every key typed so far.", "600", "600", "600",
+        ("300", "Wait 0.3 s"), ("600", "Wait 0.6 s"), ("1000", "Wait 1 s")) with { NextEdit = true };
+
     public static readonly BarOption ShowFor = Pick("show-for", "Editing", "Cells it covers",
         "Numbers, text and dates are edited in Excel's own bar unless this says all.", "formulas", "formulas", "formulas",
         ("formulas", "Formulas"), ("all", "All cells")) with { NextEdit = true };
@@ -231,7 +235,7 @@ internal static class FormulaBarOptions
     /// <summary>Every option, in the order the options window shows them.</summary>
     public static readonly IReadOnlyList<BarOption> All = new[]
     {
-        OpenWith, ShowFor, Place, Commit, Arrows, Tab, CtrlEnter, AutoBrackets, FormatOnEdit, Chaining,
+        OpenWith, SlowToOpen, ShowFor, Place, Commit, Arrows, Tab, CtrlEnter, AutoBrackets, FormatOnEdit, Chaining,
         Autocomplete, Accept, Hints, Problems, GridColours,
         F9, AutoResults, ResultsPlace, EvalUndo, Steppers,
         Look, FontSize, Wrap, SyntaxColours, LineNumbers, CurrentLine, Minimap

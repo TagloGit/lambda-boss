@@ -657,8 +657,8 @@ internal static partial class FormulaBarCommand
                 if (parts is null)
                     return;
                 FormulaBar.Assist.FormulaBarAssist.NamesFrom(source, parts);
-                SelectionAddress();
                 FormulaBar.Assist.FormulaBarAssist.ReadFormulasOnce(source.Workbook);
+                SelectionAddress(); // last: it fails while Excel has no active window yet
             }
             catch (Exception ex)
             {
@@ -713,8 +713,14 @@ internal static partial class FormulaBarCommand
         }
 
         var excelWindow = FormulaBarNative.ForegroundExcelMain();
-        if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
+        if (_dispatcher is null)
             return false;
+        if (!FormulaBarOverlay.CanTakeKeysAnyThread)
+        {
+            KeyGate.Log($"FormulaBar: {key} left to Excel, the overlay can't take it ({FormulaBarOverlay.DoingAnyThread}, its thread last ran {FormulaBarOverlay.AwakeAgoAnyThread} ms before)");
+            return false;
+        }
+
         StepTimes.Opening.Start(StepTimes.MessageAge);
         // No window is in front for a moment during a switch. The sheet with the keyboard is there, or the key wouldn't be.
         var typedIn = excelWindow != IntPtr.Zero ? excelWindow : FormulaBarNative.TopLevelOf(FormulaBarNative.GetFocus());
@@ -736,7 +742,8 @@ internal static partial class FormulaBarCommand
         PlaceEdit();
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
-        var opening = new Opening();
+        var opening = new Opening(limitMs: int.Parse(FormulaBarOptions.Get(FormulaBarOptions.SlowToOpen), System.Globalization.CultureInfo.InvariantCulture),
+            isClickKept: KeyGate.IsClickKept);
         FormulaBarOverlay.Opening(opening, typedIn);
         FormulaBarKeyHook.LeaveNextToExcel = false;
         StepTimes.Opening.Step("key taken");
@@ -792,7 +799,7 @@ internal static partial class FormulaBarCommand
             LogIfSlow("given up");
             KeyGate.TurnBack();
             if (KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
-                ExcelEditCommit.FocusGrid(excelWindow);
+                ExcelEditCommit.FocusGrid(typedIn);
             if (!opening.TookKeyboard)
             {
                 ToExcel(release);
@@ -807,8 +814,7 @@ internal static partial class FormulaBarCommand
 
         void ToExcel(Action release)
         {
-            FormulaBarKeyHook.LeaveNextToExcel = true;
-            KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
+            FormulaBarKeyHook.LeaveNextToExcel = KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
             release();
         }
 
