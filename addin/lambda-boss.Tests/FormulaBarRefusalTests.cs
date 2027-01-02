@@ -112,6 +112,9 @@ public class FormulaBarRefusalTests
                 lost = KeyGate.LostText(2, afterEnter: false, isOpen: false);
                 overlay.TellOfKeys(lost); // the count, not a second message
                 Assert.Equal(lost, overlay.Status);
+
+                overlay.Tell("Close it again."); // doesn't take the place of it
+                Assert.Equal($"Close it again. {lost}", overlay.Status);
             }
             catch (Exception ex)
             {

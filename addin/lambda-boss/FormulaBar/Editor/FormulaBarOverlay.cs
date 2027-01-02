@@ -437,6 +437,8 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public void Tell(string message)
     {
+        if (_noticeAt is not null && _keysMessage is { } keys && Status.EndsWith(keys, StringComparison.Ordinal) && !message.EndsWith(keys, StringComparison.Ordinal))
+            message = $"{message} {keys}"; // both are for the user to know
         SetStatus(message);
         if (IsEditing)
             return;
