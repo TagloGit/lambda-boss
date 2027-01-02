@@ -17,12 +17,13 @@ public class RoundFiveTests
 
     [Fact]
     public void An_edited_lambda_keeps_its_inputs_and_what_an_optional_one_falls_back_to() =>
-        Assert.Equal(new[] { new EditedInput("from", null), new EditedInput("rights", null), new EditedInput("cap", "$B$2", Omitted: true) },
+        Assert.Equal(new[] { new EditedInput("from", null), new EditedInput("rights", null), new EditedInput("cap", "$B$2", "$B$2") },
             Edit(Old, "=tst_go(A1, B1)").Inputs);
 
     [Theory]
     [InlineData("=LAMBDA(x, [y], IF(ISOMITTED(y), x, x + y))")]
     [InlineData("=LAMBDA(x, [y], LET(y, IF(ISOMITTED(y), 2, y), z, NOT(ISOMITTED(y)), x + y + z))")]
+    [InlineData("=LAMBDA(x, [y], [w], LET(w, IF(ISOMITTED(w), 2, w), y, IF(ISOMITTED(y), w, y), x + y + w))")]
     [InlineData("=LAMBDA(x, [y], LET(z, x * 2, y, IF(ISOMITTED(y), z, y), y + z))")]
     public void An_optional_input_that_would_be_written_back_otherwise_is_not_kept_optional(string lambda)
     {
@@ -44,6 +45,20 @@ public class RoundFiveTests
         Assert.Equal(offered ? "tst_go" : null, LambdaEdits.For(cell, let, _ => Old)?.Name);
         Assert.Null(LambdaEdits.For("[tst]Sheet1!$A$2", let, _ => Old));
         Assert.Null(LambdaEdits.For(cell, let, _ => null));
+    }
+
+    [Theory]
+    [InlineData("=tst_go(A1, B1)", "$B$2", "10")]
+    [InlineData("=tst_go(A1, B1)", "$B$3", "$B$3")]
+    [InlineData("=tst_go(A1, B1, 5)", "5", "10")]
+    [InlineData("=tst_go(A1, B1, 5)", "6", "10")]
+    public void Its_default_is_the_lambdas_own_today_unless_the_let_holds_an_edited_one(string call, string inLet, string expected)
+    {
+        const string cell = "[tst]Sheet1!$D$1";
+        LambdaEdits.Remember(cell, Edit(Old, call));
+        var let = LetParser.Parse($"=LET(from, A1, rights, B1, cap, {inLet}, slots, 31, MIN(cap, MOD(from + rights, slots)) + 1)");
+        var edited = LambdaEdits.For(cell, let, _ => Old.Replace("$B$2", "10"));
+        Assert.Equal(expected, edited!.Inputs[2].DefaultNow(inLet));
     }
 
     [Fact]

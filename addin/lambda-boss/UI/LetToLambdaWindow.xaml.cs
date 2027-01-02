@@ -240,9 +240,8 @@ public partial class LetToLambdaWindow
                     continue;
                 _rows.Move(_rows.IndexOf(row), at++);
                 row.IsOptional = input.Default != null;
-                // Left out by the cell, the default is in the LET, where it may have been edited.
-                if (input.Default != null && !input.Omitted)
-                    row.DefaultExpression = input.Default!;
+                if (input.DefaultNow(row.RhsPreview) is { } value)
+                    row.DefaultExpression = value;
             }
         }
 
@@ -577,7 +576,7 @@ public partial class LetToLambdaWindow
                 var breaks = Theme.Options.On ? BreaksCalls(existingRefersTo) : null;
                 ShowNameInfo(!Theme.Options.On ? $"'{name}' already exists — Save will overwrite the existing LAMBDA."
                     : breaks == null && _edited != null && FormulaScopes.NameEquals(name, _edited.Name)
-                        ? $"Edited from {name}. Ctrl+Enter saves it back, with the same inputs."
+                        ? $"Edited from {name}. Ctrl+Enter saves it back, and the calls to it still fit."
                     : breaks != null ? $"'{name}' already exists. {breaks} Ctrl+Enter overwrites it."
                     : $"'{name}' already exists. Ctrl+Enter overwrites it.");
             }

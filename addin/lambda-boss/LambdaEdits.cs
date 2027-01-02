@@ -4,8 +4,12 @@ namespace LambdaBoss;
 
 /// <summary>A LAMBDA's input as Edit Lambda found it.</summary>
 /// <param name="Default">What an optional input falls back to; null when callers must give it.</param>
-/// <param name="Omitted">The edited cell left it out, so the value in the LET is the default itself.</param>
-internal sealed record EditedInput(string Name, string? Default, bool Omitted = false);
+/// <param name="Written">The value the LET was given for it when the edited cell left it out; else null.</param>
+internal sealed record EditedInput(string Name, string? Default, string? Written = null)
+{
+    /// <summary>The default now: as edited in the LET, if the LET holds it, or else the LAMBDA's own.</summary>
+    public string? DefaultNow(string inLet) => Default != null && Written != null && inLet.Trim() != Written.Trim() ? inLet : Default;
+}
 
 /// <summary>The LAMBDA a cell's LET came from: what LET to LAMBDA offers when it is saved back.</summary>
 /// <param name="Steps">The LET's other names, as Edit Lambda wrote it.</param>
@@ -33,25 +37,43 @@ internal static class LambdaEdits
     {
         bool Has(string name) => let.Bindings.Any(b => FormulaScopes.NameEquals(b.Name, name));
         if (!ByCell.TryGetValue(cell, out var edited) || edited.Inputs.Count == 0
-            || !LambdaSignatureParser.IsLambdaFormula(refersTo(edited.Name)) || !edited.Inputs.All(i => Has(i.Name)))
+            || refersTo(edited.Name) is not { } now || !LambdaSignatureParser.IsLambdaFormula(now) || !edited.Inputs.All(i => Has(i.Name)))
             return null;
         var kept = edited.Steps.Count(Has);
         return Squash(let.Body) == Squash(edited.Body)
                || (kept == edited.Steps.Count && let.Bindings.Count == edited.Inputs.Count + kept)
                || (kept > 0 && kept * 2 >= edited.Steps.Count)
-            ? edited
+            ? Today(edited, now, Has)
             : null;
+    }
+
+    // Its inputs as the LAMBDA has them today: it may have been saved since, from here or another cell.
+    private static EditedLambda? Today(EditedLambda edited, string definition, Func<string, bool> inLet)
+    {
+        LambdaSignature signature;
+        try
+        {
+            signature = LambdaSignatureParser.Parse(definition);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        var inputs = signature.Parameters.Select(p => new EditedInput(p, DefaultOf(signature, p),
+            edited.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, p))?.Written)).ToList();
+        return inputs.Count > 0 && inputs.All(i => inLet(i.Name)) ? edited with { Inputs = inputs } : null;
     }
 
     /// <param name="given">How many arguments the edited cell gave.</param>
     /// <param name="let">The LET written in its place.</param>
     public static EditedLambda Of(string name, LambdaSignature signature, int given, string let)
     {
-        var inputs = signature.Parameters
-            .Select((p, i) => new EditedInput(p,
-                signature.Optional.Contains(p, StringComparer.OrdinalIgnoreCase) ? DefaultOf(signature, p) : null, i >= given))
-            .ToList();
         var parsed = LetParser.IsLetFormula(let) ? LetParser.Parse(let) : null;
+        var inputs = signature.Parameters
+            .Select((p, i) => new EditedInput(p, DefaultOf(signature, p),
+                i >= given ? parsed?.Bindings.FirstOrDefault(b => FormulaScopes.NameEquals(b.Name, p))?.RhsText : null))
+            .ToList();
         return new EditedLambda(name, inputs,
             parsed?.Bindings.Select(b => b.Name).Where(n => !inputs.Any(i => FormulaScopes.NameEquals(i.Name, n))).ToList() ?? new List<string>(),
             parsed?.Body ?? "");
@@ -60,12 +82,14 @@ internal static class LambdaEdits
     /// <summary>
     ///     An optional input's default, when LET to LAMBDA would write the input back just as it is:
     ///     <c>p, IF(ISOMITTED(p), default, p)</c>, nothing else asking whether it was left out, and no
-    ///     step in the default, as it is worked out before the steps. Null otherwise: it can't be kept
+    ///     step or later input in the default, as it is worked out before those. Null otherwise: it can't be kept
     ///     optional, and the dialog then says that calls may break.
     /// </summary>
     private static string? DefaultOf(LambdaSignature signature, string input)
     {
         var body = signature.Body.Trim();
+        if (!signature.Optional.Contains(input, StringComparer.OrdinalIgnoreCase))
+            return null;
         if (!LetParser.IsLetFormula("=" + body))
             return null;
         ParsedLet let;
@@ -89,7 +113,9 @@ internal static class LambdaEdits
         var words = NameMarks.Words(value).ToList();
         var namesAStep = let.Bindings.Any(b => !signature.Parameters.Any(p => FormulaScopes.NameEquals(p, b.Name))
                                                && words.Any(w => FormulaScopes.NameEquals(w, b.Name)));
-        return asks == wrappers && !namesAStep ? value : null;
+        var namesALaterOne = signature.Parameters.SkipWhile(p => !FormulaScopes.NameEquals(p, input))
+            .Any(p => words.Any(w => FormulaScopes.NameEquals(w, p)));
+        return asks == wrappers && !namesAStep && !namesALaterOne ? value : null;
     }
 
     /// <summary>

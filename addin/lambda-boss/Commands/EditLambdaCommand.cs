@@ -85,13 +85,24 @@ internal static class EditLambdaCommand
             try
             {
                 activeCell!.Formula2 = letFormula;
-                LambdaEdits.Remember((string)activeCell.Address[External: true], LambdaEdits.Of(call.Name, signature, call.Arguments.Count, letFormula));
                 Logger.Info($"EditLambda: Expanded '{call.Name}' into LET");
             }
             catch (Exception ex)
             {
                 Logger.Error("EditLambda/SetFormula", ex);
                 ShowError($"Failed to update cell: {ex.Message}");
+                return;
+            }
+
+            try
+            {
+                LambdaEdits.Remember((string)activeCell.Address[External: true],
+                    LambdaEdits.Of(call.Name, signature, call.Arguments.Count, letFormula));
+            }
+            catch (Exception ex)
+            {
+                // The cell is written. LET to LAMBDA only won't know what it was.
+                Logger.Error("EditLambda/Remember", ex);
             }
         }
         catch (Exception ex)
