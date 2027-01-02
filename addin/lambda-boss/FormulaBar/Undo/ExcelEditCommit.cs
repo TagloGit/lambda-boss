@@ -181,7 +181,7 @@ internal static class ExcelEditCommit
             {
                 _away = true;
                 Logger.Info("FormulaBar: another program came in front during a commit");
-                KeyGate.Drop();
+                KeyGate.Drop("another program is in front");
             }
 
             if (_opening || KeyGate.BatchDelivered)

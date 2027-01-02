@@ -142,7 +142,7 @@ internal sealed class FormulaBarTextCommands
         _formatted = null;
         _formattedFrom = null;
         if (_commitPending)
-            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
         _commitPending = false;
         _namesTimer.Stop();
         UpdateMinimap();
@@ -154,7 +154,7 @@ internal sealed class FormulaBarTextCommands
         {
             // Typing after Enter: the pending commit is off.
             _commitPending = false;
-            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
             _namesTimer.Stop();
             _overlay.SetStatus(null);
         }
@@ -335,7 +335,7 @@ internal sealed class FormulaBarTextCommands
                     return null;
                 case ChainCommitKind.Refuse:
                     _overlay.SetStatus(decision.Message);
-                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
+                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
                     return null;
                 case ChainCommitKind.Transpiled:
                     Logger.Info("FormulaBar: chained text transpiled on Enter");
@@ -589,7 +589,7 @@ internal sealed class FormulaBarTextCommands
         _commitPending = false;
         if (!_overlay.IsEditing)
         {
-            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop("the commit is off");
             return;
         }
 

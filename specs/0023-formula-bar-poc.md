@@ -246,6 +246,21 @@ taste decides, both ways exist behind an option.
   for it, a key it takes late goes before the others', and they bring their own Shift and Ctrl. If Alt
   or Win seems down for 10 s, its release was lost: what was kept is dropped, the commit ends as
   refused and the keyboard is the user's again.
+  What to keep and what to play back is decided in `GateKeeper`, which makes no Windows calls:
+  `KeyGateRandomTests` runs it through 6,000 random typings on a model of Windows, and checks that
+  every key arrives once, in order and in the right window, and that no modifier stays down. A new rule
+  goes in there first. The one exception: keys still on their way when another program comes in front may
+  lose their Shift or Ctrl, and until Excel has refused that commit, come after keys typed on coming back.
+  Known limit: Ctrl pressed within milliseconds of an AltGr letter can be lost. Known fault, skipped in
+  the test until it is fixed: Excel sometimes takes all waiting presses before the releases between them,
+  so a letter typed after Shift came up can get Shift (seen at 5 to 12 ms a key).
+  Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+- **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
+  for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
+  rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
+  comes later takes nothing (`Opening`).
+- **After a refused formula** the keys typed since Enter are given up only once both threads have
+  taken theirs, so that a late one can't end in the formula that is still open.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
