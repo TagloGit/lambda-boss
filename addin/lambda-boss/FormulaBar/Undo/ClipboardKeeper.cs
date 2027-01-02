@@ -60,12 +60,36 @@ internal sealed class ClipboardKeeper
     ///     Puts <paramref name="text" /> on the clipboard, keeping what was there. False, with the
     ///     clipboard as it was, when another program has it open. Excel's thread.
     /// </summary>
-    public bool Borrow(string text)
+    public bool Borrow(string text) => Borrow(text, 8);
+
+    /// <summary>
+    ///     Our text is on the clipboard and nobody has it open: a paste brings it. What another program
+    ///     put there since is the user's now: it is kept, and ours goes on again. False: not now.
+    /// </summary>
+    public bool Ready(string text)
+    {
+        if (!IsOurs)
+        {
+            _kept.Clear();
+            _borrowed = false;
+            return Borrow(text, 1);
+        }
+
+        if (!Open(1))
+            return false;
+        CloseClipboard();
+        return true;
+    }
+
+    /// <summary>Nothing else has been copied since.</summary>
+    public bool IsOurs => _borrowed && GetClipboardSequenceNumber() == _ours;
+
+    private bool Borrow(string text, int tries)
     {
         if (_window == IntPtr.Zero)
             _window = CreateWindowEx(0, "STATIC", "LambdaBossClipboard", 0, 0, 0, 0, 0, new IntPtr(-3) /* message-only */,
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-        if (!Open())
+        if (!Open(tries))
             return false;
         try
         {

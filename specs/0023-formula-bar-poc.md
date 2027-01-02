@@ -236,8 +236,13 @@ taste decides, both ways exist behind an option.
 ### Committing (option `commit`)
 
 - **`excel` (default).** The overlay hands the text to Excel's own edit: clipboard, focus to the
-  grid, F2, and once Excel is seen to be editing one `SendInput` batch (select all, Ctrl+V, the
-  user's finishing key). 65–140 ms in the VM. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+  grid, F2, and once Excel is seen to be editing select all and Ctrl+V. The user's finishing key only
+  goes once the text is seen in Excel's edit. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+- **A commit counts as done only when the cell shows it** (`CommitCheck`). A paste brings nothing while
+  another program has the clipboard, and could bring that program's text. So it waits for the clipboard,
+  up to 2 s, and pastes again until the text is in the edit; nothing else is ever entered. If the cell
+  still doesn't have it after Enter (a macro emptied it, say), or the 2 s are over, the overlay stays
+  open with the text and says so, and the keys typed since are dropped.
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
@@ -265,7 +270,8 @@ taste decides, both ways exist behind an option.
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
-  and `.`, R1C1, a number in a percent cell, F2 not opening an edit (a macro has the key), or no clipboard or keyboard to be had. `DirectUndo`
+  and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
+  Excel's earlier undo steps are gone. `DirectUndo`
   then offers Ctrl+Z and Ctrl+Y over the bar's own edits, 100 deep. Any other edit ends that list,
   as Excel clears it. An array formula written this way can't be undone.
 

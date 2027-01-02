@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
+using ExcelDna.Integration;
+
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
 
@@ -12,15 +14,21 @@ internal sealed record EditCommit(
     string Text,
     bool Unchanged,
     FinishKey Finish,
-    Func<bool> IsWritten,
+    string Before,
+    Func<string> Now,
     Action Succeeded,
     Action<string?> Failed,
-    Action NoEdit);
+    Action<string> NotIn,
+    Action NoEdit)
+{
+    /// <summary>The cell isn't as it was, or has the text.</summary>
+    public bool IsWritten() => Now() is var now && (now != Before || now == Text);
+}
 
 /// <summary>
 ///     Writes a cell the way the user would in Excel's bar: F2, paste, Enter, as real keys (spec 0023,
 ///     second pass). So Ctrl+Z works, with everything before it still there. F2 goes alone; once Excel
-///     is seen to be editing, the rest goes in one piece, and a timer watches Excel work through it.
+///     is seen to be editing, the paste; once the text is seen in the edit, Enter. A timer watches.
 ///     F2 not opening an edit (a macro has the key) is <see cref="EditCommit.NoEdit" />. Excel refusing (a dialog, or staying in
 ///     its edit) is cleared away and reported, and the overlay still has the text. Excel's thread only.
 /// </summary>
@@ -45,6 +53,21 @@ internal static class ExcelEditCommit
     /// <summary>F2 was sent, the rest not yet.</summary>
     private static bool _opening;
 
+    /// <summary>In the edit, and Enter not sent yet.</summary>
+    private static bool _filling;
+
+    /// <summary>The paste has to wait: another program has the clipboard.</summary>
+    private static bool _fillWaits;
+
+    /// <summary>How long another program may keep the clipboard.</summary>
+    private const int FillMs = 2000;
+
+    private static int _fillSince;
+    private static string? _editBefore;
+    private static bool _wasInEdit;
+    private static CommitCheck.Verdict _verdict; // of the last look at the edit
+    private static bool _f2Again;
+
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
 
@@ -55,6 +78,9 @@ internal static class ExcelEditCommit
     private static int _notDelivered;
     private static string? _reason;
 
+    /// <summary>Excel didn't object, and still the text isn't in: why.</summary>
+    private static string? _notIn;
+
     /// <summary>A commit's keys are on their way: selection and cell changes now are its own.</summary>
     public static bool IsRunning => _job is not null;
 
@@ -63,7 +89,7 @@ internal static class ExcelEditCommit
 
     /// <summary>
     ///     Starts a commit; the source cell must be active and the key gate holding. False, with
-    ///     nothing touched, when the clipboard or the keyboard can't be had: write directly instead.
+    ///     nothing touched, when the keyboard can't be had: write directly instead.
     /// </summary>
     public static bool Start(EditCommit job)
     {
@@ -77,11 +103,7 @@ internal static class ExcelEditCommit
         if (content == CommitKeys.Content.Paste)
         {
             clipboard = new ClipboardKeeper();
-            if (!clipboard.Borrow(job.Text))
-            {
-                Logger.Info("FormulaBar: the clipboard is busy: writing directly");
-                return false;
-            }
+            clipboard.Borrow(job.Text); // busy: there is time until Excel's edit is open
         }
 
         if (!FocusGrid(job.ExcelWindow))
@@ -103,9 +125,12 @@ internal static class ExcelEditCommit
         _content = content;
         _opening = true;
         _ticks = _quietTicks = _escapes = _notDelivered = 0;
-        _changed = _refused = _away = false;
+        _changed = _refused = _away = _filling = _fillWaits = _wasInEdit = false;
+        _editBefore = null;
+        _verdict = CommitCheck.Verdict.Done;
+        _f2Again = false;
         _switchingSince = null;
-        _reason = null;
+        _reason = _notIn = null;
         _timerProc = OnTimer;
         _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TickMs, _timerProc);
         return true;
@@ -161,7 +186,7 @@ internal static class ExcelEditCommit
         {
             Logger.Error("FormulaBar/commit watch", ex);
             if (_ticks > MaxTicks)
-                End(_changed);
+                End(_changed && _wasInEdit);
         }
     }
 
@@ -184,7 +209,7 @@ internal static class ExcelEditCommit
                 KeyGate.Drop("another program is in front");
             }
 
-            if (_opening || KeyGate.BatchDelivered)
+            if (_opening || _filling || KeyGate.BatchDelivered)
                 _clipboard?.Restore(); // Excel has pasted already, or won't
         }
 
@@ -204,7 +229,7 @@ internal static class ExcelEditCommit
         if (_ticks > MaxTicks)
         {
             Logger.Info("FormulaBar: Excel didn't finish the edit in time");
-            End(_changed);
+            End(!_filling && _changed && IsIn(job));
             return;
         }
 
@@ -246,23 +271,43 @@ internal static class ExcelEditCommit
                 _opening = false;
                 _notDelivered = 0;
                 KeyGate.HoldOn(); // after a long wait for Alt it may have opened
-                var modifiers = KeyGate.HeldModifiers();
-                if (!KeyGate.SendBatch(CommitKeys.Fill(Down(modifiers), _content, job.Finish), modifiers, job.ExcelWindow))
+                if (_content == CommitKeys.Content.Unchanged)
                 {
-                    _refused = true; // leave the edit, and say so
-                    _reason = "Excel lost the keyboard before it was in.";
+                    Send(job, down => CommitKeys.Finish(down, job.Finish));
+                    return;
                 }
 
+                _filling = true;
+                _fillSince = Environment.TickCount;
+                _editBefore = EditText();
+                Fill(job);
                 return;
             }
 
             if (_quietTicks++ < 3)
                 return;
+            if (!_f2Again)
+            {
+                _f2Again = true;
+                Logger.Info("FormulaBar: F2 didn't open Excel's edit: once more");
+                Send(job, CommitKeys.OpenEdit);
+                return;
+            }
+
             StopTimer();
             _job = null;
             _clipboard?.Restore();
             _clipboard = null;
             job.NoEdit();
+            return;
+        }
+
+        if (editing && _filling && !_refused && !_away)
+        {
+            if (_fillWaits || !IsFilled(job))
+                Fill(job);
+            else
+                Send(job, down => CommitKeys.Finish(down, job.Finish));
             return;
         }
 
@@ -282,7 +327,77 @@ internal static class ExcelEditCommit
 
         // After a dialog only the cell tells: one that warned leaves the formula in it, and a
         // refused value (validation) is announced as a change and then taken back.
-        End(_refused || _away ? !_opening && job.IsWritten() : _changed || job.Unchanged || job.IsWritten());
+        End(_refused || _away ? !_opening && !_filling && job.IsWritten()
+            : job.Unchanged || ((_changed || job.IsWritten()) && IsIn(job)));
+    }
+
+    /// <summary>Pastes the text, or waits for the clipboard; too long, and the commit is refused.</summary>
+    private static void Fill(EditCommit job)
+    {
+        if (unchecked(Environment.TickCount - _fillSince) > FillMs)
+        {
+            Logger.Info("FormulaBar: the text didn't get into Excel's edit: another program keeps the clipboard");
+            _refused = true;
+            _notIn = "another program is using the clipboard";
+            return;
+        }
+
+        _fillWaits = _content == CommitKeys.Content.Paste && !_clipboard!.Ready(job.Text);
+        if (!_fillWaits)
+            Send(job, down => CommitKeys.Fill(down, _content), entering: false);
+    }
+
+    private static bool IsFilled(EditCommit job)
+    {
+        if (_content == CommitKeys.Content.Empty)
+            return true;
+        var edit = EditText();
+        var verdict = CommitCheck.InEdit(job.Text, edit, _editBefore, _clipboard!.IsOurs);
+        if (verdict != CommitCheck.Verdict.Done && verdict != _verdict)
+            Logger.Info($"FormulaBar: after the paste Excel's edit has {edit?.Length.ToString() ?? "unknown"} characters, not {job.Text.Length} ({verdict})");
+        _verdict = verdict;
+        _wasInEdit = verdict == CommitCheck.Verdict.Done;
+        return verdict != CommitCheck.Verdict.Missing;
+    }
+
+    /// <summary>After Enter: the cell has it.</summary>
+    private static bool IsIn(EditCommit job)
+    {
+        var verdict = CommitCheck.InCell(job.Text, job.Before, job.Now(), _wasInEdit);
+        if (verdict == CommitCheck.Verdict.Missing)
+        {
+            Logger.Info("FormulaBar: after Enter the cell doesn't have the text");
+            _notIn = "Excel took it, but the cell doesn't show it";
+        }
+        else if (verdict == CommitCheck.Verdict.Unsure && !_wasInEdit)
+            Logger.Info("FormulaBar: after Enter the cell has something else than the text: taken as Excel's form of it");
+        return verdict != CommitCheck.Verdict.Missing;
+    }
+
+    /// <param name="entering">False: Enter is still to come.</param>
+    private static void Send(EditCommit job, Func<List<ushort>, List<KeyStroke>> keys, bool entering = true)
+    {
+        _notDelivered = _quietTicks = 0;
+        var modifiers = KeyGate.HeldModifiers();
+        if (KeyGate.SendBatch(keys(Down(modifiers)), modifiers, job.ExcelWindow))
+        {
+            _filling = !entering;
+            return;
+        }
+
+        _refused = true; // leave the edit, and say so
+        _reason = "Excel lost the keyboard before it was in.";
+    }
+
+    /// <summary>What Excel's edit has in it; null when it doesn't say.</summary>
+    private static string? EditText()
+    {
+        var info = new XlCall.FmlaInfo();
+        if (XlCall.PenHelper(XlCall.xlGetFmlaInfo, ref info) != 0 || info.wPointMode == 0)
+            return null;
+        if (info.cch <= 0)
+            return "";
+        return info.lpch == IntPtr.Zero ? null : Marshal.PtrToStringUni(info.lpch, info.cch);
     }
 
     /// <summary>
@@ -296,7 +411,7 @@ internal static class ExcelEditCommit
         if (editing)
             PostMessage(FormulaBarNative.GetFocus(), WmKeyDown, new IntPtr(CommitKeys.VkEscape), new IntPtr(1));
         _reason = "Alt or the Windows key seems to be held down. Tap it, then press Enter again.";
-        End(!editing && !_opening && (_changed || job.IsWritten()));
+        End(!editing && !_opening && !_filling && (_changed || job.IsWritten()) && IsIn(job));
     }
 
     /// <summary>One key to <paramref name="front" />, a window of Excel's own thread. False when it isn't in front.</summary>
@@ -317,6 +432,8 @@ internal static class ExcelEditCommit
                     + $"({job.Text.Length} characters, {job.Finish})");
         if (written)
             job.Succeeded();
+        else if (_notIn is not null)
+            job.NotIn(_notIn);
         else
             job.Failed(_reason ?? (_away ? "another program came in front before it was in." : null));
     }

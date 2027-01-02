@@ -762,7 +762,8 @@ internal static class FormulaBarCommand
         if (why is null)
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
-                IsWritten: () => CellText((dynamic)cellObject) is var now && (now != before || now == request.Text),
+                Before: before,
+                Now: () => CellText((dynamic)cellObject),
                 Succeeded: () => AfterCommit(window),
                 Failed: dialog =>
                 {
@@ -770,17 +771,24 @@ internal static class FormulaBarCommand
                     var message = RejectionMessage(request.Text, dialog);
                     Refuse(message);
                 },
-                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
+                NotIn: why =>
+                {
+                    Logger.Info($"FormulaBar: the formula isn't in {source}: {why}");
+                    Refuse($"Not in {source.Address} yet: {why}. What you typed since was dropped. Press Enter to try again, or Esc to discard.");
+                },
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit", tell: true))));
             if (started)
                 return;
-            why = "Excel's edit wasn't available";
+            WriteInstead(request, window, "Excel's edit wasn't available", tell: true);
+            return;
         }
 
         WriteInstead(request, window, why);
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
-    private static void WriteInstead(CommitRequest request, IntPtr window, string why)
+    /// <param name="tell">The user isn't used to it in this workbook: say that Excel's undo list is gone.</param>
+    private static void WriteInstead(CommitRequest request, IntPtr window, string why, bool tell = false)
     {
         var source = request.Source;
         var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
@@ -796,6 +804,8 @@ internal static class FormulaBarCommand
         try
         {
             WriteInstead(cell, request, window);
+            if (tell && !request.Unchanged)
+                Post(o => o.SetPassingStatus("Entered directly: Excel's earlier undo steps are gone"));
         }
         catch (Exception ex)
         {
