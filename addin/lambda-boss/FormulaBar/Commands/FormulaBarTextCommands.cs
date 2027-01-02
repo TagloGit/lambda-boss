@@ -59,6 +59,9 @@ internal sealed class FormulaBarTextCommands
     // Enter while this edit's names are still being read: committed again when they arrive, or
     // written as typed after NamesWait.
     private readonly DispatcherTimer _namesTimer;
+
+    // Folds are found again once typing pauses: it parses the whole formula.
+    private readonly DispatcherTimer _foldTimer;
     private bool _commitPending;
     private bool _namesGivenUp;
 
@@ -74,7 +77,7 @@ internal sealed class FormulaBarTextCommands
     private string? _formattedFrom;
     private string? _formatted;
 
-    private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results)
+    private FormulaBarTextCommands(FormulaBarOverlay overlay, FormulaBarResults? results, Assist.FormulaBarAssist assist)
     {
         _overlay = overlay;
         _results = results;
@@ -89,6 +92,11 @@ internal sealed class FormulaBarTextCommands
         overlay.SidePanel.Children.Add(_minimap);
 
         _occurrences = new OccurrenceEditing(_editor, overlay.SetStatus);
+        _ = new TextKeys(overlay, () => assist.Catalog, () => _occurrences.IsActive, () => results?.ClosingBracketTyped());
+        assist.AcceptLinked = _occurrences.Accept;
+
+        _foldTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+        _foldTimer.Tick += (_, _) => UpdateFoldings();
 
         _namesTimer = new DispatcherTimer { Interval = NamesWait };
         _namesTimer.Tick += (_, _) =>
@@ -113,8 +121,8 @@ internal sealed class FormulaBarTextCommands
     }
 
     /// <summary>Adds the text features to the overlay. Window thread.</summary>
-    public static FormulaBarTextCommands Attach(FormulaBarOverlay overlay, FormulaBarResults? results) =>
-        new(overlay, results);
+    public static FormulaBarTextCommands Attach(FormulaBarOverlay overlay, FormulaBarResults? results,
+        Assist.FormulaBarAssist assist) => new(overlay, results, assist);
 
     // ------------------------------------------------------------ the overlay's events
 
@@ -158,7 +166,8 @@ internal sealed class FormulaBarTextCommands
             _overlay.SetStatus(null);
         }
 
-        UpdateFoldings();
+        _foldTimer.Stop();
+        _foldTimer.Start();
         UpdateMinimap();
     }
 
@@ -385,6 +394,7 @@ internal sealed class FormulaBarTextCommands
             return;
         }
 
+        _occurrences.End();
         var text = _editor.Text;
         var at = target.Occurrences.FirstOrDefault(o => o.Touches(_editor.CaretOffset));
         if (at.Length == 0)
@@ -419,27 +429,23 @@ internal sealed class FormulaBarTextCommands
     {
         var doc = _editor.Document;
         var caret = doc.CreateAnchor(_editor.CaretOffset);
-        doc.BeginUpdate();
-        try
+        using (doc.RunUpdate())
         {
             foreach (var span in target.Occurrences.OrderByDescending(s => s.Start))
             {
                 var old = doc.GetText(span.Start, span.Length);
                 doc.Replace(span.Start, span.Length, old.StartsWith("[", StringComparison.Ordinal) ? "[" + newName + "]" : newName);
             }
-        }
-        finally
-        {
-            doc.EndUpdate();
-        }
 
-        _editor.CaretOffset = caret.IsDeleted ? Math.Min(_editor.CaretOffset, doc.TextLength) : caret.Offset;
+            _editor.CaretOffset = caret.IsDeleted ? Math.Min(_editor.CaretOffset, doc.TextLength) : caret.Offset;
+        }
     }
 
     // ------------------------------------------------------------ folding (#20)
 
     private void UpdateFoldings()
     {
+        _foldTimer.Stop();
         var regions = FoldRegions.Find(_editor.Text);
         if (regions is null)
             return; // mid-typing: keep the last ones (AvalonEdit moves them with the text)
@@ -449,12 +455,16 @@ internal sealed class FormulaBarTextCommands
 
     private void FoldAtCaret(bool fold)
     {
+        UpdateFoldings(); // typing may have moved ahead of them
         var caret = _editor.CaretOffset;
         var around = _folding.AllFoldings.Where(f => f.StartOffset <= caret && caret <= f.EndOffset).ToList();
         // Fold the innermost open one; unfold the outermost folded one (it hides the rest).
         var section = fold
             ? around.Where(f => !f.IsFolded).OrderBy(f => f.Length).FirstOrDefault()
             : around.Where(f => f.IsFolded).OrderByDescending(f => f.Length).FirstOrDefault();
+        // Beside the brackets, not between them: the one that starts on the caret's line.
+        var line = _editor.Document.GetLineByOffset(caret);
+        section ??= _folding.AllFoldings.FirstOrDefault(f => f.IsFolded != fold && f.StartOffset >= line.Offset && f.StartOffset <= line.EndOffset);
         if (section is null)
             return;
         section.IsFolded = fold;
@@ -677,20 +687,68 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ helpers
 
-    /// <summary>Replaces the text as one undo step (only the part that changed), caret at <paramref name="caret" />.</summary>
+    /// <summary>
+    ///     Replaces the text as one undo step (only the part that changed), caret at
+    ///     <paramref name="caret" />. What was folded stays folded where the same bracket is still there,
+    ///     and undoing brings back text, caret and folds together.
+    /// </summary>
     private void ReplaceText(string newText, int caret)
     {
         var old = _editor.Text;
+        UpdateFoldings();
+        var folded = _folding.AllFoldings.Where(f => f.IsFolded).Select(f => f.StartOffset).ToList();
         var prefix = CommonPrefix(old, newText);
         var suffix = 0;
         while (suffix < old.Length - prefix && suffix < newText.Length - prefix
                                             && old[old.Length - 1 - suffix] == newText[newText.Length - 1 - suffix])
             suffix++;
-        _editor.Document.Replace(prefix, old.Length - prefix - suffix, newText.Substring(prefix, newText.Length - prefix - suffix));
-        _editor.Select(Math.Min(caret, newText.Length), 0);
-        _editor.CaretOffset = Math.Min(caret, newText.Length);
+        var document = _editor.Document;
+        caret = Math.Min(caret, newText.Length);
+        using (document.RunUpdate())
+        {
+            document.Replace(prefix, old.Length - prefix - suffix, newText.Substring(prefix, newText.Length - prefix - suffix));
+            _editor.Select(caret, 0);
+            _editor.CaretOffset = caret;
+            if (folded.Count > 0)
+            {
+                var after = folded.Select(f => CaretMap.AfterWhitespaceChange(old, f, newText, afterCharacter: true)).ToList();
+                document.UndoStack.Push(new FoldState(this, folded, after));
+                RestoreFoldsSoon(after);
+            }
+        }
+
         _editor.TextArea.Caret.BringCaretToView();
         _overlay.SetStatus(null);
+    }
+
+    /// <summary>Folds the calls whose brackets open at <paramref name="starts" />, once the text has settled.</summary>
+    private void RestoreFoldsSoon(IReadOnlyCollection<int> starts) =>
+        _editor.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            UpdateFoldings();
+            foreach (var f in _folding.AllFoldings)
+                if (starts.Contains(f.StartOffset))
+                    f.IsFolded = true;
+            AfterFoldChange();
+        }), DispatcherPriority.Normal);
+
+    /// <summary>What was folded before and after a rewrite, for undo and redo.</summary>
+    private sealed class FoldState : ICSharpCode.AvalonEdit.Document.IUndoableOperation
+    {
+        private readonly FormulaBarTextCommands _owner;
+        private readonly IReadOnlyCollection<int> _before;
+        private readonly IReadOnlyCollection<int> _after;
+
+        public FoldState(FormulaBarTextCommands owner, IReadOnlyCollection<int> before, IReadOnlyCollection<int> after)
+        {
+            _owner = owner;
+            _before = before;
+            _after = after;
+        }
+
+        public void Undo() => _owner.RestoreFoldsSoon(_before);
+
+        public void Redo() => _owner.RestoreFoldsSoon(_after);
     }
 
     private static int CommonPrefix(string a, string b)

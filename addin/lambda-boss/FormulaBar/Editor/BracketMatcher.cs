@@ -25,6 +25,9 @@ internal static class BracketMatcher
             return null;
         caret = Math.Max(0, Math.Min(caret, text.Length));
 
+        if (!((caret > 0 && text[caret - 1] is '(' or ')') || (caret < text.Length && text[caret] is '(' or ')')))
+            return null; // most keys: no need to read the whole text
+
         var partner = Pairs(text);
         foreach (var pos in new[] { caret - 1, caret })
         {

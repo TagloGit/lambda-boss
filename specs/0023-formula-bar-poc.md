@@ -123,6 +123,9 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Tab, Shift+Tab | Excel's: write and move right or left (option `tab`: two spaces); in a list, or straight after a name, complete it |
 | Editing | Ctrl+Enter, Ctrl+Shift+Enter | Excel's: fill the selection, or an array formula (option `ctrl-enter`: new line) |
 | Editing | Alt+Enter | new line, always |
+| Editing | Ctrl+Left/Right (+Shift), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
+| Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
+| Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
@@ -130,8 +133,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Ctrl+Space | open the list (also with it closed) |
 | List open | Up, Down, PgUp, PgDn | move |
 | List open | Tab | insert the selected item |
-| List open | Enter | insert an item picked with the arrows that the typed word is a strict prefix of; otherwise close the list and commit |
-| List open | `(` | insert the selected function and its bracket |
+| List open | Enter | close the list and commit what's typed; with `accept` on `tab-enter`, finish a half-typed word or insert an item picked with the arrows |
+| List open | click | insert the item |
 | List open | Esc | close the list only |
 | Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
 | Results | Shift+F9 | back to the narrower part |
@@ -203,6 +206,21 @@ taste decides, both ways exist behind an option.
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
 
+### Typing
+
+- **Typing always wins.** A key changes the text and nothing else. The list, the tip and the markers
+  are worked out in one pass after the key is drawn, and no typed character accepts anything: `(`
+  used to insert the selected function, which turned `=SUM(` typed fast into whatever was selected.
+- **The list opens** on the first letter (`autocomplete` = `instant`), not over a finished cell
+  reference, in a string, or on a new LET name. Where a LET's next argument may be a new name or the
+  result, it waits for three letters, unless one of the formula's own names fits.
+- **Order:** starts with what's typed, then a later word does, then contains it. Within each: the
+  formula's own names, then what the formula and the workbook use, then everyday functions.
+- **Tables:** inside `[ ]` the columns, `@`, `#Headers` and so on. Arguments with fixed values
+  (match_mode, GROUPBY's function) list them with their meanings (`Assist/ArgumentValues.cs`).
+- **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
+  settings.json, logs the time from key to drawn text for each edit.
+
 ### Results on demand
 
 - A value shows only when asked for, and goes by itself: in `near` at the next key, in `card` and
@@ -210,12 +228,17 @@ taste decides, both ways exist behind an option.
   but pins go when the edit ends. `line` has no pins.
 - **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
   if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
-  the yes to "this would clear Excel's undo list"; F9 twice does. A fold's table is nearly always over
+  the yes to "this would clear Excel's undo list"; F9 twice does, or the same step key twice. A step
+  always shows something: its value or that question. A fold's table is nearly always over
   255 characters, so opening the debugger asks once.
-- After an evaluation over 300 ms the automatic ones pause, and say so, until a quick one.
-- Numbers show as Excel's General. A date shows as one only if it can be followed back to cells
-  formatted as dates.
-- Replace refuses what can't be typed back: over 8,192 characters, a text over 255, or an error other
+- **A value belongs to the text it was asked for.** One still on its way when the text changes is dropped.
+- The automatic ones run one at a time and the newest wins. After one over 300 ms, or none within
+  10 s, they pause, and say so, until a quick one asked for. A slow pin is never read again by itself.
+- Numbers show as Excel's General. A date shows as one only if it must come from cells
+  formatted as dates: a reference, or a function that returns part of one range. `IF`, `IFERROR`,
+  `VSTACK`, `MAX`, and `XLOOKUP` or `FILTER` with a fallback show the number.
+- Replace refuses a part of a formula that doesn't read as a whole, and anything in the body of a
+  LAMBDA that runs per step (it has a value for each). It also refuses what can't be typed back: over 8,192 characters, a text over 255, or an error other
   than the seven old ones (Excel refuses `=#CALC!` and `=#SPILL!`, also inside an array).
 - A `SCAN` that carries an array makes Excel show its "Nested Arrays" warning bar over the sheet, also
   from the hidden sheet: the Steps table checks with a `REDUCE` first.

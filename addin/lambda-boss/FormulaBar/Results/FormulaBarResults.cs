@@ -315,7 +315,14 @@ internal sealed class FormulaBarResults
     /// <summary>A typed <c>)</c> that closes a call evaluates it after a pause (<c>auto-results</c> = paren).</summary>
     private void OnTextEntered(object sender, TextCompositionEventArgs e)
     {
-        if (e.Text != ")" || !_overlay.IsEditing || AutoMode != "paren")
+        if (e.Text == ")")
+            ClosingBracketTyped();
+    }
+
+    /// <summary>A <c>)</c> was typed, or stepped over: the call it closes is evaluated after a moment (option <c>auto-results</c>).</summary>
+    public void ClosingBracketTyped()
+    {
+        if (!_overlay.IsEditing || AutoMode != "paren")
             return;
         var target = ResultTargets.ClosedCall(_overlay.Text, _overlay.CaretOffset);
         if (target is null)

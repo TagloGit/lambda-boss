@@ -116,8 +116,8 @@ internal static class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
-                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
                     }
                     catch (Exception ex)
                     {
@@ -438,6 +438,7 @@ internal static class FormulaBarCommand
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
+        FormulaBarOverlay.Opening();
         KeyGate.Hold();
         Post(o =>
         {
