@@ -806,8 +806,8 @@ internal sealed class FormulaBarOverlay : Window
 
     private void RefocusIfMouseUp()
     {
-        if (!_refocusWhenMouseUp || !IsEditing)
-            return;
+        if (!_refocusWhenMouseUp || !IsEditing || _committing)
+            return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         _refocusWhenMouseUp = false;
