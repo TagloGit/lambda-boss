@@ -528,7 +528,7 @@ internal static class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         FormulaBarOverlay.Opening();
-        KeyGate.ReleaseOnceOpen();
+        KeyGate.ReleaseOnceOpen(() => Post(_ => KeyGate.Release()));
         Post(o =>
         {
             try
@@ -836,14 +836,16 @@ internal static class FormulaBarCommand
 
     /// <summary>
     ///     Plays the kept keys back to Excel, once the overlay has taken those still waiting for it
-    ///     (below input in priority): released sooner, such a key would come after later ones.
+    ///     (below input in priority): released sooner, such a key would come after later ones. Excel's thread.
     /// </summary>
     private static void ReleaseToExcel()
     {
+        var taken = false;
         if (_dispatcher is { HasShutdownStarted: false } dispatcher)
-            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(KeyGate.Release));
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Volatile.Write(ref taken, true)));
         else
-            KeyGate.Release();
+            taken = true;
+        KeyGate.ReleaseWhen(() => Volatile.Read(ref taken), KeyGate.Release);
     }
 
     /// <summary>
