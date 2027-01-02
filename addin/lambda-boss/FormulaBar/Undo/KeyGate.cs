@@ -464,7 +464,7 @@ internal static class KeyGate
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && CommitKeys.KindOf((ushort)wParam.ToInt64()) == 0
                     && (!IsDown(CommitKeys.VkMenu) || IsDown(CommitKeys.VkControl)))
                     _overlayKeyAt = Environment.TickCount;
-                else if (down && !IsPlayBackScan(scan))
+                if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread && !IsPlayBackScan(scan))
                     _excelActed = Environment.TickCount;
                 if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
                     _enterAt = Environment.TickCount;

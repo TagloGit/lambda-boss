@@ -471,11 +471,11 @@ internal sealed class FormulaBarOverlay : Window
         }
     }
 
-    /// <summary>The save went through after all, without the formula.</summary>
+    /// <summary>A save goes through without the formula. Said before it is made: the user can still cancel a Save As.</summary>
     public void TellSavedWithout()
     {
         _isNotSaved = false;
-        Tell("The workbook was saved without this formula: it isn't in its cell yet.");
+        Tell("This save leaves the formula in the bar out: it isn't in its cell yet.");
     }
 
     /// <summary>What the strip shows: <see cref="Status" />, and that the workbook isn't saved.</summary>
