@@ -136,16 +136,18 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | List open | Enter | close the list and commit what's typed; with `accept` on `tab-enter`, finish a half-typed word or insert an item picked with the arrows |
 | List open | click | insert the item |
 | List open | Esc | close the list only |
-| Results | F9 | a chain link at the caret, else the selection, else the innermost call (read-only too) |
+| Results | F9 | show a value: the chain link at the caret, else the selection, else the innermost call, else the whole formula (read-only too). Again: the call around it |
+| Results | Shift+F9 | back to the narrower part |
+| Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
-| Results | typing `)` | evaluate the call it closes after 300 ms (`FormulaBarAutoEvaluate`) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`) |
 | Results | Ctrl+Shift+E | error origin |
 | Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
 | Text | Ctrl+D | next occurrence (Esc ends; Backspace/Delete act on all) |
 | Text | Ctrl+Shift+[, Ctrl+Shift+] | fold, unfold at the caret (read-only too) |
 | Text | Ctrl+Shift+Up, Ctrl+Shift+Down | chain, expand |
-| Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last) |
+| Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last), also with `steppers` off |
 | Debugger | Ctrl+Shift+G | panel; docked, it closes when the edit ends and reopens on the next edit |
 | Read-only floating, focused | Enter, F2 / Esc | edit / keyboard back to Excel |
 
@@ -204,6 +206,33 @@ taste decides, both ways exist behind an option.
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
 
+### Results on demand
+
+- A value shows only when asked for, and goes by itself: in `near` at the next key, in `card` and
+  `line` at the next edit; `side` keeps the last 8 and greys the ones from before the last edit. All
+  but pins go when the edit ends. `line` has no pins.
+- **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
+  if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
+  the yes to "this would clear Excel's undo list"; only F9 does, pressed while that
+  question shows, in every `f9` setting. Alt+Right then waits: it is tapped faster than one reads.
+  Outside an edit F9 stays Excel's, and the question is a link to click. A step
+  always shows something: its value or that question. A fold's table is nearly always over
+  255 characters, so opening the debugger asks once.
+- **A value belongs to the text it was asked for.** One still on its way when the text changes is dropped.
+- The automatic ones run one at a time and the newest wins. After one over 300 ms, or none within
+  10 s, they pause, and say so, until a quick one asked for. A slow pin is never read again by itself.
+- Numbers show as Excel's General. A date shows as one only if it must come from cells
+  formatted as dates: a reference, or a function that returns part of one range. `IF`, `IFERROR`,
+  `VSTACK`, `MAX`, and `XLOOKUP` or `FILTER` with a fallback show the number.
+- Replace refuses a part of a formula that doesn't read as a whole, and anything in the body of a
+  LAMBDA that runs per step (it has a value for each). It also refuses what can't be typed back: over 8,192 characters, a text over 255, or an error other
+  than the seven old ones (Excel refuses `=#CALC!` and `=#SPILL!`, also inside an array).
+- A `SCAN` that carries an array makes Excel show its "Nested Arrays" warning bar over the sheet, also
+  from the hidden sheet: the Steps table checks with a `REDUCE` first.
+- Outside an edit, a click on the overlay gives the keyboard back to the sheet as the button comes
+  up. Only a click in one of the debugger's boxes keeps it, until Enter or Esc.
+- WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
+
 ### Committing (option `commit`)
 
 - **`excel` (default).** The overlay hands the text to Excel's own edit: clipboard, focus to the
@@ -227,8 +256,8 @@ taste decides, both ways exist behind an option.
 nothing in it, or in the names it reads, is known to differ: `INDIRECT`, `CELL`, `@`, `[@…]`,
 another workbook, an add-in's function; nor does the result hold `#REF!`, `#NAME?`, or a `#VALUE!`
 that a cell might show as `#CALC!`. The rest go to the hidden sheet,
-under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and the same request again
-within 5 s goes ahead; with nothing to undo it doesn't ask.
+under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and F9 (or
+a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
 
 ### Typing
 

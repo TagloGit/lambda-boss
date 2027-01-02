@@ -77,8 +77,8 @@ internal sealed record EvalResult
 
     /// <summary>
     ///     A refusal that is a question (option <c>eval-undo</c> = <c>ask</c>): the value would clear
-    ///     Excel's undo list, and <see cref="Refusal" /> is the sentence to show. The user asking for a
-    ///     value again within a few seconds goes ahead.
+    ///     Excel's undo list, and <see cref="Refusal" /> is the sentence to show. F9 then
+    ///     goes ahead.
     /// </summary>
     public bool NeedsConfirm { get; init; }
 
