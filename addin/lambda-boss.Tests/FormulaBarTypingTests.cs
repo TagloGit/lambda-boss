@@ -1,5 +1,6 @@
 using LambdaBoss.FormulaBar.Assist;
 using LambdaBoss.FormulaBar.Commands;
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Text;
 using Xunit;
@@ -453,5 +454,25 @@ public class FormulaBarTypingTests
 
         // Generous: about 1 ms each in practice; a quadratic step would take far longer.
         Assert.True(timer.ElapsedMilliseconds < 4000, $"{timer.ElapsedMilliseconds} ms");
+    }
+
+    // ------------------------------------------------------------ whose keyboard it is
+
+    [Theory]
+    [InlineData(false, false, false, true)] // after pointing, at once
+    [InlineData(false, true, false, false)] // in a dialog or the ribbon
+    [InlineData(false, true, true, true)]
+    [InlineData(true, false, true, false)] // the popup is in front
+    [InlineData(true, true, true, false)]
+    public void The_editor_takes_the_keyboard_back(bool addIn, bool fromCellsOnly, bool inCells, bool takes) =>
+        Assert.Equal(takes, FormulaBarOverlay.MayTakeKeyboard(addIn, () => inCells, ref fromCellsOnly));
+
+    [Fact]
+    public void After_the_popup_it_waits_for_the_cells()
+    {
+        var fromCellsOnly = false;
+        Assert.False(FormulaBarOverlay.MayTakeKeyboard(true, () => false, ref fromCellsOnly));
+        Assert.False(FormulaBarOverlay.MayTakeKeyboard(false, () => false, ref fromCellsOnly)); // on to a dialog
+        Assert.True(FormulaBarOverlay.MayTakeKeyboard(false, () => true, ref fromCellsOnly));
     }
 }

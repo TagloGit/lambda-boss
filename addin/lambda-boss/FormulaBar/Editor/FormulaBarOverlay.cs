@@ -1349,11 +1349,22 @@ internal sealed class FormulaBarOverlay : Window
             return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
-        if (_refocusFromCellsOnly && !KeyGate.IsInCells)
+        if (!MayTakeKeyboard(KeyGate.IsInWindowOfAddIn, () => KeyGate.IsInCells, ref _refocusFromCellsOnly))
             return; // looked at again with the next poll
         _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+    }
+
+    /// <summary>
+    ///     The popup, Gather and the like keep the keyboard, and so does the small window that has it until
+    ///     they are up. After one of them it comes back only from the cells: the user can have gone on to a dialog.
+    /// </summary>
+    internal static bool MayTakeKeyboard(bool inWindowOfAddIn, Func<bool> isInCells, ref bool fromCellsOnly)
+    {
+        if (inWindowOfAddIn)
+            fromCellsOnly = true;
+        return !inWindowOfAddIn && (!fromCellsOnly || isInCells());
     }
 
     private static bool IsMouseDown() =>
