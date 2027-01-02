@@ -17,7 +17,7 @@ internal enum EvalAsk
     /// <summary>The user asked (F9, Ctrl+Click).</summary>
     Asked,
 
-    /// <summary>The user asked again, knowing it clears Excel's undo list.</summary>
+    /// <summary>The user pressed F9 at the question: it may clear Excel's undo list.</summary>
     Confirmed
 }
 

@@ -288,6 +288,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
 
+    /// <summary>The message in the strip under the editor, or empty.</summary>
+    public string Status => _status.Text;
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {

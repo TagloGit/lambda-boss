@@ -68,12 +68,14 @@ internal sealed class FormulaBarResults
     private int _askedGeneration = -1; // the one F9 or a click is waiting for
     private EvalTarget? _autoTarget;
     private CancellationTokenSource? _errorSearch;
-    private string? _errorAskedFor;
 
-    // F9's ladder, and the evaluation waiting for a second F9, each for one state of the editor.
+    // F9's ladder, for one state of the editor.
     private TargetLadder? _ladder;
     private EditorAt? _ladderAt;
-    private (EditorAt At, EvalTarget Target, bool Replace, bool Stepped)? _confirm;
+    // What F9 does while the card shown asks about the undo list; null when it doesn't.
+    private Action? _yes;
+    private bool _askedByStep;
+    private bool _tookKeyboard;
 
     public FormulaBarResults(FormulaBarOverlay overlay)
     {
@@ -188,8 +190,6 @@ internal sealed class FormulaBarResults
     public void EvaluateIn(string formula, int start, int end)
     {
         var at = Now();
-        if (Confirmed(at, replace: false))
-            return;
         if (_ladder is { } shown && _ladderAt == at && shown.Target.Formula == formula)
             _ladder = shown.Wider();
         else
@@ -213,14 +213,36 @@ internal sealed class FormulaBarResults
             Evaluate(new EvalTarget(formula, body.Start, body.End), EvalAsk.Automatic, stepped: true);
     }
 
-    /// <summary>
-    ///     The same step key again, on a step whose value asked about the undo list: go ahead with it.
-    ///     False when no step is asking.
-    /// </summary>
-    public bool ConfirmStep() => _confirm is { Stepped: true } && Confirmed(Now(), replace: false);
+    /// <summary>The undo question is on screen: F9 answers it, whatever else F9 does.</summary>
+    public bool IsAsking => _yes is not null;
 
-    /// <summary>The user said yes to the debugger's question: the value waiting for the same yes comes too.</summary>
-    public void ConfirmShown() => Confirmed(Now(), replace: false);
+    /// <summary>It is about the value of a step: stepping on waits for the answer.</summary>
+    public bool IsAskingAboutStep => IsAsking && _askedByStep;
+
+    /// <summary>F9 while the question shows: go ahead with what asked. Does nothing when nothing did.</summary>
+    public void GoAhead()
+    {
+        var yes = _yes;
+        _yes = null;
+        yes?.Invoke();
+        if (_tookKeyboard)
+            _overlay.ReturnFocusToExcel();
+        _tookKeyboard = false;
+    }
+
+    /// <summary>The card just shown asks about the undo list: <paramref name="yes" /> is what F9 then does.</summary>
+    private void Ask(Action yes, bool byStep = false)
+    {
+        _yes = yes;
+        _askedByStep = byStep;
+        _tookKeyboard = false;
+        if (_overlay.IsEditing || _overlay.IsActive)
+            return;
+        // Asked with the mouse in the read-only view: Excel has the keyboard, and would take the F9.
+        _tookKeyboard = true;
+        _overlay.Activate();
+        Keyboard.Focus(_overlay.Editor.TextArea);
+    }
 
     // ------------------------------------------------------------ gestures
 
@@ -238,9 +260,8 @@ internal sealed class FormulaBarResults
             return;
         e.Handled = true;
         var offset = _overlay.Editor.Document.GetOffset(pos.Value.Location);
-        var again = _confirm is { Replace: false } c && c.At == Now() && c.Target.Start <= offset && offset <= c.Target.End;
         var formula = ResultTargets.Readable(_overlay.Text, offset) ?? _overlay.Text;
-        Evaluate(new EvalTarget(formula, offset, offset), again ? EvalAsk.Confirmed : EvalAsk.Asked);
+        Evaluate(new EvalTarget(formula, offset, offset), EvalAsk.Asked);
         if (!_overlay.IsEditing)
             _overlay.ReturnFocusToExcel();
     }
@@ -276,8 +297,6 @@ internal sealed class FormulaBarResults
     {
         var at = Now();
         var replace = mods != ModifierKeys.Shift && F9Replaces != (mods == ModifierKeys.Alt) && _overlay.IsEditing;
-        if (Confirmed(at, replace))
-            return;
         var known = !replace && _ladder is not null && _ladderAt == at && _current is not null;
         if (known)
             _ladder = mods == ModifierKeys.Shift ? _ladder!.Narrower() : _ladder!.Wider();
@@ -297,19 +316,6 @@ internal sealed class FormulaBarResults
             Replace(at.SelectionLength > 0 ? _ladder.Rungs[0] : _ladder.Rungs[_ladder.Rungs.Count - 1], EvalAsk.Asked);
         else
             Evaluate(_ladder.Target, EvalAsk.Asked);
-    }
-
-    /// <summary>The evaluation that asked about the undo list, asked for again: go ahead.</summary>
-    private bool Confirmed(EditorAt at, bool replace)
-    {
-        if (_confirm is not { } c || c.At != at || c.Replace != replace)
-            return false;
-        _confirm = null;
-        if (replace)
-            Replace(c.Target, EvalAsk.Confirmed);
-        else
-            Evaluate(c.Target, EvalAsk.Confirmed);
-        return true;
     }
 
     /// <summary>A typed <c>)</c> that closes a call evaluates it after a pause (<c>auto-results</c> = paren).</summary>
@@ -386,6 +392,8 @@ internal sealed class FormulaBarResults
             return false;
         }
 
+        if (IsAsking)
+            return true; // the question stays readable
         _current?.Card.MarkOld(PausedText(Gate.LastMs));
         if (_current is not null)
             _line.Text = PausedText(Gate.LastMs);
@@ -443,7 +451,6 @@ internal sealed class FormulaBarResults
     {
         if (_overlay.Source is not { } source)
             return;
-        var at = Now();
         var generation = ++_generation;
         if (ask >= EvalAsk.Asked)
             _askedGeneration = generation;
@@ -467,13 +474,13 @@ internal sealed class FormulaBarResults
             int end = result.NodeEnd >= 0 ? result.NodeEnd : target.End;
             var found = target with { Start = start, End = end };
             var expression = end > start ? found.Expression : "";
+            Show(found, expression, result, dates, step, auto);
             if (result.NeedsConfirm)
             {
-                // For the state it was asked in: with the caret elsewhere by now, F9 means another part.
-                _confirm = (at, end > start ? found : target with { Start = 0, End = target.Formula.Length }, false, stepped);
+                var asking = end > start ? found : target with { Start = 0, End = target.Formula.Length };
+                Ask(() => Evaluate(asking, EvalAsk.Confirmed), stepped);
             }
 
-            Show(found, expression, result, dates, step, auto);
             if (SameText(target))
                 _highlighter.SetEvaluated(start, end);
             else
@@ -489,6 +496,7 @@ internal sealed class FormulaBarResults
 
     private void Show(EvalTarget? target, string expression, EvalResult result, IReadOnlyList<DateKind>? dates, string? step, bool auto)
     {
+        _yes = null;
         // The same expression again (a step, a second F9): its card changes in place.
         var card = _current is { } c && c.Expression == expression && expression.Length > 0 ? c.Card : NewCard();
         card.CanPin = !result.IsRefused && target is { IsText: false } && expression.Length > 0;
@@ -537,8 +545,8 @@ internal sealed class FormulaBarResults
                 return; // typed on meanwhile: the value no longer belongs there
             if (result.NeedsConfirm)
             {
-                _confirm = (at, target, true, false);
                 Show(null, target.Expression, result, null, null, auto: false);
+                Ask(() => Replace(target, EvalAsk.Confirmed));
                 return;
             }
 
@@ -605,6 +613,7 @@ internal sealed class FormulaBarResults
         if (_current is not { } old)
             return;
         _current = null;
+        _yes = null;
         if (_place != "side" || old.Result is not { IsRefused: false })
         {
             _cards.Children.Remove(old.Card);
@@ -620,6 +629,7 @@ internal sealed class FormulaBarResults
         _cards.Children.Remove(card);
         if (_current?.Card == card)
         {
+            _yes = null;
             _current = null;
             _ladder = null;
             _highlighter.ClearEvaluated();
@@ -635,7 +645,7 @@ internal sealed class FormulaBarResults
     {
         _current = null;
         _ladder = null;
-        _confirm = null;
+        _yes = null;
         foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned).ToList())
             _cards.Children.Remove(card);
         _highlighter.ClearEvaluated();
@@ -672,6 +682,7 @@ internal sealed class FormulaBarResults
             return;
         if (_current?.Card == card)
         {
+            _yes = null;
             _current = null;
             _ladder = null;
             _highlighter.ClearEvaluated();
@@ -775,7 +786,7 @@ internal sealed class FormulaBarResults
         _errorSearch = null;
     }
 
-    private void FindErrorOrigin()
+    private void FindErrorOrigin(bool confirmed = false)
     {
         if (_overlay.Source is not { } source)
             return;
@@ -783,9 +794,8 @@ internal sealed class FormulaBarResults
         CancelErrorSearch();
         var search = _errorSearch = new CancellationTokenSource();
         var text = _overlay.Text;
-        if (_errorAskedFor == text)
-            Gate.Agree(); // asked again
-        _errorAskedFor = null;
+        if (confirmed)
+            Gate.Agree();
         var generation = ++_generation;
         ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
 
@@ -810,7 +820,6 @@ internal sealed class FormulaBarResults
             var lines = new List<(string, bool)>();
             if (asks)
             {
-                _errorAskedFor = text;
                 report = report with { Error = null, Origins = Array.Empty<ErrorOrigin>() };
                 lines.Add((FormulaEvaluator.AskSentence, true));
             }
@@ -838,6 +847,8 @@ internal sealed class FormulaBarResults
             }
 
             ShowLines(report.Error is null ? "Errors" : $"Errors: {report.Error}", "", lines);
+            if (asks)
+                Ask(() => FindErrorOrigin(confirmed: true));
             if (_overlay.Text == text)
                 _highlighter.SetErrors(report.Origins.Select(o => (o.Start, o.End)));
         });
@@ -845,6 +856,7 @@ internal sealed class FormulaBarResults
 
     private void ShowLines(string title, string meta, IReadOnlyList<(string Text, bool Muted)> lines)
     {
+        _yes = null;
         var card = _current is { Target: null, Result: null } c ? c.Card : NewCard();
         card.CanPin = false;
         card.ShowLines(title, meta, lines);
@@ -910,7 +922,6 @@ internal sealed class FormulaBarResults
                 // The list stays, greyed.
                 RetireCurrent();
                 _ladder = null;
-                _confirm = null;
                 SetErrorBar(null);
                 foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned))
                     card.MarkOld("before the last edit");
@@ -921,10 +932,7 @@ internal sealed class FormulaBarResults
             else if (_current is not null)
                 ClearUnpinned();
             else
-            {
                 _ladder = null;
-                _confirm = null;
-            }
         }
 
         if (CurrentPins().Count > 0)

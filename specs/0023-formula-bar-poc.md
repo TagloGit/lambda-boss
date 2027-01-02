@@ -228,7 +228,8 @@ taste decides, both ways exist behind an option.
   but pins go when the edit ends. `line` has no pins.
 - **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
   if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
-  the yes to "this would clear Excel's undo list"; F9 twice does, or the same step key twice. A step
+  the yes to "this would clear Excel's undo list"; only F9 does, pressed while that
+  question shows, in every `f9` setting. Alt+Right then waits: it is tapped faster than one reads. A step
   always shows something: its value or that question. A fold's table is nearly always over
   255 characters, so opening the debugger asks once.
 - **A value belongs to the text it was asked for.** One still on its way when the text changes is dropped.
@@ -265,8 +266,7 @@ taste decides, both ways exist behind an option.
 `SheetEvaluator` uses `Worksheet.Evaluate` when the shortened formula is at most 255 characters and
 nothing in it, or in the names it reads, is known to differ: `INDIRECT`, `CELL`, `@`, `[@…]`, an
 add-in's function, or a `#VALUE!` that a cell might show as `#CALC!`. The rest go to the hidden sheet,
-under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and the same request again
-within 5 s goes ahead; with nothing to undo it doesn't ask.
+under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and F9 goes ahead; with nothing to undo it doesn't ask.
 
 ### Options
 
