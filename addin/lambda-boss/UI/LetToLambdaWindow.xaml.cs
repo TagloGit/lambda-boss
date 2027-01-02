@@ -149,6 +149,7 @@ public partial class LetToLambdaWindow
     private readonly ParsedLet _parsed;
     private readonly ObservableCollection<LetInputRow> _rows;
     private readonly bool _isStateStep;
+    private readonly bool _stepsReadCells;
     private string _foldName = "";
     private bool _madeRoom;
 
@@ -230,6 +231,12 @@ public partial class LetToLambdaWindow
                 LambdaNameBox.SelectAll();
             }
         }
+
+        // The note is about these references too, so it can be there from the start.
+        var names = parsed.Bindings.Select(b => b.Name).ToList();
+        _stepsReadCells = parsed.Bindings.Where(b => b.IsCalculation).Select(b => b.RhsText).Append(parsed.Body)
+            .Any(text => LetToLambdaBuilder.AbsolutizeCellRefs(text, names) != text);
+        UpdateAbsolutizeWarningVisibility();
 
         LambdaNameBox.Focus();
         UpdateSaveEnabled();
@@ -333,7 +340,7 @@ public partial class LetToLambdaWindow
 
     private void UpdateAbsolutizeWarningVisibility()
     {
-        var anyAbsolutized = _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
+        var anyAbsolutized = _stepsReadCells || _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
         if (!anyAbsolutized || _madeRoom || !IsVisible)
             return;
