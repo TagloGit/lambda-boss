@@ -150,6 +150,7 @@ public partial class GatherWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
         RowKeys.Attach(BindingsList, LambdaNameBox);
         RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => LambdaNameStatus.Visibility == Visibility.Visible);

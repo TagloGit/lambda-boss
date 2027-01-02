@@ -45,6 +45,7 @@ public partial class StateWindow
         Theme.Attach(this);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
         Ui.SetPlaceholder(NameBox, "Blank keeps it in the cell");
         var (preview, _) = FormulaView.Over(PreviewBox, ThemeKeys.SizeBody, ThemeKeys.GapBlockSmall);

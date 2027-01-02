@@ -54,6 +54,7 @@ public partial class UnnestToLetWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
         RowKeys.Attach(StepsList);
         RowKeys.StartIn(this, StepsList);

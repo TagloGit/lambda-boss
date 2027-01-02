@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
 
 namespace LambdaBoss.UI.Theming;
 
@@ -20,6 +22,27 @@ public static class Ui
 
     public static string GetKey(DependencyObject o) => (string)o.GetValue(KeyProperty);
     public static void SetKey(DependencyObject o, string value) => o.SetValue(KeyProperty, value);
+
+    /// <summary>
+    ///     Keeps a button's words readable while it is switched off. Windows' own button turns nearly
+    ///     white then, and the words of ours are white already (#634). The looks' buttons see to it themselves.
+    /// </summary>
+    public static void ReadableWhenOff(Button button)
+    {
+        void Show()
+        {
+            if (!button.IsEnabled && (!Theme.Options.On || Theme.Options.Look.IsClassic))
+                button.Foreground = OffWords;
+            else
+                button.SetResourceReference(Control.ForegroundProperty, ThemeKeys.OnAccent);
+        }
+
+        button.IsEnabledChanged += (_, _) => Show();
+        Theme.Attach(button, onChanged: Show);
+        Show();
+    }
+
+    private static readonly Brush OffWords = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x5A));
 
     /// <summary>A row's place in its list to the keys that run it; empty past the ninth.</summary>
     public static readonly IValueConverter RowDigit = new RowDigitConverter();
