@@ -94,8 +94,23 @@ internal sealed class FormulaView
         parent.Children.Insert(at, place);
 
         Theme.Attach(view._view, onChanged: view.Restyle);
+        // Out of sight, where the formula itself is the form, it isn't kept up to date.
+        var window = Window.GetWindow(parent);
+        var missed = false;
+        view._view.Loaded += (_, _) =>
+        {
+            if (missed)
+                view.Write();
+            missed = false;
+        };
         box.TextChanged += (_, _) =>
         {
+            if (window is { IsLoaded: true } && !view._view.IsLoaded)
+            {
+                missed = true;
+                return;
+            }
+
             // The first is never put off: the window takes its size from it.
             if (!view._view.IsLoaded || box.Text.Length <= QuickToColour)
                 view.Write();

@@ -4,7 +4,11 @@ namespace LambdaBoss;
 
 public record LetBinding(string Name, string RhsText, bool IsCalculation);
 
-public record ParsedLet(IReadOnlyList<LetBinding> Bindings, string Body);
+public record ParsedLet(IReadOnlyList<LetBinding> Bindings, string Body)
+{
+    /// <summary>What follows the LET's closing bracket, as in <c>=LET(…)+1</c>. It is in neither the bindings nor the body.</summary>
+    public string Trailing { get; init; } = "";
+}
 
 /// <summary>
 ///     Parses an Excel <c>=LET(name1, expr1, ..., body)</c> formula into its
@@ -68,7 +72,7 @@ public static class LetParser
         }
 
         var body = args[^1].Trim();
-        return new ParsedLet(bindings, body);
+        return new ParsedLet(bindings, body) { Trailing = formula[(closeParen + 1)..].Trim() };
     }
 
     /// <summary>

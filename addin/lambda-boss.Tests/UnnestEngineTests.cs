@@ -837,6 +837,12 @@ public class UnnestEngineTests
         Assert.True(step.Include);
     }
 
+    [Theory]
+    [InlineData("=LET(a, A1, LAMBDA(x, x+a))(5)")]
+    [InlineData("=LET(a, A1, a*2)+1")]
+    public void NoBodyWhenTheLetIsntTheWholeFormula(string formula) =>
+        Assert.Null(UnnestEngine.Unnest(formula).Body);
+
     /// <summary>#584: a dialog that shows the rows and the body as the formula shows what Save writes.</summary>
     [Theory]
     [InlineData("=ROUND(SQRT(SUM(A1:A10)), 2)")]

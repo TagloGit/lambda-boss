@@ -122,6 +122,10 @@ public partial class UnnestToLetWindow
         if (!ReferenceEquals(StepsList.ItemTemplate, rows))
             StepsList.ItemTemplate = rows;
         StepsHeading.Text = Theme.Options.InFormula ? "" : "Steps";
+        if (Theme.Options.InFormula)
+            EditHeader.Margin = new Thickness(0, 0, 0, 6);
+        else
+            EditHeader.SetResourceReference(MarginProperty, ThemeKeys.GapHeading);
         ShowFormulaRows();
     }
 

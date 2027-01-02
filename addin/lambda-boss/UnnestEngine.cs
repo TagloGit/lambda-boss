@@ -310,8 +310,9 @@ public static class UnnestEngine
             if (descs[i].IsBinding && rows[i].Name != bindings[descs[i].BindingIndex].Name)
                 changed = true;
 
-        // A binding that can't be parsed has no row, so the rows and the body aren't the whole formula.
-        var allRowed = rootByIndex.Count == bindings.Count;
+        // A binding that can't be parsed has no row, and nor has anything after the LET: then the rows
+        // and the body aren't the whole formula.
+        var allRowed = rootByIndex.Count == bindings.Count && parsed.Trailing.Length == 0;
         if (!changed)
             return new UnnestResult(formula, rows, formula, Body: allRowed ? parsed.Body.Trim() : null);
 
