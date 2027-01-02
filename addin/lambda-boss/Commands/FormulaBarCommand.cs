@@ -929,6 +929,7 @@ internal static partial class FormulaBarCommand
     private static void AfterCommit(IntPtr window, CommitRequest request)
     {
         Post(o => o.CommitSucceeded());
+        KeyGate.LeadTo(window);
         void Arrive()
         {
             if (request.Finish == FinishKey.Pointed)
@@ -1089,6 +1090,7 @@ internal static partial class FormulaBarCommand
                     SelectIfMoved(cell, source);
                     dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
                     ExcelEditCommit.FocusGrid(new IntPtr((int)app.Hwnd));
+                    KeyGate.LeadTo(_editWindow);
                 }
 
                 ReadActiveCell();
@@ -1299,6 +1301,7 @@ internal static partial class FormulaBarCommand
                 }
 
                 _editWindow = new IntPtr((int)((dynamic)_app!).Hwnd);
+                KeyGate.EditIn(_editWindow);
                 _editSelection = (source, SelectionAddress());
                 PlaceEdit();
             }
