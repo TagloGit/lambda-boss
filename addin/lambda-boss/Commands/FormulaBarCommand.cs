@@ -439,14 +439,13 @@ internal static class FormulaBarCommand
     ///     over 100 ms even with no names, and Excel's thread would hold the first edit's keys meanwhile.
     /// </summary>
     private static void WarmUpReads(SourceCell source) =>
-        FormulaBar.Assist.WorkbookNames.Read(source.Workbook, rows =>
+        FormulaBar.Assist.WorkbookNames.Read(source.Workbook, parts =>
         {
             try
             {
-                if (rows is null)
+                if (parts is null)
                     return;
-                FormulaBar.Assist.FormulaBarAssist.ReadNames(source, rows);
-                FormulaBar.Commands.FormulaBarTextCommands.ReadTables(source.Workbook);
+                FormulaBar.Assist.FormulaBarAssist.NamesFrom(source, parts);
                 SelectionAddress();
             }
             catch (Exception ex)

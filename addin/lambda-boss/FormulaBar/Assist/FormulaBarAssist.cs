@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -701,12 +700,12 @@ internal sealed class FormulaBarAssist
     {
         var wantUsage = _usageFor != source.Workbook || DateTime.UtcNow - _usageUtc > UsageReuse;
         var usage = wantUsage ? null : _catalog.Workbook.Usage;
-        WorkbookNames.Read(source.Workbook, rows =>
+        WorkbookNames.Read(source.Workbook, parts =>
         {
             AssistNames names;
             try
             {
-                names = ReadNames(source, rows ?? Array.Empty<NameRow>());
+                names = NamesFrom(source, parts ?? new WorkbookParts());
             }
             catch (Exception ex)
             {
@@ -726,7 +725,7 @@ internal sealed class FormulaBarAssist
                 SchedulePass();
             }));
             if (wantUsage)
-                WorkbookNames.Later(() => ReadFormulas(source.Workbook, 1, new List<string>(), formulas => Task.Run(() =>
+                WorkbookNames.Later(() => ReadFormulas(source.Workbook, new FormulaReading(), formulas => Task.Run(() =>
                 {
                     var counts = CountWords(formulas);
                     _dispatcher.BeginInvoke(new Action(() =>
@@ -754,81 +753,60 @@ internal sealed class FormulaBarAssist
     // What's read of the workbook's formulas to see which functions it uses.
     private const int MostCells = 20000;
     private const int MostSheets = 12;
+    private const int BlockCells = 2000;
+    private static readonly TimeSpan MostReadTime = TimeSpan.FromMilliseconds(40);
 
-    /// <summary>
-    ///     Macro context. The sheets, and the tables with their columns, of the source's workbook, put with
-    ///     its names. Every COM object read here is released at once, so none waits for the finalizer when
-    ///     Excel quits.
-    /// </summary>
-    internal static AssistNames ReadNames(SourceCell source, IReadOnlyList<NameRow> rows)
+    /// <summary>Macro context: what was read of the workbook, seen from the cell being edited.</summary>
+    internal static AssistNames NamesFrom(SourceCell source, WorkbookParts parts)
     {
-        var tables = new List<(string Name, IReadOnlyList<string> Columns)>();
-        var sheets = new List<string>();
-        string? current = null;
-        object? books = null;
-        object? wb = null;
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            books = ((dynamic)ExcelDnaUtil.Application).Workbooks;
-            wb = (object?)((dynamic)books!)[source.Workbook];
-            if (wb is null)
-                return AssistNames.Empty;
-
-            ForEach((object)((dynamic)wb).Worksheets, ws =>
-            {
-                string sheet = ((dynamic)ws).Name;
-                if (Convert.ToInt32(((dynamic)ws).Visible) == -1)
-                    sheets.Add(sheet);
-                ForEach((object)((dynamic)ws).ListObjects, lo => tables.Add(((string)((dynamic)lo).Name, ColumnsOf(lo))));
-                if (sheet == source.Sheet)
-                    current = TableAt(ws, source.Address);
-            });
-        }
-        catch (COMException)
-        {
-            return AssistNames.Empty; // the workbook closed or was renamed meanwhile
-        }
-        finally
-        {
-            Release(wb);
-            Release(books);
-        }
-
-        var result = AssistNames.From(rows.Select(r => (r.Name, r.RefersTo)), tables.Select(t => t.Name));
-        foreach (var (name, columns) in tables)
+        var result = AssistNames.From(parts.Names.Select(r => (r.Name, r.RefersTo)), parts.Tables.Select(t => t.Name));
+        foreach (var (name, columns) in parts.Tables)
             result.Columns[name] = columns;
-        foreach (var row in rows)
+        foreach (var row in parts.Names)
             if (row.Comment.Length > 0)
                 result.Comments[row.Name.Substring(row.Name.LastIndexOf('!') + 1)] = row.Comment;
-        result.Sheets.AddRange(sheets);
-        result.CurrentTable = current;
-        if (timer.ElapsedMilliseconds > 100)
-            Logger.Info($"FormulaBar: reading {tables.Count} tables took {timer.ElapsedMilliseconds} ms");
+        result.Sheets.AddRange(parts.Sheets);
+        if (parts.Tables.Count > 0)
+            result.CurrentTable = TableAt(source);
         return result;
     }
 
-    /// <summary>Macro context: the formulas of one sheet after another, each in a turn of its own.</summary>
-    private static void ReadFormulas(string workbook, int index, List<string> formulas, Action<IReadOnlyList<string>> done)
+    /// <summary>How far the read of the formulas is: the next sheet and row (from 1), and the time it has taken.</summary>
+    private sealed class FormulaReading
+    {
+        public readonly List<string> Formulas = new();
+        public readonly System.Diagnostics.Stopwatch Busy = new();
+        public int Sheet = 1;
+        public int Row = 1;
+        public double Longest;
+    }
+
+    /// <summary>
+    ///     Macro context: a share of the workbook's formulas, a block of rows in each turn, until the turns
+    ///     have taken <see cref="MostReadTime" /> together.
+    /// </summary>
+    private static void ReadFormulas(string workbook, FormulaReading reading, Action<IReadOnlyList<string>> done)
     {
         object? books = null;
         object? wb = null;
         object? sheets = null;
         object? sheet = null;
         var more = false;
+        var before = reading.Busy.Elapsed;
+        reading.Busy.Start();
         try
         {
             books = (object)((dynamic)ExcelDnaUtil.Application).Workbooks;
             wb = (object)((dynamic)books)[workbook];
             sheets = (object)((dynamic)wb).Worksheets;
             var count = Math.Min(MostSheets, Convert.ToInt32(((dynamic)sheets).Count));
-            if (index <= count)
+            if (reading.Sheet <= count)
             {
-                sheet = (object)((dynamic)sheets).Item(index);
-                AddFormulas(sheet, formulas);
+                sheet = (object)((dynamic)sheets).Item(reading.Sheet);
+                ReadBlock(sheet, reading);
             }
 
-            more = index < count;
+            more = reading.Sheet <= count;
         }
         catch (COMException)
         {
@@ -840,87 +818,87 @@ internal sealed class FormulaBarAssist
             Release(sheets);
             Release(wb);
             Release(books);
+            reading.Busy.Stop();
         }
 
-        if (more)
-            WorkbookNames.Later(() => ReadFormulas(workbook, index + 1, formulas, done));
-        else
-            done(formulas);
+        reading.Longest = Math.Max(reading.Longest, (reading.Busy.Elapsed - before).TotalMilliseconds);
+        if (more && reading.Busy.Elapsed < MostReadTime)
+        {
+            WorkbookNames.Later(() => ReadFormulas(workbook, reading, done));
+            return;
+        }
+
+        if (KeyTrace.IsOn)
+            Logger.Info($"FormulaBar/keytrace: {reading.Formulas.Count} formulas read in {reading.Busy.ElapsedMilliseconds} ms, up to sheet {reading.Sheet}, the longest turn {reading.Longest:0} ms");
+        done(reading.Formulas);
     }
 
-    private static IReadOnlyList<string> ColumnsOf(object table)
+    private static string? TableAt(SourceCell source)
     {
-        var columns = new List<string>();
-        ForEach((object)((dynamic)table).ListColumns, c => columns.Add((string)((dynamic)c).Name));
-        return columns;
-    }
-
-    private static string? TableAt(object sheet, string address)
-    {
+        object? books = null;
+        object? wb = null;
+        object? sheets = null;
+        object? sheet = null;
         object? cell = null;
         object? table = null;
         try
         {
-            cell = (object)((dynamic)sheet).Range[address];
+            books = (object)((dynamic)ExcelDnaUtil.Application).Workbooks;
+            wb = (object)((dynamic)books)[source.Workbook];
+            sheets = (object)((dynamic)wb).Worksheets;
+            sheet = (object)((dynamic)sheets)[source.Sheet];
+            cell = (object)((dynamic)sheet).Range[source.Address];
             table = (object?)((dynamic)cell).ListObject;
             return table is null ? null : (string)((dynamic)table).Name;
+        }
+        catch (COMException)
+        {
+            return null; // the workbook closed or was renamed meanwhile
         }
         finally
         {
             Release(table);
             Release(cell);
+            Release(sheet);
+            Release(sheets);
+            Release(wb);
+            Release(books);
         }
     }
 
-    private static void AddFormulas(object sheet, List<string> formulas)
+    /// <summary>The next block of rows of the sheet's used range; past the last one, on to the next sheet.</summary>
+    private static void ReadBlock(object sheet, FormulaReading reading)
     {
         object? used = null;
+        object? rows = null;
+        object? columns = null;
+        object? block = null;
         try
         {
             used = (object)((dynamic)sheet).UsedRange;
-            if (Convert.ToInt64(((dynamic)used).CountLarge) > MostCells)
-                return;
-            object? read = ((dynamic)used).Formula2;
-            var values = read as object[,];
-            if (values is null)
-            {
-                if (read is string one && one.StartsWith("=", StringComparison.Ordinal))
-                    formulas.Add(one);
-                return;
-            }
-
-            foreach (var value in values)
+            rows = (object)((dynamic)used).Rows;
+            columns = (object)((dynamic)used).Columns;
+            var width = Convert.ToInt32(((dynamic)columns).Count);
+            var count = Math.Min(Convert.ToInt32(((dynamic)rows).Count), Math.Max(1, MostCells / width));
+            var last = Math.Min(count, reading.Row + Math.Max(1, BlockCells / width) - 1);
+            block = (object)((dynamic)rows).Item($"{reading.Row}:{last}");
+            object? read = ((dynamic)block).Formula2;
+            foreach (var value in read as object[,] ?? new[,] { { read! } })
                 if (value is string s && s.StartsWith("=", StringComparison.Ordinal))
-                    formulas.Add(s);
-        }
-        finally
-        {
-            Release(used);
-        }
-    }
-
-    /// <summary>Runs <paramref name="each"/> over a COM collection, releasing each item and the collection.</summary>
-    private static void ForEach(object? collection, Action<object> each)
-    {
-        if (collection is null)
-            return;
-        try
-        {
-            foreach (var item in (IEnumerable)collection)
+                    reading.Formulas.Add(s);
+            reading.Row = last + 1;
+            if (last >= count)
             {
-                try
-                {
-                    each(item);
-                }
-                finally
-                {
-                    Release(item);
-                }
+                reading.Sheet++;
+                reading.Row = 1;
             }
         }
         finally
         {
-            Release(collection);
+            Release(block);
+            Release(columns);
+            Release(rows);
+            Release(used);
         }
     }
 
