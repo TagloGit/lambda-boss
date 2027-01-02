@@ -665,8 +665,14 @@ internal sealed class FormulaBarAssist
         {
             _openNow = true;
             _tabCompletes = true;
-            Pass();
-            _tabCompletes = false;
+            try
+            {
+                Pass();
+            }
+            finally
+            {
+                _tabCompletes = false;
+            }
         }
 
         if (_spot is not { } spot || _list.Selected is not { } item)
