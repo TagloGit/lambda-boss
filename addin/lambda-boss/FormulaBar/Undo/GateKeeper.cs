@@ -815,6 +815,9 @@ internal sealed class GateKeeper
         return true;
     }
 
+    /// <summary>Something typed is kept, or still on its way back: it isn't even in an edit yet.</summary>
+    public bool IsTypingKept => _comingLetters > 0 || _heldAgain.Concat(_held).Any(k => !k.Up && IsLetter(k.Vk));
+
     private static bool Enters(KeyStroke key) => !key.Up && key.Vk is CommitKeys.VkReturn or CommitKeys.VkTab or CommitKeys.VkEscape;
 
     private static bool IsLetter(ushort vk) => !CommitKeys.IsModifier(vk) && !CommitKeys.IsLock(vk);
