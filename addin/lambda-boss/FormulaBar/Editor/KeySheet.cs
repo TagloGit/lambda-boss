@@ -22,8 +22,10 @@ internal static class FormulaBarKeys
 
         new KeyEntry("Editing", "Enter", "Write the cell (open brackets closed first) and move down, as Excel's Enter"),
         new KeyEntry("Editing", "Shift+Enter", "Write the cell and move up"),
-        new KeyEntry("Editing", "Ctrl+Enter, Alt+Enter", "New line"),
-        new KeyEntry("Editing", "Tab", "Two spaces (with the list open: accept; inside a LET, straight after a name: complete it)"),
+        new KeyEntry("Editing", "Tab, Shift+Tab", "Write the cell and move right, left (inside a LET, Tab straight after a name completes it; option tab: two spaces)"),
+        new KeyEntry("Editing", "Ctrl+Enter", "Write into every selected cell (option ctrl-enter: new line)"),
+        new KeyEntry("Editing", "Ctrl+Shift+Enter", "Write as a legacy array formula"),
+        new KeyEntry("Editing", "Alt+Enter", "New line"),
         new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
         new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "To the previous, next name, number, operator or bracket (Shift selects)"),
         new KeyEntry("Editing", "Double-click", "Select the whole reference or name (A1:B5, Sales[Amount])"),
