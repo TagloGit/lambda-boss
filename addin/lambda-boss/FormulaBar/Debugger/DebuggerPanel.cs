@@ -41,7 +41,8 @@ internal sealed class DebuggerPanel : Border
     private readonly TabItem _variablesTab;
     private readonly TabItem _errorsTab;
     private readonly DispatcherTimer _caretTimer;
-    private readonly StackPanel _banner = new() { Visibility = Visibility.Collapsed, Background = FormulaBarTheme.CurrentLine };
+    private readonly StackPanel _banner = new StackPanel { Visibility = Visibility.Collapsed }
+        .Paint(Panel.BackgroundProperty, nameof(FormulaBarTheme.CurrentLine));
     private string? _bannerText;
     private bool _bannerAsks;
     private string? _asking;
@@ -49,7 +50,9 @@ internal sealed class DebuggerPanel : Border
     // Steps
     private readonly TextBlock _stepsTitle = Line();
     private readonly TextBlock _stepsStatus = Line(muted: true);
-    private readonly ListView _stepsList = new() { FontFamily = FormulaBarTheme.Font, FontSize = 11 };
+    private readonly ListView _stepsList = new ListView()
+        .Paint(Control.FontFamilyProperty, nameof(FormulaBarTheme.Font)).Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
+    private readonly Style _rowStyle = new(typeof(ListViewItem));
     private readonly TextBox _condition = Input();
     private readonly TextBlock _breakStatus = Line(muted: true);
     private Fold? _stepsFold;
@@ -86,8 +89,7 @@ internal sealed class DebuggerPanel : Border
         _owner = owner;
         Visibility = Visibility.Collapsed;
         Height = _height; // a fixed height: the docked overlay measures its extras unbounded
-        Background = FormulaBarTheme.CardBackground;
-        BorderBrush = FormulaBarTheme.ReadOnlyBorder;
+        this.Paint(BackgroundProperty, nameof(FormulaBarTheme.CardBackground)).Paint(BorderBrushProperty, nameof(FormulaBarTheme.ReadOnlyBorder));
         BorderThickness = new Thickness(0, 1, 0, 0);
 
         _caretTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CaretDelayMs) };
@@ -150,6 +152,8 @@ internal sealed class DebuggerPanel : Border
         dock.Children.Add(handle);
         dock.Children.Add(grid);
         Child = dock;
+        FormulaBarTheme.Attach(this, controls: true, changed: DressRows);
+        DressRows();
     }
 
     /// <summary>The panel waits for the user to agree to lose Excel's undo list (F9, or its link).</summary>
@@ -307,11 +311,9 @@ internal sealed class DebuggerPanel : Border
         VirtualizingPanel.SetIsVirtualizing(_stepsList, true);
         ScrollViewer.SetCanContentScroll(_stepsList, true);
         _stepsList.Focusable = false;
-        var rowStyle = new Style(typeof(ListViewItem));
-        rowStyle.Setters.Add(new Setter(FocusableProperty, false));
-        rowStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-        rowStyle.Setters.Add(new Setter(MinHeightProperty, 0.0));
-        _stepsList.ItemContainerStyle = rowStyle;
+        _rowStyle.Setters.Add(new Setter(FocusableProperty, false));
+        _rowStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        _rowStyle.Setters.Add(new Setter(MinHeightProperty, 0.0));
         // A click steps there; the keyboard stays in the formula (so no selection by focus).
         _stepsList.PreviewMouseLeftButtonUp += (_, e) =>
         {
@@ -345,6 +347,8 @@ internal sealed class DebuggerPanel : Border
         dock.Children.Add(_stepsList);
         return dock;
     }
+
+    private void DressRows() => _stepsList.ItemContainerStyle = FormulaBarTheme.Styles?["Bar.StepRow"] as Style ?? _rowStyle;
 
     /// <summary>Enter in a box acts and gives the keyboard back to the formula; Esc only gives it back.</summary>
     private void OnEnter(TextBox box, Action act) => box.PreviewKeyDown += (_, e) =>
@@ -867,12 +871,11 @@ internal sealed class DebuggerPanel : Border
         {
             Text = ResultTargets.Shorten(name, 40),
             ToolTip = name,
-            FontFamily = FormulaBarTheme.Font,
-            FontSize = 11,
             Width = 190,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Code(label, nameof(FormulaBarTheme.PanelText));
         DockPanel.SetDock(label, Dock.Left);
         row.Children.Add(label);
 
@@ -881,16 +884,19 @@ internal sealed class DebuggerPanel : Border
         {
             Text = ValueText.Line(result),
             ToolTip = full,
-            FontFamily = FormulaBarTheme.Font,
-            FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = result.IsRefused ? FormulaBarTheme.CardMuted : result.IsError ? FormulaBarTheme.CardError : Brushes.Black,
             FontStyle = result.IsRefused ? FontStyles.Italic : FontStyles.Normal,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Code(value, result.IsRefused ? nameof(FormulaBarTheme.CardMuted) : result.IsError ? nameof(FormulaBarTheme.CardError) : nameof(FormulaBarTheme.PanelText));
         row.Children.Add(value);
         return row;
     }
+
+    private static void Code(TextBlock text, string colour) => text
+        .Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font))
+        .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+        .Paint(TextBlock.ForegroundProperty, colour);
 
     private static void SetText(TextBlock line, string text)
     {
@@ -913,21 +919,19 @@ internal sealed class DebuggerPanel : Border
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
 
-    private static TextBlock Line(bool muted = false) => new()
-    {
-        FontSize = 11,
-        Foreground = muted ? FormulaBarTheme.CardMuted : Brushes.Black,
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(2, 1, 2, 1)
-    };
+    private static TextBlock Line(bool muted = false) => new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 1, 2, 1)
+        }.Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+        .Paint(TextBlock.ForegroundProperty, muted ? nameof(FormulaBarTheme.CardMuted) : nameof(FormulaBarTheme.PanelText));
 
-    private static TextBox Input() => new()
+    private static TextBox Input() => new TextBox
     {
-        FontFamily = FormulaBarTheme.Font,
-        FontSize = 11,
         Margin = new Thickness(2, 1, 2, 1),
         VerticalContentAlignment = VerticalAlignment.Center
-    };
+    }.Paint(Control.FontFamilyProperty, nameof(FormulaBarTheme.Font)).Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+        .Paint(TextBoxBase.SelectionOpacityProperty, nameof(FormulaBarTheme.BoxSelection));
 
     private static Button SmallButton(string text, string tip, Action onClick)
     {
@@ -935,11 +939,10 @@ internal sealed class DebuggerPanel : Border
         {
             Content = text,
             ToolTip = tip,
-            FontSize = 11,
             Padding = new Thickness(6, 0, 6, 0),
             Margin = new Thickness(2, 1, 2, 1),
             Focusable = false
-        };
+        }.Paint(Control.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
         button.Click += (_, _) => onClick();
         return button;
     }

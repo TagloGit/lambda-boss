@@ -8,6 +8,7 @@ using System.Windows.Media.TextFormatting;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Rendering;
 
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Folds;
 
 namespace LambdaBoss.FormulaBar.Debugger;
@@ -43,11 +44,6 @@ internal sealed class StepperElement : VisualLineElement
 /// <summary>Puts a <see cref="StepperElement" /> into the editor's lines at each fold's stepper offset.</summary>
 internal sealed class StepperGenerator : VisualLineElementGenerator
 {
-    private static readonly Brush Back = Frozen(0xE8, 0xF1, 0xEC);
-    private static readonly Brush Edge = Frozen(0x9C, 0xC3, 0xAD);
-    private static readonly Brush Fore = Frozen(0x21, 0x73, 0x46);
-    private static readonly Brush Off = Frozen(0x99, 0x99, 0x99);
-
     // Tags a stepper's outer border, so a click anywhere on it is told apart from a click on the text.
     private static readonly object Marker = new();
 
@@ -95,8 +91,8 @@ internal sealed class StepperGenerator : VisualLineElementGenerator
         panel.Children.Add(new TextBlock
         {
             Text = m.Label,
-            FontSize = 10,
-            Foreground = m.Enabled ? Fore : Off,
+            FontSize = FormulaBarTheme.TinyFontSize,
+            Foreground = m.Enabled ? FormulaBarTheme.StepperForeground : FormulaBarTheme.StepperOff,
             Margin = new Thickness(2, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center
         });
@@ -106,8 +102,8 @@ internal sealed class StepperGenerator : VisualLineElementGenerator
         return new Border
         {
             Child = panel,
-            Background = Back,
-            BorderBrush = Edge,
+            Background = FormulaBarTheme.StepperBackground,
+            BorderBrush = FormulaBarTheme.StepperBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(3),
             Margin = new Thickness(3, 0, 3, 0),
@@ -121,9 +117,9 @@ internal sealed class StepperGenerator : VisualLineElementGenerator
         TextBlock Arrow(string glyph, StepperClick? click, string tip) => new()
         {
             Text = glyph,
-            FontSize = 11,
+            FontSize = FormulaBarTheme.SmallFontSize,
             FontWeight = FontWeights.Bold,
-            Foreground = click is null ? Off : Fore,
+            Foreground = click is null ? FormulaBarTheme.StepperOff : FormulaBarTheme.StepperForeground,
             Padding = new Thickness(3, 0, 3, 0),
             Cursor = click is null ? Cursors.Arrow : Cursors.Hand,
             ToolTip = tip,
@@ -153,11 +149,4 @@ internal sealed class StepperGenerator : VisualLineElementGenerator
 
     private static DependencyObject? Parent(DependencyObject d) =>
         d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
-
-    private static SolidColorBrush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
 }

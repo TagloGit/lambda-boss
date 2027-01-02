@@ -1,3 +1,4 @@
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Undo;
 
@@ -20,17 +21,19 @@ public class CommitKeysTests
     [InlineData((int)FinishKey.Enter)]
     [InlineData((int)FinishKey.ShiftTab)]
     [InlineData((int)FinishKey.CtrlShiftEnter)]
-    public void Fill_LetsHeldKeysGoFirst_AndLeavesNothingDown(int finish)
+    public void FillAndFinish_LetHeldKeysGoFirst_AndLeaveNothingDown(int finish)
     {
-        var keys = CommitKeys.Fill(new[] { Shift }, CommitKeys.Content.Paste, (FinishKey)finish);
-        Assert.Equal(Up(Shift), keys[0]);
-        Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
+        foreach (var keys in new[] { CommitKeys.Fill(new[] { Shift }, CommitKeys.Content.Paste), CommitKeys.Finish(new[] { Shift }, (FinishKey)finish) })
+        {
+            Assert.Equal(Up(Shift), keys[0]);
+            Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
+        }
     }
 
     [Fact]
-    public void Fill_UnchangedText_IsNotSelectedOrPasted()
+    public void Finish_IsTheKeyAlone()
     {
-        var keys = CommitKeys.Fill(Array.Empty<ushort>(), CommitKeys.Content.Unchanged, FinishKey.Enter);
+        var keys = CommitKeys.Finish(Array.Empty<ushort>(), FinishKey.Enter);
         Assert.Equal(new[] { Down(CommitKeys.VkReturn), Up(CommitKeys.VkReturn) }, keys);
     }
 
@@ -117,6 +120,42 @@ public class CommitKeysTests
         var keys = CommitKeys.PlayBack(Array.Empty<ushort>(), held, _ => false, Array.Empty<ushort>(), new[] { caps });
         Assert.Equal(tap.Concat(held), keys);
     }
+}
+
+public class CommitCheckTests
+{
+    [Theory]
+    [InlineData("=C6+1", "=C6+1", "", true, CommitCheck.Verdict.Done)]
+    [InlineData("=LET(a,1,\n a)", "=LET(a,1,\r\n a)", "", true, CommitCheck.Verdict.Done)]
+    [InlineData("=C6+1", "=C6+1", "", false, CommitCheck.Verdict.Done)] // another copied just after
+    [InlineData("=C6+1", "", "", true, CommitCheck.Verdict.Missing)] // the clipboard couldn't be opened
+    [InlineData("=C6+1", "=B1*9", "=B1*9", true, CommitCheck.Verdict.Missing)]
+    [InlineData("46000", "02/01/2027", "02/01/2027", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=C6+1", "shopping", "", false, CommitCheck.Verdict.Missing)] // another program's text
+    [InlineData("=IF(A1,\"Yes\")", "=IF(A1,\"yes\")", "=IF(A1,\"yes\")", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=\"ab\"", "=\"a b\"", "=\"a b\"", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=SUM(A1,\n B1)", "=SUM(A1,B1)", "=SUM(A1,B1)", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=sum(a1)", "=sum(a1)", "=SUM(A1)", true, CommitCheck.Verdict.Done)]
+    [InlineData("=C6+1", "=C6+1", "=C6+1", true, CommitCheck.Verdict.Done)]
+    [InlineData("=C6+1", null, null, false, CommitCheck.Verdict.Missing)]
+    [InlineData("=C6+1", null, null, true, CommitCheck.Verdict.Unsure)]
+    [InlineData("=C6+1", "=C6+1;", "", true, CommitCheck.Verdict.Unsure)]
+    public void InEdit(string text, string? edit, string? before, bool ours, object verdict) =>
+        Assert.Equal(verdict, CommitCheck.InEdit(text, edit, before, ours));
+
+    [Theory]
+    [InlineData("=sum(a1, b1)", "", "=SUM(A1,B1)", true, CommitCheck.Verdict.Done)]
+    [InlineData("=C6+1", "", "", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=C6+1", "=B1*9", "=B1*9", false, CommitCheck.Verdict.Missing)]
+    [InlineData("=IF(A1,\"Yes\")", "=IF(A1,\"yes\")", "=IF(A1,\"yes\")", false, CommitCheck.Verdict.Missing)]
+    [InlineData("=sum(a1)", "=SUM(A1)", "=SUM(A1)", true, CommitCheck.Verdict.Unsure)]
+    [InlineData("=C6+1", "", null, true, CommitCheck.Verdict.Unsure)] // its row was deleted
+    [InlineData("=C6+1", "", null, false, CommitCheck.Verdict.Missing)]
+    [InlineData("5.0", "5", "5", true, CommitCheck.Verdict.Unsure)]
+    [InlineData("02/01/2027", "", "46389", true, CommitCheck.Verdict.Unsure)]
+    [InlineData("=SUM(A1", "", "=SUM(A1)", true, CommitCheck.Verdict.Unsure)]
+    public void InCell(string text, string before, string? now, bool wasInEdit, object verdict) =>
+        Assert.Equal(verdict, CommitCheck.InCell(text, before, now, wasInEdit));
 }
 
 public class CommitRouteTests
@@ -345,6 +384,30 @@ public class SheetEvaluatorTests
         held.Add(new KeyStroke('3', false), onFirstThread: true);
 
         Assert.Equal("1234", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+}
+
+public class CellViewTests
+{
+    [Theory]
+    [InlineData(true, false, false, false, CellView.Covered)]
+    [InlineData(false, false, false, false, CellView.Excels)]
+    [InlineData(false, false, false, true, CellView.Covered)]
+    [InlineData(false, true, false, false, CellView.Spilled)]
+    [InlineData(false, true, false, true, CellView.Spilled)]
+    [InlineData(true, false, true, true, CellView.Excels)]
+    public void WhoShowsTheCell(bool hasFormula, bool spilled, bool legacyArray, bool all, object expected) =>
+        Assert.Equal((CellView)expected, CellViews.Of(hasFormula, spilled, legacyArray, all));
+}
+
+public class AtCellTests
+{
+    [Fact]
+    public void WidensFromTheCell_AndStaysOnScreen()
+    {
+        Assert.Equal(new PixelRect(100, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(100, 50, 64, 20), 400, 0, 1000));
+        Assert.Equal(new PixelRect(600, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 400, 0, 1000));
+        Assert.Equal(new PixelRect(0, 50, 1000, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 4000, 0, 1000));
     }
 }
 

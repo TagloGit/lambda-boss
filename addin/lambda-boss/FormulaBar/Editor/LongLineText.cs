@@ -53,7 +53,7 @@ internal sealed class LongLineText : FrameworkElement
         if (line.VisualLength <= LongLine || _view.Document is not { } document)
             return false;
         var (start, end) = (line.FirstDocumentLine.Offset, line.LastDocumentLine.EndOffset);
-        if (_asked.Version is not null && ReferenceEquals(_asked.Version, document.Version) && _asked.Start == start && _asked.End == end)
+        if (_asked.Version is not null && Equals(_glyphsOf, _editor.FontFamily) && ReferenceEquals(_asked.Version, document.Version) && _asked.Start == start && _asked.End == end)
             return _asked.Takes;
         var takes = Glyphs() is { } glyphs && HasAll(glyphs.CharacterToGlyphMap, document.GetText(start, end - start));
         _asked = (document.Version, start, end, takes);

@@ -111,6 +111,7 @@ internal sealed class FormulaBarTextCommands
         overlay.EditSettled += (_, _) => CaptureNames(_generation, _overlay.Source?.Workbook);
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.SourceChanged += (_, _) => UpdateFoldings();
+        overlay.OptionsApplied += (_, _) => UpdateMinimap();
         overlay.CommitFilter = FilterCommit;
         overlay.PointingOverride = reference => _occurrences.ReplaceAll(reference);
         UpdateFoldings();
@@ -189,7 +190,7 @@ internal sealed class FormulaBarTextCommands
 
             if (!_overlay.IsEditing)
             {
-                if (key == Key.F9 && mods == ModifierKeys.None && !FormulaBarResults.F9Replaces && EvaluateLinkAt(SelectionEndOrCaret()))
+                if (key == Key.F9 && mods == ModifierKeys.None && !FormulaBarResults.F9Replaces && EvaluateLinkAt(SelectionEndOrCaret(), byKey: true))
                     e.Handled = true;
                 return;
             }
@@ -236,7 +237,7 @@ internal sealed class FormulaBarTextCommands
                     Expand();
                     break;
                 case Key.F9 when mods == ModifierKeys.None && !FormulaBarResults.F9Replaces:
-                    if (EvaluateLinkAt(SelectionEndOrCaret()))
+                    if (EvaluateLinkAt(SelectionEndOrCaret(), byKey: true))
                         e.Handled = true; // else the results' F9
                     break;
             }
@@ -260,7 +261,7 @@ internal sealed class FormulaBarTextCommands
             if (_editor.GetPositionFromPoint(e.GetPosition(_editor)) is not { } pos)
                 return;
             var offset = _editor.Document.GetOffset(pos.Location);
-            if (!EvaluateLinkAt(offset))
+            if (!EvaluateLinkAt(offset, byKey: false))
                 return;
             e.Handled = true;
             if (!_overlay.IsEditing)
@@ -484,7 +485,9 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ minimap (#18)
 
-    private void UpdateMinimap() => _minimap.Update(_overlay.IsEditing || _overlay.IsFloating);
+    private void UpdateMinimap() => _minimap.Update(
+        LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Minimap)
+        && (_overlay.IsEditing || _overlay.IsFloating));
 
     // ------------------------------------------------------------ dot chaining (#25, #28)
 
@@ -528,7 +531,7 @@ internal sealed class FormulaBarTextCommands
     ///     the formula with every chain nested (so LET names around it resolve). False when the offset
     ///     isn't in a link.
     /// </summary>
-    private bool EvaluateLinkAt(int offset)
+    private bool EvaluateLinkAt(int offset, bool byKey)
     {
         if (_results is null || _overlay.Source is null)
             return false;
@@ -543,7 +546,7 @@ internal sealed class FormulaBarTextCommands
         var at = ChainLinkTarget.NearestIndex(full, link.Nested, link.ChainStart);
         if (at < 0)
             return false;
-        _results.EvaluateIn(full, at, at + link.Nested.Length);
+        _results.EvaluateIn(full, at, at + link.Nested.Length, byKey);
         return true;
     }
 

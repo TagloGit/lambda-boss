@@ -4,6 +4,8 @@ using System.Windows.Media;
 using ICSharpCode.AvalonEdit.Document;
 using ICSharpCode.AvalonEdit.Rendering;
 
+using LambdaBoss.FormulaBar.Editor;
+
 namespace LambdaBoss.FormulaBar.Results;
 
 /// <summary>
@@ -13,10 +15,6 @@ namespace LambdaBoss.FormulaBar.Results;
 /// </summary>
 internal sealed class SpanHighlighter : IBackgroundRenderer
 {
-    private static readonly Brush EvaluatedBrush = Frozen(Color.FromArgb(0x55, 0x9C, 0xC3, 0xE6));
-    private static readonly Brush ErrorBrush = Frozen(Color.FromArgb(0x40, 0xE8, 0x3B, 0x3B));
-    private static readonly Pen Squiggle = FrozenPen(Color.FromRgb(0xD0, 0x00, 0x00));
-
     private readonly TextView _view;
     private readonly TextDocument _document;
     private readonly TextSegmentCollection<TextSegment> _evaluated;
@@ -69,8 +67,8 @@ internal sealed class SpanHighlighter : IBackgroundRenderer
     {
         if (textView.Document is null)
             return;
-        Fill(textView, drawingContext, _evaluated, EvaluatedBrush, squiggle: false);
-        Fill(textView, drawingContext, _errors, ErrorBrush, squiggle: true);
+        Fill(textView, drawingContext, _evaluated, FormulaBarTheme.Evaluated, squiggle: false);
+        Fill(textView, drawingContext, _errors, FormulaBarTheme.ErrorOrigin, squiggle: true);
     }
 
     private static void Fill(TextView view, DrawingContext dc, TextSegmentCollection<TextSegment> segments, Brush brush,
@@ -109,7 +107,7 @@ internal sealed class SpanHighlighter : IBackgroundRenderer
         }
 
         geometry.Freeze();
-        dc.DrawGeometry(null, Squiggle, geometry);
+        dc.DrawGeometry(null, FormulaBarTheme.Squiggle, geometry);
     }
 
     private void Add(TextSegmentCollection<TextSegment> segments, int start, int end)
@@ -117,19 +115,5 @@ internal sealed class SpanHighlighter : IBackgroundRenderer
         if (start < 0 || end <= start || end > _document.TextLength)
             return;
         segments.Add(new TextSegment { StartOffset = start, Length = end - start });
-    }
-
-    private static Brush Frozen(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
-    private static Pen FrozenPen(Color color)
-    {
-        var pen = new Pen(new SolidColorBrush(color), 1);
-        pen.Freeze();
-        return pen;
     }
 }
