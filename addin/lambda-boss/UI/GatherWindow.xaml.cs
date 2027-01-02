@@ -747,7 +747,7 @@ public partial class GatherWindow
     /// </summary>
     private void ReadNextValue()
     {
-        if (_valueOf == null || _readingValues || !Theme.Options.On || Theme.Options.Look.IsClassic)
+        if (_valueOf == null || _readingValues || !Theme.Options.On || Theme.Options.Look.IsClassic || !Theme.Options.ShowValues)
             return;
         foreach (var row in _rows)
             if (!row.IsExpansion && _values.TryGetValue(row.Source, out var known))
@@ -793,29 +793,47 @@ public partial class GatherWindow
         var marked = _rows.FirstOrDefault(r => _at != null && !r.IsExpansion && r.Source.Equals(_at.Source))?.Name;
         string Written(string text) => lambda == null ? text : LetToLambdaBuilder.AbsolutizeCellRefs(text, names);
 
+        bool IsArgument(GatherRowVm row) => lambda != null && IsParameterRow(row);
+        bool IsInner(GatherRowVm row) => row.Include && !IsArgument(row);
+        var lastArgument = _rows.Count - 1;
+        while (lastArgument >= 0 && !IsArgument(_rows[lastArgument]))
+            lastArgument--;
+        // A value, or a slice under its array, can stand among the arguments in the list, but the LET
+        // only starts after the last of them. It is said there as it will be written.
+        var early = _rows.Take(lastArgument + 1).Where(IsInner).ToList();
+        var opening = "    LET(" + string.Concat(early.Select(e => $"\n        {e.Name}, {Written(e.RhsLine)},"));
+        // With no names at all the formula is written without a LET.
+        var bare = lambda == null && _result.Bindings.Count == 0;
+
         var inLet = lambda == null;
-        var lead = lambda == null ? "=LET(" : name + " = LAMBDA(";
-        foreach (var row in _rows)
+        var lead = lambda != null ? name + " = LAMBDA(" : bare ? "=" : "=LET(";
+        for (var i = 0; i < _rows.Count; i++)
         {
-            var argument = lambda != null && IsParameterRow(row);
-            // A slice stays under the array it is part of, though it is written inside the LET.
-            if (!inLet && !argument && row.Include && !row.IsSlice)
+            var row = _rows[i];
+            if (!inLet && i > lastArgument && IsInner(row))
             {
                 inLet = true;
-                lead = lead.Length > 0 ? lead + "\n    LET(" : "    LET(";
+                lead = lead.Length > 0 ? lead + "\n" + opening : opening;
             }
 
+            var ahead = i < lastArgument && IsInner(row);
+            var text = IsArgument(row) ? "" : ahead ? "= " + Written(row.RhsLine) : Written(row.RhsLine) + ",";
             row.ShowInFormula(
                 lead.Length == 0 ? null : new CodeLine(lead, names),
-                new CodeLine(argument ? "" : Written(row.RhsLine) + ",", names, marked),
-                argument, lambda != null && !argument && inLet);
+                new CodeLine(text, names, marked != null && text.IndexOf(marked, StringComparison.OrdinalIgnoreCase) >= 0 ? marked : null),
+                IsArgument(row), ahead, lambda != null && inLet);
             lead = "";
         }
 
-        var slices = lambda != null && !inLet && _rows.Any(r => r.IsSlice && r.Include);
+        if (!inLet && early.Count > 0)
+        {
+            inLet = true;
+            lead = lead.Length > 0 ? lead + "\n" + opening : opening;
+        }
+
         var body = Written(_result.Body ?? "").Replace("\n", "\n    ");
-        var tail = (slices ? "    LET(\n" : "") + "    " + body + "\n"
-                   + (lambda == null ? ")" : (inLet || slices ? "    )\n" : "") + ")");
+        var tail = (lambda != null && inLet ? "        " : "    ") + body
+                   + (bare ? "" : lambda == null ? "\n)" : (inLet ? "\n    )" : "") + "\n)");
         if (lambda != null)
             tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
         else if (_gatherNext)
@@ -1527,6 +1545,8 @@ public class GatherRowVm : INotifyPropertyChanged
             _rhs = v;
             OnPropertyChanged();
             OnPropertyChanged(nameof(RhsLine));
+            OnPropertyChanged(nameof(RhsShown));
+            OnPropertyChanged(nameof(CellNote));
         }
     }
 
@@ -1554,7 +1574,9 @@ public class GatherRowVm : INotifyPropertyChanged
     ///     The table's last column. An input's formula is only its address again, so it can show what
     ///     the cell holds.
     /// </summary>
-    public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues ? Value : RhsLine;
+    public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues
+        ? Rhs == Address ? Value : RhsLine + " = " + Value
+        : RhsLine;
 
     /// <summary>Beside the row's line of formula: its cell where the line doesn't say, and what it holds.</summary>
     public string CellNote
@@ -1563,7 +1585,8 @@ public class GatherRowVm : INotifyPropertyChanged
         {
             if (IsExpansion)
                 return "";
-            var cell = Rhs == Address && !_isArgument ? "" : Address;
+            // An input's line is its address, with its sheet, unless it is an argument: then it isn't in the line.
+            var cell = RoleEnum != BindingRole.Input || IsSlice ? Address : _isArgument ? RhsLine : "";
             return Value == null || !ShowsValues ? cell : cell.Length == 0 ? Value : cell + " = " + Value;
         }
     }
@@ -1572,16 +1595,28 @@ public class GatherRowVm : INotifyPropertyChanged
     public CodeLine? Code { get; private set; }
     public Thickness NameIndent { get; private set; }
 
-    internal void ShowInFormula(CodeLine? lead, CodeLine code, bool isArgument, bool isInner)
+    /// <summary>After the name, except where the row is only listed here and written further down.</summary>
+    public string Comma { get; private set; } = ",";
+
+    /// <param name="ahead">It stands among the arguments but is written in the LET after them.</param>
+    internal void ShowInFormula(CodeLine? lead, CodeLine code, bool isArgument, bool ahead, bool isInner)
     {
-        NameIndent = new Thickness((isInner ? 48 : 24) + (IsSlice ? 20 : 0), 0, 0, 0);
-        OnPropertyChanged(nameof(NameIndent));
-        _isArgument = isArgument;
-        Lead = lead;
-        Code = code;
-        OnPropertyChanged(nameof(Lead));
-        OnPropertyChanged(nameof(Code));
-        OnPropertyChanged(nameof(CellNote));
+        var indent = new Thickness((isInner ? 48 : 24) + (IsSlice ? 20 : 0), 0, 0, 0);
+        var comma = ahead ? "" : ",";
+        // Only what has changed is drawn again: this runs for every row at every move of the keyboard.
+        var (newLead, newCode, newNote, newIndent, newComma) =
+            (!Equals(Lead, lead), !Equals(Code, code), _isArgument != isArgument, NameIndent != indent, Comma != comma);
+        (Lead, Code, _isArgument, NameIndent, Comma) = (lead, code, isArgument, indent, comma);
+        if (newLead)
+            OnPropertyChanged(nameof(Lead));
+        if (newCode)
+            OnPropertyChanged(nameof(Code));
+        if (newNote)
+            OnPropertyChanged(nameof(CellNote));
+        if (newIndent)
+            OnPropertyChanged(nameof(NameIndent));
+        if (newComma)
+            OnPropertyChanged(nameof(Comma));
     }
 
     /// <summary><see cref="Rhs" /> on one line: a hardcoded text can hold line breaks.</summary>

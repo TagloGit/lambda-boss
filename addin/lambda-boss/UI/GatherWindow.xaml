@@ -49,7 +49,7 @@
                                  BorderThickness="0,0,0,1" Padding="3,3,0,2" MinWidth="24" MaxWidth="260"
                                  GotFocus="NameTextBox_GotFocus" LostFocus="NameTextBox_LostFocus"
                                  PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
-                        <TextBlock Text="," FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
+                        <TextBlock Text="{Binding Comma}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
                                    Foreground="{DynamicResource Lb.Syntax.Punctuation}" Margin="0,3,0,0" />
                     </StackPanel>
                     <TextBlock t:CodeLine.Of="{Binding Code}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
