@@ -351,10 +351,12 @@ public static class UnnestEngine
             : parsed.Body;
 
         // Every binding (calc and value) inlined → a bare nested formula
-        // (a LET with no bindings would be malformed).
-        var synthesised = letBindings.Count == 0
-            ? "=" + bodyText
-            : BuildLetFromBindings(letBindings, bodyText);
+        // (a LET with no bindings would be malformed). What follows the LET goes back
+        // as written: the LET's names don't reach it, so no rename or inlining does (#605).
+        var after = LetParser.TextAfterLet(formula);
+        var synthesised = letBindings.Count > 0
+            ? BuildLetFromBindings(letBindings, bodyText) + after
+            : after.Length == 0 ? "=" + bodyText : "=(" + bodyText + ")" + after;
 
         return new UnnestResult(formula, rows, synthesised, Body: allRowed ? bodyText : null);
     }
@@ -572,8 +574,8 @@ public static class UnnestEngine
 
             case BinaryNode b:
             {
-                var left = Render(b.Left, nameOf, included, isRoot: false, bindings);
-                var right = Render(b.Right, nameOf, included, isRoot: false, bindings);
+                var left = Operand(b.Left, s => s < LeftNeeds(b.Operator) || (b.Operator == "^" && s == Sign));
+                var right = Operand(b.Right, s => s < RightNeeds(b.Operator) || (b.Operator == "^" && s == Sign));
                 if (b.Operator == ":")
                     return left + ":" + right;       // range — no spaces
                 if (b.Operator == " ")
@@ -582,10 +584,10 @@ public static class UnnestEngine
             }
 
             case UnaryNode u:
-                return u.Operator + Render(u.Operand, nameOf, included, isRoot: false, bindings);
+                return u.Operator + Operand(u.Operand, s => s < (u.Operator == "@" ? Range : Percent));
 
             case PostfixNode p:
-                return Render(p.Operand, nameOf, included, isRoot: false, bindings) + p.Operator;
+                return Operand(p.Operand, s => s < (p.Operator == "#" ? Atom : Percent)) + p.Operator;
 
             case ParenNode pn:
             {
@@ -604,6 +606,69 @@ public static class UnnestEngine
             default:
                 // Defensive: any node type renders to its verbatim source.
                 return node.ToFormula().TrimStart();
+        }
+
+        // An operand put back from an un-included binding was whole under its name, so it
+        // gets brackets where the operator around it would split it (#610).
+        string Operand(FormulaNode operand, Func<int, bool> splits)
+        {
+            var text = Render(operand, nameOf, included, isRoot: false, bindings);
+            return PutBack(operand, bindings) is { } root && splits(Strength(root, included, bindings))
+                ? "(" + text + ")"
+                : text;
+        }
+    }
+
+    // How tightly Excel holds an expression together, loosest first. A sign binds tighter than
+    // % and ^: -3^2 is 9. FormulaParser reads it the other way round, so a sign next to ^ gets
+    // brackets, which both read alike.
+    private const int Compare = 1, Concat = 2, Add = 3, Multiply = 4, Power = 5, Percent = 6, Sign = 7,
+        Intersect = 8, Range = 9, Atom = 10;
+
+    private static int StrengthOf(string binaryOperator) => binaryOperator switch
+    {
+        "&" => Concat,
+        "+" or "-" => Add,
+        "*" or "/" => Multiply,
+        "^" => Power,
+        " " => Intersect,
+        ":" => Range,
+        _ => Compare
+    };
+
+    // Operators of one strength run left to right, so an equal one is safe on the left.
+    // Two powers get brackets either way: -a^3 would take the sign inside a^2.
+    private static int LeftNeeds(string op) => op == "^" ? Percent : StrengthOf(op);
+
+    // On the right an equal one is split, even in a + (b + c), where the last digit can differ.
+    // Only joining text is the same either way.
+    private static int RightNeeds(string op) => op == "&" ? Concat : StrengthOf(op) + 1;
+
+    /// <summary>The expression that takes the place of <paramref name="node" />, when it's the name of an un-included binding.</summary>
+    private static FormulaNode? PutBack(FormulaNode node, IReadOnlyDictionary<string, BindingStep>? bindings) =>
+        node is LeafNode leaf && bindings is not null && bindings.TryGetValue(leaf.Text, out var bs) && !bs.Include
+            ? bs.Root
+            : null;
+
+    /// <summary>The strength of <paramref name="node" /> as it will be rendered: a name or a call is <see cref="Atom" />.</summary>
+    private static int Strength(
+        FormulaNode node, ISet<FormulaNode> included, IReadOnlyDictionary<string, BindingStep>? bindings)
+    {
+        switch (node)
+        {
+            case LeafNode:
+                return PutBack(node, bindings) is { } root ? Strength(root, included, bindings) : Atom;
+            case BinaryNode b:
+                return StrengthOf(b.Operator);
+            case PostfixNode p:
+                return p.Operator == "#" ? Range : Percent;
+            case UnaryNode u:
+                // -B1^2 parses as a sign over a power, but to Excel it's a power.
+                return included.Contains(u.Operand) || PutBack(u.Operand, bindings) is not null
+                    ? Sign
+                    : Math.Min(Sign, Strength(u.Operand, included, bindings));
+            default:
+                return Atom;
         }
     }
 
