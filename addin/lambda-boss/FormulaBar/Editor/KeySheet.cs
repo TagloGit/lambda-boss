@@ -25,6 +25,8 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Ctrl+Enter", "Write into every selected cell (option ctrl-enter: new line)"),
         new KeyEntry("Editing", "Ctrl+Shift+Enter", "Write as a legacy array formula"),
         new KeyEntry("Editing", "Alt+Enter", "New line"),
+        new KeyEntry("Editing", "Ctrl+S", "Write the cell, stay on it, and save the workbook"),
+        new KeyEntry("Editing", "Ctrl+W", "Close the window (a formula not in its cell yet holds it open once)"),
         new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D, a result or this sheet)"),
         new KeyEntry("Editing", "F2", "Arrow keys: point at cells (Enter mode), or move in the text (Edit mode)"),
         new KeyEntry("Editing", "F4", "Turn $ on and off: A1, $A$1, A$1, $A1"),

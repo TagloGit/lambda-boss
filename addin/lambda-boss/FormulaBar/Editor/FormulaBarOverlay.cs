@@ -888,6 +888,25 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>
+    ///     Enters the formula, and then its workbook is saved: Ctrl+S here, or a save in Excel that was called
+    ///     off for it. False: it isn't on its way.
+    /// </summary>
+    internal bool CommitThenSave()
+    {
+        if (!IsEditing)
+            return false;
+        if (_committing)
+            return true;
+        if (KeyGate.KeepsMove())
+            return false;
+        Commit(FinishKey.Save);
+        // What keeps it is said already, or it waits for an answer of Excel's.
+        if (!_committing && IsEditing && Status.Length > 0)
+            SetStatus($"{Status} {SaveHold.NotSaved}");
+        return _committing;
+    }
+
+    /// <summary>
     ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut
     ///     acts on the formula and never on the cells.
     /// </summary>
@@ -1049,6 +1068,9 @@ internal sealed class FormulaBarOverlay : Window
         EditEnded?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Ctrl+W: close the window, as Excel does.</summary>
+    public event Action? CloseRequested;
+
     private void OnEditorKeyDown(object sender, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -1116,6 +1138,15 @@ internal sealed class FormulaBarOverlay : Window
             case Key.Tab when mods == ModifierKeys.Shift:
                 e.Handled = true;
                 Commit(FinishKey.ShiftTab);
+                break;
+            case Key.S when mods == ModifierKeys.Control:
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    CommitThenSave();
+                break;
+            case Key.W when mods == ModifierKeys.Control:
+                e.Handled = true;
+                CloseRequested?.Invoke();
                 break;
         }
     }

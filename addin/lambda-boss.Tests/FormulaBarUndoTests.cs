@@ -1,3 +1,4 @@
+using LambdaBoss.Commands;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Undo;
@@ -28,6 +29,77 @@ public class CommitKeysTests
             Assert.Equal(Up(Shift), keys[0]);
             Assert.All(keys.Skip(1).GroupBy(k => k.Vk), g => Assert.Equal(g.Count(k => k.Up), g.Count(k => !k.Up)));
         }
+    }
+
+    private const int Typed = 1000;
+
+    private static bool HoldsSave(SaveHold hold, bool isOpen = true, bool autoSaves = false, bool byMacro = false, bool endsSession = false,
+        int actedAt = 5000, int typedAt = Typed, int now = 5100) => hold.Holds(isOpen, autoSaves, byMacro, endsSession, actedAt, typedAt, now);
+
+    [Fact]
+    public void TheUsersSave_WaitsForTheFormula()
+    {
+        Assert.True(HoldsSave(new SaveHold()));
+        Assert.False(HoldsSave(new SaveHold(), isOpen: false));
+    }
+
+    [Fact]
+    public void AnyOtherSave_IsNeverHeld()
+    {
+        Assert.False(HoldsSave(new SaveHold(), autoSaves: true));
+        Assert.False(HoldsSave(new SaveHold(), byMacro: true));
+        Assert.False(HoldsSave(new SaveHold(), endsSession: true));
+        Assert.False(HoldsSave(new SaveHold(), now: 5000 + SaveHold.ActMs + 1)); // no click or key just before
+    }
+
+    [Fact]
+    public void AFormulaThatHangs_DoesntKeepTheUserFromSaving()
+    {
+        var hold = new SaveHold();
+        hold.Ask("a.xlsx", false, 5100);
+        Assert.True(HoldsSave(hold, actedAt: 6000, now: 6000));
+        hold.Ask("a.xlsx", false, 6000);
+        var late = 5100 + SaveHold.LongestMs;
+        Assert.False(HoldsSave(hold, actedAt: late, now: late));
+    }
+
+    [Fact]
+    public void TheSaveAskedFor_IsMadeOnce_AsItWasAsked()
+    {
+        var hold = new SaveHold();
+        Assert.Null(hold.End());
+        hold.Ask("a.xlsx", true, 0);
+        hold.Ask("a.xlsx", false, 10); // the commit asks for it as well
+        Assert.Equal(new SaveHold.Pending("a.xlsx", true), hold.End());
+        Assert.Null(hold.End());
+    }
+
+    [Fact]
+    public void ClosedWithTheFormulaGivenUp_ExcelsSaveGoesThrough()
+    {
+        var hold = new SaveHold();
+        hold.NoteClosing(Typed);
+        Assert.False(HoldsSave(hold));
+        Assert.True(HoldsSave(hold, typedAt: Typed + 1)); // not closed after all, and typed on
+    }
+
+    [Fact]
+    public void OurOwnSave_IsKnownOnce()
+    {
+        var hold = new SaveHold();
+        Assert.False(hold.TakeOwnSave(0));
+        hold.NoteOwnSave(0);
+        Assert.True(hold.TakeOwnSave(100));
+        Assert.False(hold.TakeOwnSave(200));
+        hold.NoteOwnSave(0);
+        Assert.False(hold.TakeOwnSave(SaveHold.LongestMs));
+    }
+
+    [Fact]
+    public void Saving_IsEnteredWithEnter_AndStays()
+    {
+        Assert.Equal(CommitKeys.Finish(Array.Empty<ushort>(), FinishKey.Enter), CommitKeys.Finish(Array.Empty<ushort>(), FinishKey.Save));
+        Assert.Equal((0, 0), FormulaBarCommand.EnterStep(FinishKey.Save, true, -4121));
     }
 
     [Fact]

@@ -126,6 +126,8 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
 | Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
+| Editing | Ctrl+S | write, stay on the cell, then save; refused: nothing is saved |
+| Editing | Ctrl+W | close the window; an unfinished formula holds it open once, as with the X |
 | Editing | Esc | close the result that was asked for, if one is open; else discard the edit |
 | Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
 | Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
@@ -341,6 +343,10 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
+- **A save in Excel with a formula open** (`SaveHold`, in `BeforeSave`): a commit can't finish inside the
+  event, so the save is called off, the formula entered, and Excel's own Save run then. Only within a second of a
+  click or key in Excel. Never with AutoSave on (it saves again after Enter), nor when VBA is on the
+  call stack; a save by another add-in right after a click looks like the user's.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
   and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
   Excel's earlier undo steps are gone. `DirectUndo`

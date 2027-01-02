@@ -17,7 +17,10 @@ internal enum FinishKey
     CtrlShiftEnter,
 
     /// <summary>An arrow or a click on the sheet: written with Enter, then the selection goes where that leads.</summary>
-    Pointed
+    Pointed,
+
+    /// <summary>Ctrl+S: written with Enter, the selection stays, and the workbook is saved once it is in.</summary>
+    Save
 }
 
 /// <summary>One key going down or up.</summary>
