@@ -238,10 +238,13 @@ internal static class FormulaBarKeyHook
                 {
                     if (IsReadyOnGrid() && handler(key))
                         return KeyGate.Swallow(); // Excel doesn't start its own edit
-                    if (KeyGate.IsPlayedBack(lParam))
+                    var focus = FormulaBarNative.GetFocus();
+                    var nowhere = focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is FormulaBarNative.ExcelMainClass;
+                    if (KeyGate.IsPlayedBack(lParam) || nowhere)
                     {
-                        // The keys after it were typed for the overlay: worth knowing why it didn't open.
-                        var why = $"FormulaBar: {key} played back, but left to Excel (focus {FormulaBarNative.ClassOf(FormulaBarNative.GetFocus())}, "
+                        // Worth knowing why it didn't open: after a played back one come keys typed for the
+                        // overlay, and with neither a cell nor a box having the keyboard it may come to nothing.
+                        var why = $"FormulaBar: {key} {(KeyGate.IsPlayedBack(lParam) ? "played back, but " : "")}left to Excel (focus {(focus == IntPtr.Zero ? "none" : FormulaBarNative.ClassOf(focus))}, "
                                   + $"ready {IsExcelReady()}, overlay {FormulaBarOverlay.CanTakeKeysAnyThread})";
                         ThreadPool.QueueUserWorkItem(_ => Logger.Info(why));
                     }

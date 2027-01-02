@@ -110,6 +110,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _openingFlag;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
+    private static volatile bool _hasCellFlag;
     private static long _openedIn;
     private static volatile bool _committingFlag;
     private static volatile bool _isInFlag;
@@ -182,6 +183,14 @@ internal sealed class FormulaBarOverlay : Window
         {
             if (!IsEditing && _view == CellView.Spilled)
             {
+                e.Handled = true;
+                FocusExcel();
+                return;
+            }
+
+            if (IsExcelsEdit)
+            {
+                // Clicked while the overlay was stuck, and seen only now.
                 e.Handled = true;
                 FocusExcel();
                 return;
@@ -557,6 +566,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
 
+    /// <summary>Excel is editing a cell itself, or about to: the overlay may not begin.</summary>
+    private bool IsExcelsEdit => !IsEditing && (FormulaBarKeyHook.ExcelEditingAnyThread || _lastOpening?.IsHandedOver == true);
+
     /// <summary>For the log. Any thread.</summary>
     public static string OpeningState => _lastOpening?.State ?? "none";
 
@@ -606,6 +618,9 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
+
+    /// <summary>Any thread, for the log: what it was doing when it left a key to Excel.</summary>
+    public static string DoingAnyThread => _editingFlag ? "editing" : !_hasCellFlag ? "no cell shown" : "not over Excel's bar";
 
     /// <summary>Any thread: how long ago, in ms, its thread last ran; up to <see cref="AwakeMs" /> or so when it is free.</summary>
     public static int AwakeAgoAnyThread => unchecked(Environment.TickCount - _awakeAt);
@@ -797,6 +812,7 @@ internal sealed class FormulaBarOverlay : Window
             StepTimes.Opening.Step("shown");
         }
 
+        opening?.Shown();
         Activate();
         StepTimes.Opening.Step("in front");
         Editor.Focus();
@@ -1033,11 +1049,12 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>
     ///     An Enter or Esc forwarded just before has ended the formula: typed into the old one, the key would vanish,
-    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit.
+    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit. Or keys
+    ///     typed with it were lost since it was forwarded. A second Esc is meant.
     /// </summary>
     private bool IsTooLate(int virtualKey)
     {
-        if (IsEditing && !_committing)
+        if (IsEditing && !_committing && (!Undo.KeyGate.IsDropping || virtualKey == Undo.CommitKeys.VkEscape))
             return false;
         Undo.KeyGate.LoseKey((ushort)virtualKey);
         return true;
@@ -1258,7 +1275,8 @@ internal sealed class FormulaBarOverlay : Window
             if ((key is Key.Enter or Key.F2) && mods == ModifierKeys.None)
             {
                 e.Handled = true;
-                BeginEdit(null, caretAtEnd: true);
+                if (!IsExcelsEdit)
+                    BeginEdit(null, caretAtEnd: true);
             }
             else if (key == Key.Escape && mods == ModifierKeys.None)
             {
@@ -1594,6 +1612,7 @@ internal sealed class FormulaBarOverlay : Window
         NoteTyped();
         // Hidden for a cell that is Excel's, or for Excel's own edit, it can still open: the key hook sees for
         // itself that the edit is over.
+        _hasCellFlag = Source is not null;
         _canTakeKeysFlag = !IsEditing && Source is not null && _barThere;
     }
 

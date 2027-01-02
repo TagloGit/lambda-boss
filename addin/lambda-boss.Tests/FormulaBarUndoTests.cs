@@ -704,7 +704,9 @@ public class OpeningTests
     {
         var now = 0;
         var opening = new Opening(() => now);
-        Look(opening, ref now, Opening.StartMs + 100);
+        Look(opening, ref now, Opening.UsualLimitMs - 100);
+        Assert.False(opening.IsSettled);
+        Look(opening, ref now, 200);
         Assert.True(opening.IsGivenUp);
         Assert.False(opening.Start());
         Assert.False(opening.IsOpen);
@@ -716,11 +718,29 @@ public class OpeningTests
         var now = 0;
         var opening = new Opening(() => now);
         Assert.True(opening.Start());
-        Look(opening, ref now, Opening.StartMs + 100);
+        Look(opening, ref now, Opening.UsualLimitMs - 100);
         Assert.False(opening.IsSettled);
-        Look(opening, ref now, Opening.FocusMs);
+        Look(opening, ref now, 200);
         Assert.True(opening.IsGivenUp);
         Assert.False(opening.TakeKeyboard());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WithAClickKept_ItHasLonger(bool begun)
+    {
+        var now = 0;
+        var opening = new Opening(() => now, isClickKept: () => true);
+        if (begun)
+            Assert.True(opening.Start());
+        Look(opening, ref now, Opening.ClickLimitMs - 100);
+        Assert.False(opening.IsSettled);
+        Look(opening, ref now, 200);
+        Assert.True(opening.IsGivenUp);
+        Assert.True(opening.IsHandedOver);
+        now += 2000;
+        Assert.False(opening.IsHandedOver);
     }
 
     [Fact]
@@ -730,7 +750,7 @@ public class OpeningTests
         var opening = new Opening(() => now);
         Assert.True(opening.Start());
         Assert.True(opening.TakeKeyboard());
-        Look(opening, ref now, Opening.FocusMs * 3);
+        Look(opening, ref now, Opening.UsualLimitMs * 20);
         Assert.False(opening.IsSettled);
     }
 
@@ -739,14 +759,16 @@ public class OpeningTests
     {
         var clock = 1000.0;
         var opening = new Opening(() => 0, () => clock);
-        Assert.Equal("its turn never, goes for the keyboard never, has it never", opening.Times);
+        Assert.Equal("its turn never, goes for the keyboard never, shown never, has it never", opening.Times);
         clock += 2.5;
         opening.Start();
         clock += 30;
         opening.TakeKeyboard();
-        clock += 10;
+        clock += 6;
+        opening.Shown();
+        clock += 4;
         opening.Opened();
-        Assert.Equal("its turn after 2.5 ms, goes for the keyboard after 32.5 ms, has it after 42.5 ms", opening.Times);
+        Assert.Equal("its turn after 2.5 ms, goes for the keyboard after 32.5 ms, shown after 38.5 ms, has it after 42.5 ms", opening.Times);
     }
 
     [Fact]
