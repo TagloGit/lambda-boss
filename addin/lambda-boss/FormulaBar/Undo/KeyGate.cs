@@ -73,7 +73,11 @@ internal static class KeyGate
     private const int MaxLooks = 50;
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static Func<bool>? _ready;
-    private static Action? _release;
+    private static Action<Action>? _release;
+
+    /// <summary>Counts the holds: a release meant for one before this mustn't end it.</summary>
+    private static int _hold;
+    private static int _holdToRelease;
     private static UIntPtr _timer;
     private static int _looks;
 
@@ -114,6 +118,7 @@ internal static class KeyGate
         lock (Gate)
         {
             _fromExcel = FormulaBarNative.GetCurrentThreadId() == _excelThread;
+            _hold++;
             HeldAgain.HandOver();
             Held.HandOver();
             HoldOn();
@@ -138,44 +143,38 @@ internal static class KeyGate
         }
     }
 
-    /// <summary>Plays the kept keys back to the window that has the keyboard, and opens the gate. Any thread.</summary>
-    public static void Release()
+    /// <summary>Plays the kept keys back to the window that has the keyboard, and opens the gate. On the thread that gets them.</summary>
+    private static void Release(int hold)
     {
         lock (Gate)
-        {
-            if (_mode != Mode.Holding)
-                return;
-            // Some of the last play-back may still be on its way: those keys come first.
-            if (_playBackLeft > 0 && !PlayBackLost())
-                _releaseAsked = true;
-            else
+            if (_mode == Mode.Holding && _hold == hold)
                 PlayBackLocked();
-        }
     }
 
     /// <summary>
     ///     For when the overlay has the keyboard, and Excel has taken every key that was still waiting
     ///     for it: released sooner, such a key would come after later ones. Excel's thread.
     /// </summary>
-    /// <param name="releaseThere">Calls <see cref="Release" /> on the overlay's thread. See <see cref="ReleaseWhen" />.</param>
-    public static void ReleaseOnceOpen(Action releaseThere) =>
-        ReleaseWhen(() => !FormulaBarOverlay.OpeningAnyThread && (!IsKeyWaiting || _looks >= MaxLooks), releaseThere);
+    /// <param name="onOverlay">Runs what it is given on the overlay's thread. See <see cref="ReleaseWhen" />.</param>
+    public static void ReleaseOnceOpen(Action<Action> onOverlay) =>
+        ReleaseWhen(() => !FormulaBarOverlay.OpeningAnyThread && (!IsKeyWaiting || _looks >= MaxLooks), onOverlay);
 
     /// <summary>
     ///     Looks from a timer on Excel's thread, whose message only comes when nothing else waits.
-    ///     <paramref name="release" /> must play the keys back on the thread that gets them: sent from
+    ///     <paramref name="onReceiver" /> runs the play-back on the thread that gets the keys: sent from
     ///     another while that one is taking a key, Windows lost some and let others through.
     /// </summary>
-    public static void ReleaseWhen(Func<bool> ready, Action release)
+    public static void ReleaseWhen(Func<bool> ready, Action<Action> onReceiver)
     {
         StopTimer();
         _looks = 0;
         _ready = ready;
-        _release = release;
+        _release = onReceiver;
+        _holdToRelease = _hold;
         _timerProc ??= OnTimer;
         _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, LookMs, _timerProc);
         if (_timer == UIntPtr.Zero)
-            release();
+            onReceiver(() => Release(_holdToRelease));
     }
 
     private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
@@ -183,8 +182,13 @@ internal static class KeyGate
         _looks++;
         if (_ready?.Invoke() == false)
             return;
+        // Some of the last play-back may still be on its way: those keys come first.
+        lock (Gate)
+            if (_playBackLeft > 0 && !PlayBackLost())
+                return;
         StopTimer();
-        _release?.Invoke();
+        var hold = _holdToRelease;
+        _release?.Invoke(() => Release(hold));
     }
 
     private static void StopTimer()
@@ -405,8 +409,8 @@ internal static class KeyGate
                     {
                         var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                         (ours ? HeldAgain : Held).Add(key, (FormulaBarNative.GetCurrentThreadId() == _excelThread) == _fromExcel);
-                        if (ours && --_playBackLeft <= 0 && _releaseAsked)
-                            PlayBackLocked();
+                        if (ours)
+                            _playBackLeft--; // the last one: the timer plays them back
                         return new IntPtr(1);
                     }
 

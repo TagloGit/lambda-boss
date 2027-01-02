@@ -74,7 +74,7 @@ internal sealed class CompletionSource
          + "TAKE DROP VSTACK HSTACK UNIQUE SORT SORTBY SUMIFS COUNTIFS SUMPRODUCT COUNT COUNTA COUNTIF SUMIF MAX MIN AVERAGE MOD ROUND INT "
          + "MID LEFT RIGHT LEN XMATCH MATCH TOCOL TOROW WRAPROWS WRAPCOLS CHOOSECOLS CHOOSEROWS CHOOSE IFERROR IFNA IFS SWITCH AND OR NOT XOR "
          + "TEXT VALUE FIND SEARCH SUBSTITUTE REPLACE TRIM CONCAT CODE CHAR GROUPBY PIVOTBY ROW ROWS COLUMN COLUMNS ABS REGEXEXTRACT REGEXREPLACE "
-         + "REGEXTEST EXPAND LARGE SMALL RANK.EQ ISNUMBER ISERROR DATE TODAY REPT TRANSPOSE VLOOKUP OFFSET INDIRECT").Split(' '),
+         + "REGEXTEST EXPAND LARGE SMALL RAND RANK.EQ ISNUMBER ISERROR DATE TODAY REPT TRANSPOSE VLOOKUP OFFSET INDIRECT").Split(' '),
         StringComparer.OrdinalIgnoreCase);
 
     private readonly AssistCatalog _catalog;
@@ -342,18 +342,24 @@ internal sealed class CompletionSource
         !item.InsertsCall || item.Kind is CompletionKind.LetName or CompletionKind.LambdaParameter or CompletionKind.WorkbookLambda;
 
     /// <summary>
-    ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the word
-    ///     typed is the unfinished start of the item, or the item was picked with the arrows. A word that
-    ///     means something already (a name, a table, a cell reference) is never changed, whatever's
-    ///     selected: Tab does that.
+    ///     Whether Enter accepts rather than writes the cell (<paramref name="option" />: the value of
+    ///     <c>accept</c>; <c>tab-pick</c> is only for what was picked with the arrows): the word
+    ///     typed is the unfinished start of the item, or the item was picked with the arrows, which is
+    ///     asking for it. Otherwise a word that means something already (a name, a table, a cell
+    ///     reference) is never changed.
     /// </summary>
-    public static bool EnterAccepts(CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
+    public static bool EnterAccepts(string option, CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
     {
         var typed = spot.Typed;
         bool IsTyped(CompletionItem i) => string.Equals(i.Text, typed, StringComparison.OrdinalIgnoreCase);
-        if (IsTyped(selected) || spot.LooksLikeCell || items.Any(i => IsOwnWord(i) && IsTyped(i)))
+        if (option == "tab" || IsTyped(selected))
             return false;
-        return moved || (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+        if (moved)
+            return true;
+        if (option == "tab-pick")
+            return false;
+        return !spot.LooksLikeCell && !items.Any(i => IsOwnWord(i) && IsTyped(i))
+                                   && (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

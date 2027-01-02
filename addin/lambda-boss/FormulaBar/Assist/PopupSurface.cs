@@ -54,7 +54,10 @@ internal sealed class PopupSurface
         var location = document.GetLocation(Math.Max(0, Math.Min(offset, document.TextLength)));
         if (location.Line != _area.Caret.Line)
             return 0;
-        var x = view.GetVisualPosition(new TextViewPosition(location), VisualYPosition.LineBottom).X - view.ScrollOffset.X;
+        var at = view.GetVisualPosition(new TextViewPosition(location), VisualYPosition.LineTop);
+        if (at.Y < view.GetVisualPosition(_area.Caret.Position, VisualYPosition.LineTop).Y - 1)
+            return 0; // it began on an earlier row of a wrapped line
+        var x = at.X - view.ScrollOffset.X;
         return Math.Max(0, Math.Min(x, Math.Max(0, view.ActualWidth - 40)));
     }
 

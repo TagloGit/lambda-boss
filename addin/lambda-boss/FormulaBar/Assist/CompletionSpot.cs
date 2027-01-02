@@ -64,6 +64,12 @@ internal sealed record CompletionSpot(SpotKind Kind, int Start, string Typed)
 /// <summary>Works out what the caret is completing, or that nothing is. Pure.</summary>
 internal static class CompletionSpots
 {
+    // EXPON.DIST and POISSON have a lambda too, but it's a number.
+    private static readonly HashSet<string> TakeFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "GROUPBY", "PIVOTBY", "BYROW", "BYCOL", "MAKEARRAY", "REDUCE", "SCAN"
+    };
+
     private const int LastColumn = 16384;
     private const int LastRow = 1048576;
 
@@ -95,7 +101,7 @@ internal static class CompletionSpots
             if (scan.SignatureOf(call, catalog) is { Source: SignatureSource.Native } sig && sig.ParameterAt(index) is { } parameter)
             {
                 values = ArgumentValues.For(sig.Name, parameter.Name);
-                takesFunction = parameter.Name is "function" or "lambda";
+                takesFunction = parameter.Name is "function" or "lambda" && TakeFunctions.Contains(sig.Name);
             }
 
             if (values is not null && IsNumberStart(typedArgument) && IsBlankTo(text, caret, call.Arguments[index].End))
