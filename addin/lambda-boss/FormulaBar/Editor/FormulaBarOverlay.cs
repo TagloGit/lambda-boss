@@ -462,6 +462,7 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         var starting = !IsEditing;
+        Assist.KeyTrace.Step("opening");
         if (starting)
         {
             IsEditing = true;
@@ -483,9 +484,11 @@ internal sealed class FormulaBarOverlay : Window
             Editor.Document.UndoStack.ClearAll(); // Ctrl+Z mustn't bring the old formula back
         }
 
+        Assist.KeyTrace.Step("text set");
         if (!IsVisible)
             ShowOverlay();
         Activate();
+        Assist.KeyTrace.Step("in front");
         Editor.Focus();
         Keyboard.Focus(Editor.TextArea);
         if (starting)
@@ -501,7 +504,43 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         RequestLayout();
+        Assist.KeyTrace.Step("open");
         return true;
+    }
+
+    /// <summary>
+    ///     Types into the editor once, before the user does: the first key and the first drawing of a
+    ///     session load code and fonts for a quarter of a second, which the first edit would wait for.
+    ///     All in one go, so nothing of it is drawn on the screen.
+    /// </summary>
+    public void WarmUp(string sample)
+    {
+        if (IsEditing)
+            return;
+        var text = Editor.Text;
+        try
+        {
+            _ = InputMethod.Current;
+            Editor.IsReadOnly = false;
+            foreach (var example in new[] { sample, sample + "+" + string.Concat(Enumerable.Repeat(sample.Substring(1) + "+", 12)) + "1" })
+            {
+                Editor.Document.Text = example;
+                Editor.CaretOffset = example.Length;
+                Editor.TextArea.PerformTextInput("(");
+                Editor.TextArea.PerformTextInput(")");
+                System.Windows.Documents.EditingCommands.Backspace.Execute(null, Editor.TextArea);
+                Editor.TextArea.Caret.BringCaretToView();
+                UpdateLayout();
+            }
+        }
+        finally
+        {
+            Editor.IsReadOnly = true;
+            Editor.Document.Text = text;
+            Editor.Document.UndoStack.ClearAll();
+            Editor.CaretOffset = 0;
+            Editor.ScrollToHome();
+        }
     }
 
     /// <summary>The write worked: leave edit mode, show what Excel stored, and give Excel the keyboard.</summary>

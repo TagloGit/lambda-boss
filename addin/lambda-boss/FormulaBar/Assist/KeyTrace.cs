@@ -22,8 +22,13 @@ internal sealed class KeyTrace
     private readonly List<double> _passes = new();
     private readonly FormulaBarOverlay _overlay;
     private readonly List<(double Ms, string What)> _slow = new();
+    private readonly List<(double Ms, string What)> _waits = new();
     private long _keyAt;
     private bool _changed;
+
+    // The opening of an edit: from the F2 or = that Excel's thread took, by step.
+    private static readonly List<(long At, string What)> Steps = new();
+    private static long _gcAt;
     private int _longest;
 
     private KeyTrace(FormulaBarOverlay overlay)
@@ -39,7 +44,12 @@ internal sealed class KeyTrace
             var from = _keyAt;
             _edits.Add(Since(from));
             // Loaded is the priority straight after Render: this runs when the change has been drawn.
-            overlay.Dispatcher.BeginInvoke(new Action(() => _painted.Add(Since(from))), DispatcherPriority.Loaded);
+            overlay.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _painted.Add(Since(from));
+                if (_painted.Count == 1)
+                    Step("first drawn");
+            }), DispatcherPriority.Loaded);
         };
         overlay.EditEnded += (_, _) => Write();
 
@@ -60,6 +70,23 @@ internal sealed class KeyTrace
 
     public static KeyTrace? Attach(FormulaBarOverlay overlay) => IsOn ? new KeyTrace(overlay) : null;
 
+    /// <summary>A step in opening an edit. Any thread; <paramref name="first" /> starts the list again.</summary>
+    public static void Step(string what, bool first = false)
+    {
+        if (!IsOn)
+            return;
+        lock (Steps)
+        {
+            if (first)
+            {
+                Steps.Clear();
+                _gcAt = GC.CollectionCount(0);
+            }
+
+            Steps.Add((Now, what));
+        }
+    }
+
     /// <summary>The time a pass after the drawing (list, tip, markers) took.</summary>
     public void Pass(long from) => _passes.Add(Since(from));
 
@@ -69,7 +96,12 @@ internal sealed class KeyTrace
     {
         _keyAt = Now;
         _changed = false;
-        _queued.Add(Math.Max(0, Environment.TickCount - e.Timestamp));
+        var waited = Math.Max(0, Environment.TickCount - e.Timestamp);
+        _queued.Add(waited);
+        if (waited > 50)
+            _waits.Add((waited, $"{e.Key} (key {_queued.Count})"));
+        if (_queued.Count == 1)
+            Step("first key");
     }
 
     private static double Since(long from) => (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency;
@@ -82,6 +114,19 @@ internal sealed class KeyTrace
         if (_slow.Count > 0)
             Logger.Info("FormulaBar/keytrace: slow work: " + string.Join("; ", _slow.OrderByDescending(s => s.Ms).Take(6)
                 .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
+        if (_waits.Count > 0)
+            Logger.Info("FormulaBar/keytrace: waits: " + string.Join("; ", _waits.OrderByDescending(s => s.Ms).Take(6)
+                .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
+        lock (Steps)
+        {
+            if (Steps.Count > 0)
+                Logger.Info("FormulaBar/keytrace: opening: " + string.Join(", ", Steps.Select(s =>
+                    $"{((s.At - Steps[0].At) * 1000.0 / Stopwatch.Frequency).ToString("0", CultureInfo.InvariantCulture)} {s.What}"))
+                    + $"; {GC.CollectionCount(0) - _gcAt} collections");
+            Steps.Clear();
+        }
+
+        _waits.Clear();
         _slow.Clear();
         foreach (var list in new[] { _painted, _queued, _edits, _passes })
             list.Clear();

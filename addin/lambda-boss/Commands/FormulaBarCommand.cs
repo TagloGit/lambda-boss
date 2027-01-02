@@ -109,6 +109,7 @@ internal static class FormulaBarCommand
                         overlay.Start(xlMain);
                         var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
                         TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
+                        d.BeginInvoke(new Action(() => WarmUp(overlay, assist)), DispatcherPriority.Background);
                     }
                     catch (Exception ex)
                     {
@@ -124,6 +125,23 @@ internal static class FormulaBarCommand
         {
             Logger.Error("FormulaBar.Start", ex);
             Stop();
+        }
+    }
+
+    /// <summary>The first edit's loading, done while nobody waits. Window thread.</summary>
+    private static void WarmUp(FormulaBarOverlay overlay, FormulaBar.Assist.FormulaBarAssist assist)
+    {
+        try
+        {
+            const string sample = "=LET(total,SUM(B2:B5,1.5),IF(total>3,\"yes\",ROUND(total,2";
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            assist.WarmUp(sample);
+            overlay.WarmUp(sample + ")))");
+            Logger.Info($"FormulaBar: ready for the first edit after {watch.ElapsedMilliseconds} ms of loading");
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/warm-up", ex);
         }
     }
 
@@ -434,6 +452,7 @@ internal static class FormulaBarCommand
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
         FormulaBarOverlay.Opening();
+        FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
         Post(o => o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true));
         return true;
     }

@@ -173,6 +173,34 @@ internal sealed class FormulaBarAssist
     /// <summary>Adds the assistance to an overlay. Window thread.</summary>
     public static FormulaBarAssist Attach(FormulaBarOverlay overlay) => new(overlay);
 
+    /// <summary>
+    ///     Works out and lays out the list, the tip and the hints once, off the screen, before the first
+    ///     edit needs them (see <see cref="FormulaBarOverlay.WarmUp" />).
+    /// </summary>
+    public void WarmUp(string sample)
+    {
+        if (_overlay.IsEditing)
+            return;
+        var open = sample.LastIndexOf('(') + 1;
+        foreach (var text in new[] { sample.Substring(0, open), sample.Substring(0, open) + "S" })
+        {
+            var scan = FormulaScan.Scan(text);
+            if (CompletionSpots.At(scan, text.Length, _catalog, _source.AnyStartsWith, true) is { } spot)
+                _list.Show(_source.Match(scan, spot), keep: false);
+            if (ArgumentTip.At(scan, text.Length, _catalog) is { } tip)
+                _tip.Show(tip);
+            ArgumentHints.Ghosts(scan, text.Length, _catalog);
+            ArgumentHints.Problems(scan, text.Length, _catalog, true);
+            _list.Panel.Measure();
+            _list.Panel.Child.UpdateLayout();
+            _tip.Panel.Measure();
+            _tip.Panel.Child.UpdateLayout();
+        }
+
+        _tip.Close();
+        _list.Close();
+    }
+
     /// <summary>The names and signatures of the workbook being edited.</summary>
     public AssistCatalog Catalog => _catalog;
 
