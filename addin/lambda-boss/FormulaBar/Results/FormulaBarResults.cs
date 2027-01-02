@@ -595,7 +595,7 @@ internal sealed class FormulaBarResults
         // The same expression again (a step, a second F9): its card changes in place.
         var card = _current is { } c && c.Expression == expression && expression.Length > 0 ? c.Card : NewCard();
         card.CanPin = !result.IsRefused && target is { IsText: false } && expression.Length > 0;
-        card.ShowResult(expression, result, dates, step);
+        card.ShowResult(expression, result, dates, step, brief: auto);
         if (auto && Gate.IsSlow)
             card.AddMeta("slow, so no more by themselves");
         if (target is not null)
@@ -663,6 +663,8 @@ internal sealed class FormulaBarResults
             editor.Document.Replace(start, end - start, literal);
             editor.CaretOffset = start + literal.Length;
             editor.Select(start, literal.Length); // as Excel leaves it
+            if (result.FromAddIn is { } functions)
+                _overlay.SetStatus(ResultCard.AddInHint(functions));
         }
         catch (Exception ex)
         {
@@ -872,7 +874,7 @@ internal sealed class FormulaBarResults
             else if (result.NeedsConfirm)
                 pin.Card.ShowStale("Not read: it would clear Excel's undo list.");
             else
-                pin.Card.ShowResult(pin.Expression, result, dates, step);
+                pin.Card.ShowResult(pin.Expression, result, dates, step, brief: true);
             Relayout();
         }
         catch (Exception ex)
