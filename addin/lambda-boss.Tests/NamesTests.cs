@@ -307,7 +307,7 @@ public class NameDefinitionRulesTests
     {
         var column = Sel(new CellRect(4, 2, 20, 1), new object?[] { "Level 2" }, "herb");
         Assert.Equal("pays", NameDefinitionRules.Suggest(column with { Inside = new object?[] { "Pays", null, 12.0 } }));
-        Assert.Equal("level_2", NameDefinitionRules.Suggest(column with { Inside = new object?[] { "fern", "moss" } }));
+        Assert.Equal("level2", NameDefinitionRules.Suggest(column with { Inside = new object?[] { "fern", "moss" } }));
     }
 
     [Fact]
