@@ -182,7 +182,7 @@
                    FontSize="{DynamicResource Lb.Size.Small}"
                    TextWrapping="Wrap"
                    Visibility="Collapsed"
-                   Text="Cell references in optional defaults and hardcoded inputs are made absolute (e.g. $A$1) so the LAMBDA resolves them the same regardless of where it's called from." />
+                   Text="Cell references that stay in the LAMBDA are made absolute (e.g. $A$1), so it reads the same cells wherever it's called from." />
 
         <StackPanel x:Name="FoldPanel"
                     Grid.Row="6"

@@ -713,6 +713,11 @@ public class UnnestEngineTests
         Assert.Equal("=LET(\n    b, (B1 + 1) * 3,\n    b\n)", result.SynthesisedLet);
     }
 
+    [Fact]
+    public void Unnest_TrimmedRangesAndRangesToAt_AreKept() =>
+        Assert.Equal("=(SUM(A1:.B9, $A.:.$B) + SUM(B1:@C9)) * 2",
+            CollapseAll("=LET(a, SUM(A1:.B9, $A.:.$B) + SUM(B1:@C9), a*2)"));
+
     // #620: in Excel the sign comes before the power, so -B1^2 is (-B1)^2.
     [Theory]
     [InlineData("=-B1^2+1", "calc1, -B1 ^ 2,\n    calc1 + 1")]
