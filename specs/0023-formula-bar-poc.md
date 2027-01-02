@@ -254,6 +254,12 @@ taste decides, both ways exist behind an option.
   A key kept from Excel isn't swallowed but emptied (`KeyGate.Swallow`): swallowed, Excel's call goes on
   through all waiting presses, past the releases between them, and letters get a Shift that was let go.
   Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
+  Between our last look at the keyboard and our keys reaching the queue, the user can press Alt, Shift or
+  Ctrl: F2 then is Save As (seen after Alt+Tab 20 ms after Enter). So each key of a commit is checked as
+  Excel takes it; with a modifier it wasn't meant to have, it and those after it are emptied and only those
+  are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
+  Keys played back are checked the same way. What can't be closed: another program coming in front in that
+  same moment gets keys that were being played back; the log says how many.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
   rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that

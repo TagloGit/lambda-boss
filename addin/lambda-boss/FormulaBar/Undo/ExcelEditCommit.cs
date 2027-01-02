@@ -53,6 +53,12 @@ internal static class ExcelEditCommit
 
     private static CommitKeys.Content _content;
     private static int _notDelivered;
+
+    /// <summary>Times keys had to be sent again, for a modifier the user pressed just before them.</summary>
+    private static int _sentAgain;
+
+    /// <summary>About a second of Excel being ready.</summary>
+    private const int MaxSentAgain = 60;
     private static string? _reason;
 
     /// <summary>A commit's keys are on their way: selection and cell changes now are its own.</summary>
@@ -102,7 +108,7 @@ internal static class ExcelEditCommit
         _clipboard = clipboard;
         _content = content;
         _opening = true;
-        _ticks = _quietTicks = _escapes = _notDelivered = 0;
+        _ticks = _quietTicks = _escapes = _notDelivered = _sentAgain = 0;
         _changed = _refused = _away = false;
         _switchingSince = null;
         _reason = null;
@@ -115,7 +121,7 @@ internal static class ExcelEditCommit
     ///     What to let go first. Enter itself is usually still down: let go, so Excel sees a fresh press.
     /// </summary>
     private static List<ushort> Down(IEnumerable<ushort> modifiers) =>
-        modifiers.Concat(KeyGate.UpsHeldBack())
+        modifiers.Concat(KeyGate.UpsHeldBack()).Concat(KeyGate.ModifiersTaken())
             .Concat(new[] { CommitKeys.VkReturn, CommitKeys.VkTab }.Where(KeyGate.IsDown)).Distinct().ToList();
 
     /// <summary>Gives the sheet of <paramref name="excelWindow" /> the keyboard. Excel's thread.</summary>
@@ -239,6 +245,22 @@ internal static class ExcelEditCommit
         }
 
         var editing = !FormulaBarKeyHook.IsExcelReady();
+        if (KeyGate.BatchRest is { Count: > 0 } rest && !_refused && !_away)
+        {
+            if (_sentAgain++ < MaxSentAgain)
+            {
+                _notDelivered = _quietTicks = 0;
+                KeyGate.HoldOn();
+                var modifiers = KeyGate.HeldModifiers();
+                // Not sent: the next tick tries again.
+                KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(rest).ToList(), modifiers, job.ExcelWindow);
+                return;
+            }
+
+            _refused = true;
+            _reason = "Shift, Ctrl or Alt seems to be held down. Tap it, then press Enter again.";
+        }
+
         if (_opening && !_refused && !_away)
         {
             if (editing)
@@ -302,7 +324,8 @@ internal static class ExcelEditCommit
     /// <summary>One key to <paramref name="front" />, a window of Excel's own thread. False when it isn't in front.</summary>
     private static bool Press(ushort vk, IntPtr front) =>
         FormulaBarNative.GetWindowThreadProcessId(front, out _) == FormulaBarNative.GetCurrentThreadId()
-        && KeyGate.SendBatch(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }, Array.Empty<ushort>(), front);
+        && KeyGate.HeldModifiers() is var modifiers
+        && KeyGate.SendBatch(CommitKeys.LetGo(Down(modifiers)).Concat(new[] { new KeyStroke(vk, false), new KeyStroke(vk, true) }).ToList(), modifiers, front);
 
     private static void End(bool written)
     {

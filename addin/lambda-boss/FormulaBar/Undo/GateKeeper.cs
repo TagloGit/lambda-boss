@@ -58,6 +58,10 @@ internal sealed class GateKeeper
     /// <summary>Keys played back this long ago, and no longer on their way, went somewhere else.</summary>
     private const int LostMs = 2000;
     private const int SwitchLookMs = 20;
+
+    /// <summary>The same, when the thread that gets them has looked and has no key waiting: with another program in front, and without.</summary>
+    private const int GoneMs = 60;
+    private const int GoneOursMs = 500;
     private const int RefusalsAllowed = 10;
 
     private enum Mode
@@ -92,6 +96,9 @@ internal sealed class GateKeeper
     /// <summary>Modifiers we let go for a key typed before the user pressed them: Windows having them up says nothing.</summary>
     private readonly HashSet<ushort> _letGoByUs = new();
 
+    /// <summary>Modifiers the play-back now coming lets go, which were up when it was sent.</summary>
+    private readonly HashSet<ushort> _playedUp = new();
+
     /// <summary>
     ///     The locks that aren't as they were for the first held key. Every press turns Windows' lock over,
     ///     kept here or not.
@@ -115,6 +122,7 @@ internal sealed class GateKeeper
     private int _batchLeft;
     private int _playBackLeft;
     private int _playedAt;
+    private bool _playedToExcel;
     private bool _releaseAsked;
 
     /// <summary>The held keys are given up once the last of the play-back has come: why.</summary>
@@ -148,6 +156,21 @@ internal sealed class GateKeeper
 
     /// <summary>Keys played back are still on their way.</summary>
     public bool IsPlayBackComing => _playBackLeft > 0 && !PlayBackLost();
+
+    /// <summary>
+    ///     What Excel wasn't given of the last batch, to send again; empty: it got all. A key of it came
+    ///     with a modifier it wasn't meant to have, pressed just before the batch was sent: with Alt, F2
+    ///     is Save As. That key and those after it were kept from Excel.
+    /// </summary>
+    public IReadOnlyList<KeyStroke> BatchRest { get; private set; } = Array.Empty<KeyStroke>();
+
+    private IReadOnlyList<KeyStroke> _batch = Array.Empty<KeyStroke>();
+
+    /// <summary>The modifiers of the batch itself that Excel has as down.</summary>
+    private readonly HashSet<ushort> _batchDown = new();
+
+    /// <summary>Times in a row a play-back was taken back for a modifier.</summary>
+    private int _takenBack;
 
     private bool IsSwitching => CommitKeys.Switching.Any(_world.IsDown);
 
@@ -219,6 +242,34 @@ internal sealed class GateKeeper
     /// <summary>A release that had to wait looks again.</summary>
     public void LookAgain()
     {
+        if (_playBackLeft > 0 && _mode != Mode.Open && _world.OnExcelThread == _playedToExcel)
+        {
+            // Sent as another program came in front, the keys went there. Our queue is empty here, so they
+            // aren't on their way: what the user types once back mustn't wait for them.
+            var age = _world.Now - _playedAt;
+            if (!_world.IsKeyWaiting && age > (_world.Front == FrontWindow.Other ? GoneMs : GoneOursMs))
+            {
+                _world.Log($"FormulaBar: {_playBackLeft} key(s) played back went to another program");
+                if (_world.Front == FrontWindow.Other && _mode == Mode.PlayingBack)
+                {
+                    GiveUp("another program is in front");
+                    return;
+                }
+
+                _playBackLeft = 0;
+                _downAtFirst = new HashSet<ushort>(_downAfter);
+                if (_mode == Mode.PlayingBack)
+                {
+                    PlayBack();
+                    return;
+                }
+            }
+            else if (_mode == Mode.PlayingBack)
+            {
+                _world.LookAgainIn(SwitchLookMs);
+            }
+        }
+
         if (_mode != Mode.Holding)
             return;
         if (_dropWhy is { } why)
@@ -232,12 +283,37 @@ internal sealed class GateKeeper
     public bool SendBatch(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released)
     {
         _released.AddRange(released);
+        _batch = keys;
+        _batchDown.Clear();
+        BatchRest = Array.Empty<KeyStroke>();
         Volatile.Write(ref _batchLeft, keys.Count);
         return _world.Send(keys, playBack: false) == keys.Count;
     }
 
-    /// <summary>A key of a batch reached Excel. Any thread.</summary>
-    public void NoteBatchKey() => Interlocked.Decrement(ref _batchLeft);
+    /// <summary>A key of a batch reached Excel. True: Excel isn't to have it, see <see cref="BatchRest" />.</summary>
+    public bool TakesBatchKey(KeyStroke key)
+    {
+        var at = _batch.Count - Interlocked.Decrement(ref _batchLeft) - 1;
+        var kind = CommitKeys.KindOf(key.Vk);
+        if (kind != 0 && key.Up)
+            return !_batchDown.Remove(kind) && BatchRest.Count > 0; // one Excel saw pressed, it sees let go too
+        if (BatchRest.Count > 0)
+            return true;
+        if (kind != 0)
+            _batchDown.Add(kind);
+        else if (!key.Up && !HasModifiers(_batchDown) && at >= 0 && at < _batch.Count)
+        {
+            BatchRest = _batchDown.Select(m => new KeyStroke(m, false)).Concat(_batch.Skip(at)).ToList();
+            _world.Log("FormulaBar: a modifier was pressed just before a commit's keys: they are sent again");
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>For the key now taken, just these modifiers are down.</summary>
+    private bool HasModifiers(IEnumerable<ushort> meant) =>
+        new HashSet<ushort>(meant.Select(CommitKeys.KindOf)).SetEquals(CommitKeys.Modifiers.Where(_world.WasDown).Select(CommitKeys.KindOf));
 
     /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
     public List<ushort> UpsHeldBack() => CommitKeys.UpsHeldBack(_heldAgain.Concat(_held));
@@ -269,11 +345,35 @@ internal sealed class GateKeeper
             GiveUp("the play-back never came");
         }
 
+        // A modifier pressed just before the play-back was sent: with Alt, a letter opens a menu.
+        if (ours && _mode == Mode.PlayingBack && !key.Up && !CommitKeys.IsModifier(key.Vk) && !CommitKeys.IsLock(key.Vk))
+        {
+            // Alt and Win aren't always played back as they were: one missing is no fault, one too many is.
+            if (HasModifiers(_downAtFirst.Where(m => !CommitKeys.Switching.Contains(m) || _world.WasDown(m))))
+                _takenBack = 0;
+            else if (_takenBack++ < RefusalsAllowed)
+            {
+                // It and the rest are played again, with the AltGr that was played for it.
+                foreach (var m in CommitKeys.Switching.Where(m => _downAtFirst.Contains(m) && !_world.IsDown(m)).ToList())
+                {
+                    _downAtFirst.Remove(m);
+                    _heldAgain.Add(new KeyStroke(m, false), _world.OnExcelThread == _fromExcel);
+                }
+
+                Wait(5);
+            }
+        }
+
         if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
         {
             (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
             if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
                 _turned.Add(key.Vk);
+            if (!ours && !key.Up && _playedUp.Contains(key.Vk))
+                _letGoByUs.Add(key.Vk); // pressed just before we let it go
+            if (!ours && !key.Up && !BatchDelivered && CommitKeys.IsModifier(key.Vk)
+                && _batch.Skip(_batch.Count - _batchLeft).Any(k => k.Up && CommitKeys.Sided(k.Vk) == key.Vk))
+                _released.Add(key.Vk); // the same, by the batch on its way
             if (ours)
                 _playBackLeft--; // the last one: the timer plays them back
             else if (_mode == Mode.PlayingBack && !key.Up && CommitKeys.IsLock(key.Vk))
@@ -481,16 +581,21 @@ internal sealed class GateKeeper
 
         _downAfter = downAfter;
         _releaseDue.UnionWith(downAfter.Where(m => !_released.Contains(m) && !_letGoByUs.Contains(m) && upNow.Contains(m)));
+        _playedUp.Clear();
         foreach (var m in keys.Where(k => CommitKeys.IsModifier(k.Vk)).GroupBy(k => k.Vk))
             if (!m.Last().Up)
                 _letGoByUs.Remove(m.Key);
-            else if (!upNow.Contains(m.Key))
+            else if (upNow.Contains(m.Key))
+                _playedUp.Add(m.Key);
+            else
                 _letGoByUs.Add(m.Key);
         _turned.ExceptWith(held.Where(k => !k.Up).Select(k => k.Vk));
         Played();
         _mode = Mode.PlayingBack;
         _playedAt = _world.Now;
+        _playedToExcel = _world.OnExcelThread;
         _playBackLeft = sent;
+        _world.LookAgainIn(SwitchLookMs);
         if (sent < keys.Count)
         {
             foreach (var k in keys.Skip(sent))

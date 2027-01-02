@@ -213,6 +213,9 @@ internal static class KeyGate
     /// <summary>The batch's keys have all reached Excel.</summary>
     public static bool BatchDelivered => Keeper.BatchDelivered;
 
+    /// <summary>What Excel wasn't given of the batch: see <see cref="GateKeeper.BatchRest" />.</summary>
+    public static IReadOnlyList<KeyStroke> BatchRest => Keeper.BatchRest;
+
     /// <summary>
     ///     Sends Excel a commit's keys in one piece. <paramref name="released" /> are the modifiers it
     ///     lets go that the user still holds. Excel's thread, while holding. False, with nothing sent,
@@ -231,6 +234,10 @@ internal static class KeyGate
     /// <summary>The modifiers held down now, as Windows sees them.</summary>
     public static List<ushort> HeldModifiers() =>
         CommitKeys.Modifiers.Where(IsDown).ToList();
+
+    /// <summary>The modifiers this thread still has as down.</summary>
+    public static IEnumerable<ushort> ModifiersTaken() =>
+        CommitKeys.Modifiers.Where(m => FormulaBarNative.GetKeyState(m) < 0);
 
     /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
     public static List<ushort> UpsHeldBack()
@@ -287,7 +294,10 @@ internal static class KeyGate
                 var scan = ScanOf(lParam);
                 if (scan == BatchScan)
                 {
-                    Keeper.NoteBatchKey();
+                    var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
+                    using (Gate.Enter())
+                        if (Keeper.TakesBatchKey(ofBatch))
+                            return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
 
