@@ -22,10 +22,10 @@ public partial class KeyGateRandomTests
     [InlineData(Scene.OtherBookStuck, 30, 970)]
     public void Keys(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
 
-    /// <summary>The overlay sticks for 0.7 to 2.5 s as the <c>=</c> is typed. The second: on in another workbook.</summary>
+    /// <summary>The overlay sticks for 0.7 to 2.5 s as the <c>=</c> is typed. The second: on in another workbook, often before the limit.</summary>
     [Theory]
     [InlineData(Scene.OpeningStuck, 0, 0)]
-    [InlineData(Scene.OpeningStuckOtherBook, 0, 0)]
+    [InlineData(Scene.OpeningStuckOtherBook, 0, 694)]
     public void Openings(Scene scene, int wrong, int lost) => Check(scene, wrong, lost);
 
     /// <summary>

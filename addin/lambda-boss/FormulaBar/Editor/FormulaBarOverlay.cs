@@ -776,6 +776,7 @@ internal sealed class FormulaBarOverlay : Window
             FollowFront(); // the first showing takes a while
         }
 
+        opening?.Shown();
         Activate();
         Assist.KeyTrace.Step("in front");
         Editor.Focus();

@@ -28,6 +28,7 @@ internal sealed class Opening
     private readonly double _askedAt;
     private double _startedAt = double.NaN;
     private double _takingAt = double.NaN;
+    private double _shownAt = double.NaN;
     private double _keyboardAt = double.NaN;
     private int _lookedAt;
     private int _age;
@@ -47,8 +48,8 @@ internal sealed class Opening
     /// <summary>For the log.</summary>
     public string State => Volatile.Read(ref _state) switch { Asked => "asked", Started => "started", Focusing => "taking the keyboard", Open => "open", _ => "failed" };
 
-    /// <summary>For the log: how long after the key the overlay had its turn, went for the keyboard, and had it.</summary>
-    public string Times => $"its turn {After(ref _startedAt)}, goes for the keyboard {After(ref _takingAt)}, has it {After(ref _keyboardAt)}";
+    /// <summary>For the log: how long after the key the overlay had its turn, went for the keyboard, was shown, and had it.</summary>
+    public string Times => $"its turn {After(ref _startedAt)}, goes for the keyboard {After(ref _takingAt)}, shown {After(ref _shownAt)}, has it {After(ref _keyboardAt)}";
 
     private string After(ref double at)
     {
@@ -77,6 +78,9 @@ internal sealed class Opening
 
     /// <summary>It took the keyboard, even if it didn't open: keys may wait for it.</summary>
     public bool TookKeyboard => _tookKeyboard;
+
+    /// <summary>For the log: its window is there, and the keyboard moves next.</summary>
+    public void Shown() => Volatile.Write(ref _shownAt, _clock());
 
     /// <summary>It has the keyboard, and is open.</summary>
     public void Opened()
