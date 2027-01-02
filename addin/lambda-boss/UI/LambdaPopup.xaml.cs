@@ -290,7 +290,10 @@ public partial class LambdaPopup
             _ => ""
         };
         var empty = Theme.Options.On && !Theme.Options.Look.IsClassic
-                    && ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0;
+                    && ActiveList.Items.Count == 0 && SearchBox.Text.Length > 0
+                    // Not while the libraries are still loading, nor for a name Enter would still load.
+                    && (_mode == PopupMode.Commands
+                        || (_dataReady && ExactLibraryMatch.Find(_allLibraries, SearchBox.Text) == null));
         EmptyText.Text = empty ? $"Nothing matches \u201c{SearchBox.Text}\u201d" : "";
         EmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
     }
