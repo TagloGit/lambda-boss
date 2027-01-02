@@ -1,5 +1,6 @@
 using System.Text;
 
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Undo;
 
 using Xunit;
@@ -52,6 +53,50 @@ public class KeyGateRandomTests
     /// </summary>
     private const int KnownPulledBack = 4;
     private const string PulledBack = "and was pulled back";
+
+    /// <summary>
+    ///     The user goes to the other workbook with a formula open, and types on there. Of 6000; 623 when a key that
+    ///     came just as the overlay took the keyboard was left to Excel. The rest is older and has other causes.
+    /// </summary>
+    [Fact]
+    public void TypingInTheOtherWorkbook_GoesIntoTheOpenFormula()
+    {
+        const int known = 159;
+        var faults = Enumerable.Range(1, 6000).Select(seed => new Typing(seed, toGrid: true).Run()).Where(f => f is not null).ToList();
+        Assert.DoesNotContain(faults, f => f!.Contains("was left to Excel"));
+        Assert.True(faults.Count <= known, $"{faults.Count} of 6000 went wrong, {known} known");
+    }
+
+    /// <summary>A key that can't be put in its place: the formula's next Enter is kept once, so it isn't entered with a hole.</summary>
+    [Fact]
+    public void AKeyThatCameTooLate_KeepsTheNextEnter()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.LoseKey(new KeyStroke('5', false));
+        world.Now += 5000;
+        gate.LookForPause();
+        gate.LookForPause();
+        Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "its Enter is kept");
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, true), ours: false), "");
+        world.Now += 5000;
+        gate.LookForPause();
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "the second one is meant");
+    }
+
+    /// <summary>The formula is whole: the next Enter enters it, and nothing is said of keys after an Enter that never came.</summary>
+    [Fact]
+    public void AnEnterThatCameTooLate_IsOnlyPressedAgain()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.LoseKey(new KeyStroke(CommitKeys.VkReturn, false));
+        Assert.Equal((1, false), (world.LostKeys, world.AfterEnter));
+        world.Now += 5000;
+        gate.LookForPause();
+        gate.LookForPause();
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "");
+    }
 
     private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0, bool moves = false)
     {
@@ -530,6 +575,7 @@ public class KeyGateRandomTests
         /// <summary>A key as typed, or as it arrived.</summary>
         private readonly record struct Typed(ushort Vk, bool Shift, bool Ctrl, bool Alt, bool Caps);
 
+        private readonly bool _toGrid;
         private readonly Random _random;
         private readonly GateKeeper _gate;
         private readonly StringBuilder _log = new();
@@ -580,6 +626,7 @@ public class KeyGateRandomTests
         // Excel and the overlay
         private readonly Queue<Action> _macros = new();
         private readonly Queue<Action> _posts = new();
+        private readonly ForwardedKeys _forwarded = new();
         private readonly Queue<Action> _background = new();
         private readonly List<Typed> _arrived = new();
         private readonly List<ushort> _dropped = new();
@@ -631,8 +678,10 @@ public class KeyGateRandomTests
         /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
         /// <param name="moves">A click on the title bar takes the keyboard from the overlay during play-backs. Left out: with AltGr.</param>
         /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_SeldomGoesWrong" />.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false)
+        /// <param name="toGrid">After a change of workbook the other one's grid has the keyboard, not the overlay.</param>
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false, bool toGrid = false)
         {
+            _toGrid = toGrid;
             _moves = moves;
             _books = books;
             _thereAndBack = thereAndBack;
@@ -728,7 +777,7 @@ public class KeyGateRandomTests
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == GateKeeper.Refused && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
-                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && why is not (ClickFailed or GateKeeper.ClickLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
+                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why is GateKeeper.Refused or ClickFailed && !_wentElsewhere && Seen - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
@@ -866,6 +915,8 @@ public class KeyGateRandomTests
             _switchedKeeping = AreKeysWaiting;
             BookInFront(3 - _book);
             _wentAt = Now;
+            if (_toGrid && _front == Who.Overlay)
+                _front = _ours = Who.Excel;
             _goesBackTo = 0;
             Note($"workbook {_book} in front");
         }
@@ -1446,6 +1497,35 @@ public class KeyGateRandomTests
             if (_running == Who.Excel && (_opening || _begun?.IsGivenUp == false))
             {
                 Note($"  Excel sent {Show(key)} on to the overlay");
+                return;
+            }
+
+            // A formula is open, and the other workbook's grid had the keyboard as the key was typed.
+            if (_toGrid && _running == Who.Excel && _editing && !_committing && e.From == From.User)
+            {
+                var onEditor = _front == Who.Overlay || _random.Next(3) == 0; // it took the keyboard just now
+                var owner = KeyOwners.Of(onEditor ? WindowKind.Editor : WindowKind.Sheet, onEditor ? WindowKind.Editor : WindowKind.ExcelMain, false,
+                    OverlayFreeAt - _wentAt > 0 && Now - OverlayFreeAt <= 300);
+                if (onEditor)
+                    Focus(Who.Overlay);
+                if (owner == KeyOwner.Excel)
+                {
+                    _onSheet ??= $"{Show(key)} was left to Excel, and";
+                    return;
+                }
+
+                Note($"  Excel gives {Show(key)} to {owner}");
+                var given = new Typed(e.Vk, _state.Contains(LShift) || _state.Contains(RShift), _state.Contains(LCtrl) || _state.Contains(RCtrl), _state.Contains(AltGr), _capsTaken);
+                if (owner == KeyOwner.Nobody)
+                    _gate.LoseKey(key);
+                else
+                    _posts.Enqueue(() => _forwarded.Add(() =>
+                    {
+                        if (_editing && !_committing)
+                            Arrive(given, e.From);
+                        else
+                            _gate.LoseKey(key);
+                    }, _queues[Who.Overlay].Count > 0 && _front != Who.Overlay, _background.Enqueue));
                 return;
             }
 

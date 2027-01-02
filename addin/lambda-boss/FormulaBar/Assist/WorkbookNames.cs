@@ -164,6 +164,7 @@ internal static class WorkbookNames
 
         if (reading.NamesDone || gone)
         {
+            StepTimes.Opening.Step("names read");
             var parts = gone ? null : reading.Parts;
             foreach (var done in reading.WaitingForNames)
                 done(parts);

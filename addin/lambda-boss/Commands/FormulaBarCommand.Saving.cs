@@ -149,15 +149,15 @@ internal static partial class FormulaBarCommand
     /// </summary>
     private static void BackToWrittenCell(SourceCell source)
     {
-        object? cell = null;
+        Excel.Range? cell = null;
         try
         {
-            cell = (object?)Resolve(source);
+            cell = Resolve(source);
             if (cell is null)
                 return;
             var window = OwnWindow(cell, out bool isActive);
             if (isActive && window == _editWindow && OtherWorkbookInFront(cell) is null)
-                ((dynamic)cell).Activate();
+                cell.Activate();
         }
         catch (Exception ex)
         {
