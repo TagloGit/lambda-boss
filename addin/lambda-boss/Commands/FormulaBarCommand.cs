@@ -132,6 +132,7 @@ internal static partial class FormulaBarCommand
                         overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
                         KeyGate.Install(excelThread: false);
+                        SlowWork.Watch(d);
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
