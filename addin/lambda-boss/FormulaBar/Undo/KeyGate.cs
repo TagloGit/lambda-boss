@@ -486,6 +486,22 @@ internal static class KeyGate
             FormulaBarNative.GetForegroundWindow() is var front && front == IntPtr.Zero ? FrontWindow.None
             : IsOurs(front) ? FrontWindow.Ours : FrontWindow.Other;
 
+        public bool IsInCells
+        {
+            get
+            {
+                var front = FormulaBarNative.GetForegroundWindow();
+                if (front == FormulaBarOverlay.HandleAnyThread)
+                    return true;
+                if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
+                    return false;
+                // The grid, the edit in the cell and the one in the formula bar: EXCEL7, EXCEL6, EXCEL<. Not the Name Box or a pane.
+                var focus = FormulaBarNative.FocusOf(_excelThread);
+                return focus == IntPtr.Zero || FormulaBarNative.ClassOf(focus) is var name
+                    && (name.StartsWith("EXCEL", StringComparison.Ordinal) || name.StartsWith("XL", StringComparison.Ordinal));
+            }
+        }
+
         public int ExcelRunsSince => Environment.TickCount - _excelRan > ExcelGapMs ? Environment.TickCount : _excelBack;
 
         public bool IsKeyWaiting => KeyGate.IsKeyWaiting;
