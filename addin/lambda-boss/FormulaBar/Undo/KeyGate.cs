@@ -343,10 +343,14 @@ internal static class KeyGate
 
     private static volatile int _userActed = Environment.TickCount - 60000;
     private static volatile bool _isRepeat;
+    private static volatile int _typedInOverlay = Environment.TickCount - 60000;
     private static volatile int _enterAt = Environment.TickCount - 60000;
 
-    /// <summary>The user pressed a key or a mouse button in Excel, or a window of it was told to close, just now. Excel's thread.</summary>
-    public static bool HasUserJustActed => Environment.TickCount - _userActed < 2000;
+    /// <summary>
+    ///     The user pressed a key or a mouse button in Excel, or a window of it was told to close, just now, and
+    ///     not before typing in the overlay: the = that began the edit says nothing about a close. Excel's thread.
+    /// </summary>
+    public static bool HasUserJustActed => Environment.TickCount - _userActed < 2000 && _userActed - _typedInOverlay > -300;
 
     /// <summary>The last key pressed, in Excel or the overlay, is held down and repeats. Any thread.</summary>
     public static bool IsKeyRepeating => _isRepeat;
@@ -415,7 +419,9 @@ internal static class KeyGate
                 _isRepeat = down && (lParam.ToInt64() & 0x40000000L) != 0;
                 if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     NoteUserActs();
-                else if (down && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
+                else if (down)
+                    _typedInOverlay = Environment.TickCount;
+                if (down && FormulaBarNative.GetCurrentThreadId() != _excelThread && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
                     _enterAt = Environment.TickCount;
 
                 if (!IsPlayBackScan(scan) && FormulaBarNative.GetCurrentThreadId() == _excelThread && ExcelEditCommit.IsTheirDialogUp)
