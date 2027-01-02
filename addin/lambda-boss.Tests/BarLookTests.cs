@@ -184,6 +184,32 @@ public class BarLookTests
             Assert.True(BarLook.Contrast(edge, on) >= 3, $"edge on {on}: {BarLook.Contrast(edge, on):0.00}");
     }
 
+    /// <summary>The editor's own style turns selected text that has no colour of its own white.</summary>
+    [Fact]
+    public void SelectedText_KeepsItsColour() => OnWindowThread(() =>
+    {
+        var editor = new ICSharpCode.AvalonEdit.TextEditor { Text = "=a,b" };
+        var window = new Window { Content = editor, Width = 300, Height = 100, ShowInTaskbar = false, ShowActivated = false, WindowStyle = WindowStyle.None };
+        try
+        {
+            FormulaBarOverlay.DressSelection(editor);
+            window.Show();
+            window.UpdateLayout();
+            Assert.Null(editor.TextArea.SelectionForeground);
+            Assert.Same(BarLook.Excel.Selection, editor.TextArea.SelectionBrush);
+            Color Comma() => ((SolidColorBrush)editor.TextArea.TextView.GetOrConstructVisualLine(editor.Document.Lines[0]).Elements
+                .First(e => e.RelativeTextOffset + e.DocumentLength > 2).TextRunProperties.ForegroundBrush).Color;
+            var before = Comma();
+            editor.SelectAll();
+            editor.TextArea.TextView.Redraw();
+            Assert.Equal(before, Comma());
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
     [Fact]
     public void TextSizeAndFontFollowTheLook()
     {
