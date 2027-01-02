@@ -12,6 +12,7 @@ using Xunit;
 namespace LambdaBoss.Tests;
 
 /// <summary>The formula bar in each look: as it was without one, and readable in every other.</summary>
+[Collection("Settings.Current")] // the look is one for all threads, and the tests there that open an overlay set it
 public class BarLookTests
 {
     private static IEnumerable<(string Name, BarLook Look)> Dressed() =>
