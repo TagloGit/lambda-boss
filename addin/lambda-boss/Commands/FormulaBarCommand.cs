@@ -210,6 +210,7 @@ internal static partial class FormulaBarCommand
         {
             try
             {
+                GiveKeyboardBack(hwnd);
                 FormulaBarNative.ShowWindowAsync(hwnd, FormulaBarNative.SwHide);
                 FormulaBarNative.SetOwner(hwnd, IntPtr.Zero);
             }
@@ -232,6 +233,21 @@ internal static partial class FormulaBarCommand
         }));
 
         Logger.Info("FormulaBar: stopped");
+    }
+
+    /// <summary>
+    ///     The overlay has the keyboard: its Excel window gets it, before the overlay goes. Otherwise Windows
+    ///     picks a window, perhaps another program's. Not when Settings, a dialog or another program has it.
+    /// </summary>
+    private static void GiveKeyboardBack(IntPtr overlay)
+    {
+        if (FormulaBarNative.GetForegroundWindow() != overlay)
+            return;
+        var excel = FormulaBarNative.RootOwnerOf(overlay);
+        if (excel == overlay || ExcelEditCommit.HasDialog(excel))
+            return;
+        if (!ExcelEditCommit.FocusGrid(excel))
+            Logger.Info("FormulaBar: stopping, the sheet didn't get the keyboard");
     }
 
     private static void Unsubscribe(Action remove)
