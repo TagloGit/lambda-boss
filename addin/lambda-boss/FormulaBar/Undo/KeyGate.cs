@@ -510,6 +510,8 @@ internal static class KeyGate
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
 
+        public long LastWindow => NoteWindow().Last.ToInt64();
+
         public int WindowSince => NoteWindow().Since;
 
         public long WindowBefore => NoteWindow().Before.ToInt64();
@@ -568,14 +570,14 @@ internal static class KeyGate
     ///     Looks which of Excel's windows is in front, or last was, since when, and which before it. Any
     ///     thread: the overlay's does while Excel is busy.
     /// </summary>
-    private static (int Since, IntPtr Before) NoteWindow()
+    private static (IntPtr Last, int Since, IntPtr Before) NoteWindow()
     {
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
             if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
-            return (_windowSince, _windowBefore);
+            return (_window, _windowSince, _windowBefore);
         }
     }
 
