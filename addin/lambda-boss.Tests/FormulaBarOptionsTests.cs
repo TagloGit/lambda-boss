@@ -5,6 +5,7 @@ using Xunit;
 
 namespace LambdaBoss.Tests;
 
+[Collection("Settings.Current")]
 public class FormulaBarOptionsTests
 {
     [Fact]

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace LambdaBoss.Tests;
 
+[Collection("Settings.Current")]
 public class SettingsTests : IDisposable
 {
     private readonly string _tempDir;
