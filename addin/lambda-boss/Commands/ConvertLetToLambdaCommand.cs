@@ -47,6 +47,12 @@ internal static class ConvertLetToLambdaCommand
                 return;
             }
 
+            if (LetToLambdaBuilder.Refusal(parsed) is { } refusal)
+            {
+                ShowError(refusal);
+                return;
+            }
+
             var existingNames = GetExistingNames(workbook);
             var excelHwnd = new IntPtr(app.Hwnd);
             var stateStep = Labs.IsOn(Labs.State) ? StateStepParser.TryParse(parsed) : null;

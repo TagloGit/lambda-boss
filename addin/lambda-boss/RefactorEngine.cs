@@ -1160,13 +1160,17 @@ public static class RefactorEngine
         var idSubs = identifierSubstitutions ?? new Dictionary<string, string>();
         var litSubs = literalSubstitutions ?? new Dictionary<string, string>();
 
+        // What follows an existing LET goes back as written: the LET's names don't reach it,
+        // and its references stay inline (#605).
+        var after = isExistingLet ? LetParser.TextAfterLet(originalFormula) : "";
+
         if (isExistingLet && keptInputs.Count == 0 && rewrittenCalcs.Count == 0)
         {
             var rewrittenBody = RewriteText(
                 body!, activeSheet,
                 BuildFormulaRefLookup(keptInputs),
                 idSubs, litSubs);
-            return "=" + rewrittenBody;
+            return after.Length == 0 ? "=" + rewrittenBody : "=(" + rewrittenBody + ")" + after;
         }
 
         var bindings = keptInputs
@@ -1197,7 +1201,7 @@ public static class RefactorEngine
         var sb = new StringBuilder();
         sb.Append('=');
         FormulaFormatter.AppendLet(sb, 0, bindings, bodyText);
-        return sb.ToString();
+        return sb.Append(after).ToString();
     }
 
     // ---------------- keys & helpers ----------------

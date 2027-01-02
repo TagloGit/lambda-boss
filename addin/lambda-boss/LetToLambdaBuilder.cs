@@ -36,10 +36,24 @@ public static class LetToLambdaBuilder
 {
     private static readonly Regex CellAddress = new(@"^\$?([A-Za-z]{1,3})\$?([0-9]+)$");
 
+    /// <summary>
+    ///     Why this LET can't become a LAMBDA, or null. Text after the LET isn't in its bindings or
+    ///     its result, so converting would lose it (#605).
+    /// </summary>
+    public static string? Refusal(ParsedLet parsed)
+    {
+        if (parsed is null) throw new ArgumentNullException(nameof(parsed));
+        if (parsed.Trailing.Length == 0) return null;
+        var shown = parsed.Trailing.Length > 40 ? parsed.Trailing[..40] + "…" : parsed.Trailing;
+        return "LET to LAMBDA needs the LET to be the whole formula, and this one is followed by "
+            + $"{shown}\n\nMove that inside the LET, into its last argument, and try again. Nothing was changed.";
+    }
+
     public static string Build(LambdaGenerationRequest request)
     {
         if (request is null) throw new ArgumentNullException(nameof(request));
         var parsed = request.ParsedLet;
+        if (Refusal(parsed) is { } refusal) throw new InvalidOperationException(refusal);
 
         var choicesByName = request.Inputs.ToDictionary(
             c => c.OriginalBindingName, c => c, StringComparer.OrdinalIgnoreCase);

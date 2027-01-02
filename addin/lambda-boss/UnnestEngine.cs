@@ -347,10 +347,12 @@ public static class UnnestEngine
             : parsed.Body;
 
         // Every binding (calc and value) inlined → a bare nested formula
-        // (a LET with no bindings would be malformed).
-        var synthesised = letBindings.Count == 0
-            ? "=" + bodyText
-            : BuildLetFromBindings(letBindings, bodyText);
+        // (a LET with no bindings would be malformed). What follows the LET goes back
+        // as written: the LET's names don't reach it, so no rename or inlining does (#605).
+        var after = LetParser.TextAfterLet(formula);
+        var synthesised = letBindings.Count > 0
+            ? BuildLetFromBindings(letBindings, bodyText) + after
+            : after.Length == 0 ? "=" + bodyText : "=(" + bodyText + ")" + after;
 
         return new UnnestResult(formula, rows, synthesised);
     }
