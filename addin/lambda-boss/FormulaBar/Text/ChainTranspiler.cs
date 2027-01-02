@@ -338,7 +338,7 @@ internal static class ChainTranspiler
             Paren => true,
             Chain => true,
             Postfix p => p.Op.Text == "#",
-            Binary b => b.Op is not null && b.Op.Text == ":",
+            Binary b => b.Op is not null && b.Op.IsRange,
             _ => false
         };
     }
@@ -420,6 +420,9 @@ internal static class ChainTranspiler
 
         public int Start { get; }
         public int End => Start + Text.Length;
+
+        /// <summary>As <see cref="FormulaToken.IsRange" />: also the colon of a trimmed range.</summary>
+        public bool IsRange => Kind == K.Op && Text is ":" or ":." or ".:" or ".:.";
     }
 
     /// <summary>
@@ -932,25 +935,28 @@ internal static class ChainTranspiler
 
         private Node Concat() => Left(Additive, () => IsOp("&"));
         private Node Additive() => Left(Multiplicative, () => IsOp("+") || IsOp("-"));
-        private Node Multiplicative() => Left(UnaryExpr, () => IsOp("*") || IsOp("/"));
+        private Node Multiplicative() => Left(Exponent, () => IsOp("*") || IsOp("/"));
 
-        private Node UnaryExpr()
+        private Node Exponent() => Left(Percent, () => IsOp("^"));
+
+        private Node Percent()
+        {
+            var operand = Sign();
+            while (IsOp("%"))
+                operand = new Postfix(operand, Advance());
+            return operand;
+        }
+
+        /// <summary>Excel takes a sign before % and ^ (#620).</summary>
+        private Node Sign()
         {
             if (IsOp("+") || IsOp("-"))
             {
                 var op = Advance();
-                return new Unary(op, UnaryExpr());
+                return new Unary(op, Sign());
             }
 
-            return Left(Percent, () => IsOp("^"));
-        }
-
-        private Node Percent()
-        {
-            var operand = At();
-            while (IsOp("%"))
-                operand = new Postfix(operand, Advance());
-            return operand;
+            return At();
         }
 
         private Node At()
@@ -974,7 +980,13 @@ internal static class ChainTranspiler
 
         private Node ChainExpr()
         {
-            var receiver = Left(Spill, () => IsOp(":"));
+            var receiver = Spill();
+            while (Peek.IsRange)
+            {
+                var op = Advance();
+                receiver = new Binary(receiver, op, RangeEnd());
+            }
+
             if (Peek.Kind != K.Link)
                 return receiver;
 
@@ -994,6 +1006,15 @@ internal static class ChainTranspiler
             }
 
             return new Chain(receiver, links);
+        }
+
+        private Node RangeEnd()
+        {
+            // B1:@INDEX(…): the @ takes only what follows it.
+            if (!IsOp("@"))
+                return Spill();
+            var at = Advance();
+            return new Unary(at, RangeEnd());
         }
 
         private Node Spill()

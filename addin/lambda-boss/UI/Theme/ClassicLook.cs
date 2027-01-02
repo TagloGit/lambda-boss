@@ -54,6 +54,7 @@ internal static class ClassicLook
         [Border] = "#3E3E3E",
         [FieldBorder] = "#3E3E3E",
         [FocusBorder] = "#569CD6",
+        [TextSelection] = "#569CD6",
         [Text] = "#CCCCCC",
         [Muted] = "#808080",
         [Faint] = "#555555",
@@ -100,6 +101,7 @@ internal static class ClassicLook
         [Border] = "#D3D3D3",
         [FieldBorder] = "#ABADB3",
         [FocusBorder] = "#569DE5",
+        [TextSelection] = "#569DE5",
         [Text] = "#000000",
         [Muted] = "#696969",
         [Faint] = "#808080",
@@ -144,6 +146,7 @@ internal static class ClassicLook
             [Border] = "#D4D4D4",
             [FieldBorder] = "#D4D4D4",
             [FocusBorder] = "#217346",
+            [TextSelection] = "#217346",
             [Faint] = "#808080",
             [Error] = "#A4262C"
         }));

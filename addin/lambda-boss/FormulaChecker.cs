@@ -1011,8 +1011,8 @@ internal static class FormulaChecker
             if (isDeclaration)
                 return;
 
-            var nextIsColon = next is { Type: FormulaTokenType.Operator, Text: ":" } && next.Lead.Length == 0;
-            var prevIsColon = prev is { Type: FormulaTokenType.Operator, Text: ":" } && tok.Lead.Length == 0;
+            var nextIsColon = next is { IsRange: true } && next.Lead.Length == 0;
+            var prevIsColon = prev is { IsRange: true } && tok.Lead.Length == 0;
             Resolve(tok, isCall, nextIsColon || prevIsColon);
         }
 

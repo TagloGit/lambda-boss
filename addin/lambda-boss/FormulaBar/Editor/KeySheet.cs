@@ -132,7 +132,8 @@ internal sealed class KeySheetPopup
                 Text = entry.Keys,
                 Margin = new Thickness(8, 0, 12, 0)
             }.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font)));
-            Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
+            Add(grid, row++, 1, new TextBlock { Text = entry.Action, TextWrapping = TextWrapping.Wrap }
+                .Paint(FrameworkElement.MaxWidthProperty, nameof(FormulaBarTheme.SheetTextWidth)));
         }
 
         Add(grid, row, 0, new TextBlock
@@ -147,10 +148,9 @@ internal sealed class KeySheetPopup
             Child = new ScrollViewer
             {
                 Content = grid,
-                MaxHeight = 520,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Focusable = false
-            }
+            }.Paint(FrameworkElement.MaxHeightProperty, nameof(FormulaBarTheme.SheetHeight))
         };
         border.Paint(Border.BackgroundProperty, nameof(FormulaBarTheme.Background))
             .Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.SheetBorder))

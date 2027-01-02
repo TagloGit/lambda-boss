@@ -13,9 +13,10 @@ namespace LambdaBoss;
 ///     character-for-character via <see cref="FormulaAst.ToFormula" />.
 ///     Operator precedence, tightest-binding first:
 ///     reference <c>:</c> · intersection (space) · spill <c>#</c> · <c>@</c> ·
-///     <c>%</c> · <c>^</c> · unary <c>+ -</c> · <c>* /</c> · <c>+ -</c> ·
+///     unary <c>+ -</c> · <c>%</c> · <c>^</c> · <c>* /</c> · <c>+ -</c> ·
 ///     <c>&amp;</c> · comparisons. Exponentiation is left-associative
-///     (<c>2^3^2</c> = <c>(2^3)^2</c>), matching Excel.
+///     (<c>2^3^2</c> = <c>(2^3)^2</c>), and a sign comes before a power
+///     (<c>-3^2</c> = <c>(-3)^2</c>), matching Excel.
 /// </summary>
 internal static class FormulaParser
 {
@@ -137,6 +138,16 @@ internal static class FormulaParser
                 continue;
             }
 
+            // The range operator, with the dots of a trimmed range: A1:B9, A1:.B9, A1.:B9, A1.:.B9.
+            if (c == ':' || IsTrimDot(s, i))
+            {
+                if (c == '.') i++;
+                i++;
+                if (i < n && s[i] == '.') i++;
+                tokens.Add(new FormulaToken(FormulaTokenType.Operator, lead, s[start..i], start));
+                continue;
+            }
+
             // Numeric literal (incl. leading-dot and scientific).
             if (char.IsDigit(c) || (c == '.' && i + 1 < n && char.IsDigit(s[i + 1])))
             {
@@ -202,6 +213,12 @@ internal static class FormulaParser
     private static bool IsOperatorChar(char c)
     {
         return c is '+' or '-' or '*' or '/' or '^' or '&' or '=' or '<' or '>' or ':' or '%' or '@' or ';';
+    }
+
+    /// <summary>A dot that belongs to the range operator after it, as in <c>A1.:B9</c>, not to the name or number before it.</summary>
+    private static bool IsTrimDot(string s, int i)
+    {
+        return s[i] == '.' && i + 1 < s.Length && s[i + 1] == ':';
     }
 
     private static bool IsNameStart(char c)
@@ -287,7 +304,7 @@ internal static class FormulaParser
     {
         var n = s.Length;
         while (i < n && char.IsDigit(s[i])) i++;
-        if (i < n && s[i] == '.')
+        if (i < n && s[i] == '.' && !IsTrimDot(s, i))
         {
             i++;
             while (i < n && char.IsDigit(s[i])) i++;
@@ -363,7 +380,7 @@ internal static class FormulaParser
                 break;
             }
 
-            if (IsNameChar(c))
+            if (IsNameChar(c) && !IsTrimDot(s, i))
             {
                 i++;
                 continue;
@@ -442,6 +459,7 @@ internal static class FormulaParser
     {
         var n = s.Length;
         var j = colonIndex + 1;
+        if (j < n && s[j] == '.') return false; // A1:.Data!B9 is a trimmed range
         if (j < n && s[j] == '\'')
         {
             try
@@ -549,27 +567,15 @@ internal static class FormulaParser
 
         private FormulaNode ParseMultiplicative()
         {
-            var left = ParseUnary();
+            var left = ParseExponent();
             while (IsOp("*") || IsOp("/"))
             {
                 var op = Advance();
-                var right = ParseUnary();
+                var right = ParseExponent();
                 left = new BinaryNode(left, op.Text, op, right);
             }
 
             return left;
-        }
-
-        private FormulaNode ParseUnary()
-        {
-            if (IsOp("+") || IsOp("-"))
-            {
-                var op = Advance();
-                var operand = ParseUnary();
-                return new UnaryNode(op, operand);
-            }
-
-            return ParseExponent();
         }
 
         private FormulaNode ParseExponent()
@@ -588,7 +594,7 @@ internal static class FormulaParser
 
         private FormulaNode ParsePercent()
         {
-            var operand = ParseAt();
+            var operand = ParseSign();
             while (IsOp("%"))
             {
                 var op = Advance();
@@ -596,6 +602,19 @@ internal static class FormulaParser
             }
 
             return operand;
+        }
+
+        private FormulaNode ParseSign()
+        {
+            // Excel takes a sign before % and ^: -3^2 is 9, and 2^-3^2 is (2^-3)^2 (#620).
+            if (IsOp("+") || IsOp("-"))
+            {
+                var op = Advance();
+                var operand = ParseSign();
+                return new UnaryNode(op, operand);
+            }
+
+            return ParseAt();
         }
 
         private FormulaNode ParseAt()
@@ -626,14 +645,22 @@ internal static class FormulaParser
         private FormulaNode ParseRange()
         {
             var left = ParseSpill();
-            while (IsOp(":"))
+            while (Peek.IsRange)
             {
                 var op = Advance();
-                var right = ParseSpill();
-                left = new BinaryNode(left, op.Text, op, right);
+                var right = ParseRangeEnd();
+                left = new BinaryNode(left, ":", op, right);
             }
 
             return left;
+        }
+
+        private FormulaNode ParseRangeEnd()
+        {
+            // B1:@INDEX(…): here the @ takes only what follows it, up to the next colon.
+            if (!IsOp("@")) return ParseSpill();
+            var at = Advance();
+            return new UnaryNode(at, ParseRangeEnd());
         }
 
         private FormulaNode ParseSpill()
