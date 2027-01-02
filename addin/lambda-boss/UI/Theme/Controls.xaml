@@ -181,7 +181,7 @@
         <Setter Property="Background" Value="{DynamicResource Lb.Field}" />
         <Setter Property="Foreground" Value="{DynamicResource Lb.Text}" />
         <Setter Property="CaretBrush" Value="{DynamicResource Lb.Text}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource Lb.FocusBorder}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource Lb.TextSelection}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Lb.FieldBorder}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="{DynamicResource Lb.Pad.Field}" />
@@ -222,7 +222,7 @@
     <!-- A formula shown in colour (FormulaView) -->
     <Style TargetType="RichTextBox">
         <Setter Property="Foreground" Value="{DynamicResource Lb.Text}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource Lb.FocusBorder}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource Lb.TextSelection}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Lb.FieldBorder}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
