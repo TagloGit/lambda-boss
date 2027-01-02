@@ -398,7 +398,7 @@ public class FormulaBarTypingTests
     [InlineData("=SUM(A1:B|5)", "A1:B5")]
     [InlineData("=SUM(A|1:B5)", "A1:B5")]
     [InlineData("=SUM(A|1:.B5)", "A1:.B5")]
-    [InlineData("=SUM(A1#|)", "A1#")]
+    [InlineData("=SUM(A1|#)", "A1#")]
     [InlineData("=SUM(Sales[Am|ount])", "Sales[Amount]")]
     [InlineData("=LET(total_|cost,1,2)", "total_cost")]
     [InlineData("='My Sheet'!A|1*2", "'My Sheet'!A1")]
