@@ -46,6 +46,26 @@ internal static class OverlayGeometry
         Math.Max(1, Math.Min(lineCount, MaxEditLines)) * lineHeight + extraDips;
 
     /// <summary>
+    ///     Where editing at the cell starts: the cell, widened to <paramref name="wantedWidth" />
+    ///     and moved left if it would pass <paramref name="screenRight" />.
+    /// </summary>
+    public static PixelRect AtCell(PixelRect cell, int wantedWidth, int screenLeft, int screenRight)
+    {
+        var width = Math.Min(Math.Max(cell.Width, wantedWidth), Math.Max(1, screenRight - screenLeft));
+        var left = Math.Max(screenLeft, Math.Min(cell.Left, screenRight - width));
+        return new PixelRect(left, cell.Top, width, cell.Height);
+    }
+
+    /// <summary>Where the options window opens: under the bar, at its right end, inside <paramref name="area" />.</summary>
+    public static PixelRect UnderBar(PixelRect bar, int width, int height, int gap, PixelRect area)
+    {
+        height = Math.Min(height, area.Height);
+        var left = Math.Max(area.Left, Math.Min(bar.Right, area.Right) - width);
+        var top = Math.Max(area.Top, Math.Min(bar.Bottom + gap, area.Bottom - height));
+        return new PixelRect(left, top, width, height);
+    }
+
+    /// <summary>
     ///     The docked overlay's rect: the bar's left, top and width, and the taller of the bar and
     ///     <paramref name="contentDips"/> (when growing), kept above <paramref name="screenBottom"/>.
     /// </summary>

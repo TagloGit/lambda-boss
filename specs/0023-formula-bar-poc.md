@@ -129,6 +129,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Esc | discard the edit and the unpinned card |
 | Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
 | Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
+| Sheet, editing | Ctrl+, | options (Ctrl+Shift+O is Excel's: it selects the cells with notes) |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -141,7 +142,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Results | Shift+F9 | back to the narrower part |
 | Results | Alt+F9 | the other of show and replace (option `f9`). Replace: the selection, or the whole formula, becomes its value |
 | Results | Ctrl+Click | the call or name clicked (read-only stays read-only) |
-| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`) |
+| Results | typing `)` | evaluate the call it closes after 300 ms (only with `auto-results` = `paren`); never by clearing the undo list: then nothing shows, and F9 asks |
 | Results | Ctrl+Shift+E | error origin |
 | Text | Ctrl+Shift+F, Ctrl+Shift+M | format, minify |
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
@@ -341,6 +342,14 @@ that a cell might show as `#CALC!`. The rest go to the hidden sheet,
 under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and F9 (or
 a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
 
+### Cells it covers (option `show-for`)
+
+With `formulas`, the overlay is there for formula cells and on `=`. A number, text or empty cell
+shows Excel's own bar, and F2 is Excel's. A cell filled by a spill shows its anchor's formula in grey
+and can't be edited; a legacy array formula is Excel's. The active cell is read by a timer message,
+which Windows delivers last, so a held arrow key doesn't wait for it. Known limit: arrow
+keys sent with no gap at all (a macro keyboard) can lose some while the overlay is there.
+
 ### Typing
 
 - **Typing always wins.** A key changes the text and nothing else. The list, the tip and the markers
@@ -373,5 +382,7 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
 
 `FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three
 presets: **Minimal** (Excel's own bar, with colours), **Standard** and **Everything**. The options
-window is built from that list. `settings.json` keeps the preset and only what differs from it. A
-change applies at once.
+window (Ctrl+, the gear, or right-click) is built from that list. `settings.json` keeps the preset and
+only what differs from it. A change applies at once, in an open edit too, except the few the window
+marks as counting from the next edit. An option marked `NotYet` is declared but nothing reads it: the
+window shows it greyed.

@@ -348,7 +348,7 @@ internal sealed class FormulaBarResults
         var target = _autoTarget;
         _autoTarget = null;
         if (target is not null && _overlay.IsEditing && !AwaitsAsked && !Paused())
-            Evaluate(target, EvalAsk.Automatic);
+            Evaluate(target, EvalAsk.Free);
     }
 
     private void OnCaretMoved()
