@@ -53,6 +53,18 @@ public class KeyGateRandomTests
     private const int KnownPulledBack = 4;
     private const string PulledBack = "and was pulled back";
 
+    /// <summary>
+    ///     After Alt+Tab, Alt's release can be put before its press. Of 6000; 8 before a key told whether Alt was
+    ///     down. Only these faults are counted: with the other workbook's grid in front much else isn't right yet.
+    /// </summary>
+    [Fact]
+    public void AfterAltTab_NothingIsPlayedBackWithAlt()
+    {
+        const int known = 1;
+        var wrong = Enumerable.Range(1, 6000).Select(seed => new Typing(seed, toGrid: true).Run()).Count(f => f is not null && f.StartsWith("WRONG KEYS"));
+        Assert.True(wrong <= known, $"{wrong} of 6000 played back with a modifier they weren't typed with, {known} known");
+    }
+
     private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0, bool moves = false)
     {
         var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books, thereAndBack: thereAndBack, moves: moves).Run())).Where(r => r.fault is not null).ToList();
@@ -530,6 +542,7 @@ public class KeyGateRandomTests
         /// <summary>A key as typed, or as it arrived.</summary>
         private readonly record struct Typed(ushort Vk, bool Shift, bool Ctrl, bool Alt, bool Caps);
 
+        private readonly bool _toGrid;
         private readonly Random _random;
         private readonly GateKeeper _gate;
         private readonly StringBuilder _log = new();
@@ -631,8 +644,10 @@ public class KeyGateRandomTests
         /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
         /// <param name="moves">A click on the title bar takes the keyboard from the overlay during play-backs. Left out: with AltGr.</param>
         /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_SeldomGoesWrong" />.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false)
+        /// <param name="toGrid">After a change of workbook the other one's grid has the keyboard, not the overlay.</param>
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false, bool toGrid = false)
         {
+            _toGrid = toGrid;
             _moves = moves;
             _books = books;
             _thereAndBack = thereAndBack;
@@ -866,6 +881,8 @@ public class KeyGateRandomTests
             _switchedKeeping = AreKeysWaiting;
             BookInFront(3 - _book);
             _wentAt = Now;
+            if (_toGrid && _front == Who.Overlay)
+                _front = _ours = Who.Excel;
             _goesBackTo = 0;
             Note($"workbook {_book} in front");
         }
