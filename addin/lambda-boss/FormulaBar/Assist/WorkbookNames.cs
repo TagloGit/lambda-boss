@@ -63,6 +63,14 @@ internal static class WorkbookNames
             Go(workbook, reading);
         });
 
+    private static long _hurryUntil; // UTC ticks
+
+    /// <summary>Any thread: Enter is waiting for the names, so for <paramref name="time" /> they're read in one go.</summary>
+    public static void Hurry(TimeSpan time) =>
+        Interlocked.Exchange(ref _hurryUntil, (DateTime.UtcNow + time).Ticks);
+
+    private static bool Hurried => DateTime.UtcNow.Ticks < Interlocked.Read(ref _hurryUntil);
+
     private static void Go(string workbook, Reading reading)
     {
         if (!ExcelGate.Allows("the names read"))
@@ -83,7 +91,7 @@ internal static class WorkbookNames
             wb = (object)((dynamic)books)[workbook];
             names = (object)((dynamic)wb).Names;
             var count = Convert.ToInt32(((dynamic)names).Count);
-            while (reading.Next <= count && timer.Elapsed < Slice)
+            while (reading.Next <= count && (timer.Elapsed < Slice || Hurried))
                 ReadOne(names, reading.Next++, reading.Rows);
             finished = reading.Next > count;
         }

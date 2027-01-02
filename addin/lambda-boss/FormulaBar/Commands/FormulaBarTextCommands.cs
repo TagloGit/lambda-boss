@@ -329,6 +329,7 @@ internal sealed class FormulaBarTextCommands
                     LambdaBoss.FormulaBar.Undo.KeyGate.Hold(); // typed from here on is for the next cell
                     _namesTimer.Stop();
                     _namesTimer.Start();
+                    Assist.WorkbookNames.Hurry(NamesWait);
                     _overlay.SetStatus("Reading the workbook's names…");
                     return null;
                 case ChainCommitKind.Refuse:
