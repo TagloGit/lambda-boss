@@ -81,7 +81,7 @@ internal sealed class LookFrame
 
     /// <summary>Whether this window opens at a size the user gave it.</summary>
     public static bool Remembers(string id) =>
-        Options.On && Settings.Current.Windows.ContainsKey(Options.Look.Id + ":" + id);
+        Options.On && Settings.Current.Windows.ContainsKey(KeyOf(id, LayoutOf(fits: true)));
 
     /// <summary>The look's controls, font and title bar only, for the small windows that place and size themselves.</summary>
     public static void Dress(Window window)
@@ -146,12 +146,18 @@ internal sealed class LookFrame
     ///     The look's layout, with one exception: a dialog in two panes would hide most of a narrow
     ///     screen, so there, or when Tim asks for it, the formula goes below the list.
     /// </summary>
-    private LookLayout Layout =>
-        _fits && Options.Look.Layout == LookLayout.Panes && (Options.PreviewBelow || SystemParameters.WorkArea.Width < 1280)
+    private LookLayout Layout => LayoutOf(_fits);
+
+    private static LookLayout LayoutOf(bool fits) =>
+        fits && Options.Look.Layout == LookLayout.Panes && (Options.PreviewBelow || SystemParameters.WorkArea.Width < 1280)
             ? LookLayout.Form
             : Options.Look.Layout;
 
-    private string Key => Options.Look.Id + ":" + _id;
+    private string Key => KeyOf(_id, Layout);
+
+    // A width chosen for one column is no use for two.
+    private static string KeyOf(string id, LookLayout layout) =>
+        Options.Look.Id + ":" + id + (layout == Options.Look.Layout ? "" : ":below");
 
     private double[]? Remembered =>
         Options.On && Settings.Current.Windows.TryGetValue(Key, out var v) && v.Length == 4 ? v : null;
@@ -480,6 +486,7 @@ internal sealed class LookFrame
                 left = sheet.Right - me.Width - (int)(20 * scale);
                 top = sheet.Top;
                 if (place == LookPlace.Side && ActiveCell is { } active && active.Right > left
+                    && active.Left < sheet.Right && active.Bottom > sheet.Top && active.Top < sheet.Bottom
                     && active.Left > sheet.Left + me.Width + 8)
                     left = sheet.Left;
                 break;

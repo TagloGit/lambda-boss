@@ -184,7 +184,7 @@ public static class ShowLambdaPopupCommand
     {
         Theme.Refresh();
         LookFrame.ActiveCell = null;
-        if (!Theme.Options.On || (Theme.Options.Place ?? Theme.Options.Look.OwnPlace) is not (LookPlace.Cell or LookPlace.Side) || Environment.CurrentManagedThreadId != ExcelDnaUtil.MainManagedThreadId)
+        if (!Theme.Options.On || Environment.CurrentManagedThreadId != ExcelDnaUtil.MainManagedThreadId)
             return;
         try
         {

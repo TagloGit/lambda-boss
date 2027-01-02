@@ -64,6 +64,9 @@ internal sealed class DialogLayout
     private readonly List<Grid> _made = new();
     private LookLayout _layout;
 
+    /// <summary>Holds the list and the result one above the other. Null in panes and in the classic look.</summary>
+    private Grid? _stack;
+
     public DialogLayout(DialogParts parts)
     {
         _parts = parts;
@@ -74,11 +77,17 @@ internal sealed class DialogLayout
         parts.Root.Loaded += (_, _) =>
         {
             Balance();
-            // That room decides the height it opens at. After that it may shrink, or on a small
-            // screen the buttons would be pushed off the bottom.
-            if (parts.Grows)
-                parts.Root.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Relax));
+            RelaxLater();
         };
+    }
+
+    /// <summary>Call once the window has its height.</summary>
+    private void RelaxLater()
+    {
+        // The room it opens with decides its height. After that it may shrink, so that on a small
+        // screen nothing is pushed out of sight.
+        if (_parts.Grows)
+            _parts.Root.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Relax));
     }
 
     /// <summary>
@@ -87,7 +96,7 @@ internal sealed class DialogLayout
     /// </summary>
     private void Balance()
     {
-        if (_layout == LookLayout.Classic || _parts.Result == null || _made.Count > 0)
+        if (_stack == null || _parts.Result == null)
             return;
         var width = Math.Max(100, _parts.Root.ActualWidth);
         double Needs(FrameworkElement e)
@@ -100,7 +109,7 @@ internal sealed class DialogLayout
         // A very long one doesn't starve the other.
         edit = Math.Min(edit, result * 3);
         result = Math.Min(result, edit * 2);
-        var rows = _parts.Root.RowDefinitions;
+        var rows = _stack.RowDefinitions;
         rows[Grid.GetRow(_parts.Edit)].Height = Star(edit);
         rows[Grid.GetRow(_parts.Result)].Height = Star(result);
         _parts.Edit.InvalidateMeasure();
@@ -109,10 +118,11 @@ internal sealed class DialogLayout
 
     private void Relax()
     {
-        if (_layout == LookLayout.Classic || _parts.Result == null || _made.Count > 0)
+        if (_layout == LookLayout.Classic || _parts.Edit.Parent is not Grid holder || holder == _parts.Root)
             return;
-        _parts.Root.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = 56;
-        _parts.Root.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
+        holder.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = _stack == null ? 120 : 56;
+        if (_stack != null && _parts.Result != null)
+            _stack.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
     }
 
     public void Arrange(LookLayout layout)
@@ -125,6 +135,7 @@ internal sealed class DialogLayout
         foreach (var grid in _made)
             grid.Children.Clear();
         _made.Clear();
+        _stack = null;
         var root = _parts.Root;
         root.Children.Clear();
         root.RowDefinitions.Clear();
@@ -165,12 +176,32 @@ internal sealed class DialogLayout
                 break;
         }
 
-        if (root.IsLoaded)
-            Balance();
+        if (!root.IsLoaded)
+            return;
+        Balance();
+        RelaxLater();
     }
 
-    private void Form(Grid root, bool minimal)
+    /// <summary>
+    ///     A grid for everything but the buttons, which keep a row of their own below it: however
+    ///     much there is to show, they stay in the window.
+    /// </summary>
+    private Grid Stack(Grid root)
     {
+        root.RowDefinitions.Add(new RowDefinition { Height = Star(1) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var stack = Made();
+        stack.ClipToBounds = true;
+        Cell(stack, 0, 0, 1);
+        Cell(_parts.Footer, 1, 0, 1);
+        root.Children.Add(stack);
+        root.Children.Add(_parts.Footer);
+        return _stack = stack;
+    }
+
+    private void Form(Grid window, bool minimal)
+    {
+        var root = Stack(window);
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = Star(1) });
@@ -205,7 +236,6 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto, 3);
         if (_parts.Result != null)
             Add(root, _parts.Result, Star(2), 3, _parts.ResultRoom(80));
-        Add(root, _parts.Footer, GridLength.Auto, 3);
     }
 
     /// <summary>What you change on the left; what it came from and what you get on the right.</summary>
@@ -242,8 +272,9 @@ internal sealed class DialogLayout
         root.Children.Add(_parts.Footer);
     }
 
-    private void Column(Grid root)
+    private void Column(Grid window)
     {
+        var root = Stack(window);
         foreach (var e in _parts.Lead)
             Add(root, e, GridLength.Auto);
         foreach (var (label, value, _) in _parts.Context)
@@ -258,7 +289,6 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto);
         if (_parts.Result != null)
             Add(root, _parts.Result, Star(2), min: _parts.ResultRoom(80));
-        Add(root, _parts.Footer, GridLength.Auto);
     }
 
     private Grid Made()

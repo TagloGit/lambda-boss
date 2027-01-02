@@ -964,7 +964,7 @@ public partial class GatherWindow
         var place = Theme.Options.On ? FocusedRow() : null;
         BuildRowsFromBindings(newResult.Bindings);
         if (place is { } at)
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => FocusRow(at.Source, at.Row, at.Control)));
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => FocusRow(at.Source, at.Row, at.Control)));
     }
 
     // The rows are built afresh, and the keyboard was in one of them: with look and feel on it goes
@@ -976,9 +976,10 @@ public partial class GatherWindow
 
     private void FocusRow(FormulaRef source, int row, Type control)
     {
-        if (_rows.Count == 0 || Keyboard.FocusedElement is TextBox)
+        // Only when nothing in the window has the keyboard: a quick Tab or click may have moved on.
+        if (_rows.Count == 0 || (Keyboard.FocusedElement is Control { IsVisible: true } now && now != this && IsAncestorOf(now)))
             return;
-        var vm = _rows.FirstOrDefault(r => r.Source.Equals(source)) ?? _rows[Math.Min(row, _rows.Count - 1)];
+        var vm = _rows.FirstOrDefault(r => !r.IsExpansion && r.Source.Equals(source)) ?? _rows[Math.Min(row, _rows.Count - 1)];
         BindingsList.UpdateLayout();
         var item = BindingsList.ItemContainerGenerator.ContainerFromItem(vm);
         if (item != null && Find(item) is { } found)
