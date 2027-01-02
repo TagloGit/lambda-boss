@@ -56,8 +56,6 @@ public class BarLookTests
         Assert.Equal(new[] { "#FFC0392B", "#FF7B3FC4", "#FF1E8449", "#FFC26A00", "#FF006DB3", "#FFB02A7C" }, BarLook.Excel.Brackets.Select(Text));
         Assert.Null(BarLook.Excel.Controls);
         Assert.Equal(1, BarLook.Excel.TextScale);
-        Assert.Null(BarLook.Excel.Selection);
-        Assert.Null(BarLook.Excel.SelectionEdge);
         Assert.Equal(0.55, BarLook.Excel.OldCardOpacity);
 
         static string Text(object value) => value switch
@@ -121,7 +119,7 @@ public class BarLookTests
             }
 
             // And the same selected.
-            var selection = ((SolidColorBrush)look.Selection!).Color;
+            var selection = ((SolidColorBrush)look.Selection).Color;
             void OnIt(string what, Color text, Color on)
             {
                 Check(what, text, on);
@@ -161,6 +159,30 @@ public class BarLookTests
 
     [Fact]
     public void AChoiceReadsAsItsLabel() => Assert.Equal("Excel's white", new BarChoice("excel", "Excel's white").ToString());
+
+    /// <summary>
+    ///     The colours without a look are as they always were, and some fall short on plain white already:
+    ///     those lose next to nothing when selected.
+    /// </summary>
+    [Fact]
+    public void WithoutALook_SelectedTextCanBeRead_AndTheSelectionSeen()
+    {
+        var look = BarLook.Excel;
+        Color Of(string key) => ((SolidColorBrush)look.Values[key]).Color;
+        var selection = ((SolidColorBrush)look.Selection).Color;
+        Assert.Equal(255, selection.A);
+        foreach (var name in new[] { "Foreground", "Function", "Reference", "DefinedName", "LetName", "String", "Number", "Error" })
+            Assert.True(BarLook.Contrast(Of(name), selection) >= BarLook.LeastContrast, $"{name}: {BarLook.Contrast(Of(name), selection):0.00}");
+        foreach (var colour in look.Brackets.Select(b => ((SolidColorBrush)b).Color)
+                     .Concat(new[] { Of("SpilledForeground"), Of("Ghost"), Of("FoldMarker") }))
+            Assert.True(BarLook.Contrast(colour, selection) >= Math.Min(BarLook.LeastContrast, 0.97 * BarLook.Contrast(colour, Colors.White)),
+                $"{colour}: {BarLook.Contrast(colour, selection):0.00}");
+
+        var edge = ((SolidColorBrush)look.SelectionEdge.Brush).Color;
+        var plain = new[] { "Background", "CurrentLine", "BracketMatch", "BracketLone", "ProblemBackground" }.Select(Of).ToList();
+        foreach (var on in plain.Concat(from m in new[] { "Evaluated", "ErrorOrigin", "Occurrence" } from p in plain select BarLook.Over(Of(m), p)).Append(selection))
+            Assert.True(BarLook.Contrast(edge, on) >= 3, $"edge on {on}: {BarLook.Contrast(edge, on):0.00}");
+    }
 
     [Fact]
     public void TextSizeAndFontFollowTheLook()

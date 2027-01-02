@@ -42,10 +42,10 @@ internal sealed class BarLook
     /// <summary>Brackets by depth: the outermost pair has the text's colour, then this cycle.</summary>
     public IReadOnlyList<Brush> Brackets { get; private set; } = Array.Empty<Brush>();
 
-    /// <summary>Behind selected text in the formula, over any marks, and its edge; null: Windows' own.</summary>
-    public Brush? Selection { get; private set; }
+    /// <summary>Behind selected text in the formula, over any marks, and its edge.</summary>
+    public Brush Selection { get; private set; } = null!;
 
-    public Pen? SelectionEdge { get; private set; }
+    public Pen SelectionEdge { get; private set; } = null!;
 
     /// <summary>How a card with an old value is greyed: by its opacity, or in italics, which stay readable.</summary>
     public double OldCardOpacity { get; private set; } = 0.55;
@@ -143,6 +143,10 @@ internal sealed class BarLook
         look._values[nameof(FormulaBarTheme.SheetMuted)] = Brushes.Gray;
 
         look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.4; // WPF's own
+        // Windows' blue left numbers at 1.6 to 1. Pale yellow is the tint that costs these colours least:
+        // the green of numbers has nothing to spare, even on white. Solid, so that no mark darkens it.
+        look.Selection = Frozen(Parse("#FFFFD8"));
+        look.SelectionEdge = FrozenPen(Parse("#005FB8"));
         look.Sizes(1, new FontFamily("Consolas"), new FontFamily("Segoe UI"));
         return look;
     }
