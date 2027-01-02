@@ -199,7 +199,7 @@ internal sealed class OptionsWindow : Window
         panel.Children.Add(line);
         var unsaved = new TextBlock
         {
-            Text = "The settings file couldn't be changed, so this counts only until Excel closes.",
+            Text = "The settings file couldn't be written. This counts for now, and is saved with the next change that can be.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 0)
         }.Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.StatusForeground));
@@ -305,7 +305,7 @@ internal sealed class OptionsWindow : Window
         Close();
         FormulaBarCommand.ApplySwitch();
         if (!saved)
-            MessageBox.Show("The settings file couldn't be changed, so the formula bar is off only until Excel closes.",
+            MessageBox.Show("The settings file couldn't be written. The formula bar is off for now, and is saved as off with the next change that can be.",
                 Title, MessageBoxButton.OK, MessageBoxImage.Information);
     }
 }
