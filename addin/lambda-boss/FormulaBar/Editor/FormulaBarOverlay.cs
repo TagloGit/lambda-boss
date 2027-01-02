@@ -1425,8 +1425,10 @@ internal sealed class FormulaBarOverlay : Window
     private void FollowFront()
     {
         var front = FormulaBarNative.GetForegroundWindow();
-        if (KeyGate.IsOurs(front) && FormulaBarNative.ClassOf(front) == FormulaBarNative.ExcelMainClass)
-            SetExcelWindow(front);
+        if (front == _xlMain || !KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
+            return;
+        Logger.Info("FormulaBar: another workbook is in front: the editor opens there");
+        SetExcelWindow(front);
     }
 
     private static bool IsMouseDown() =>
