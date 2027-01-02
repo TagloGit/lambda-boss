@@ -58,12 +58,17 @@ internal sealed class EvalSafety
                         why ??= name;
                     position |= name.ToUpperInvariant() is "ROW" or "COLUMN" && call.Arguments.All(a => a is EmptyArgNode);
                     break;
+                case BinaryNode { Operator: ":" } range when isName:
+                    position |= IsRelativeEnd(range.Left) || IsRelativeEnd(range.Right);
+                    break;
                 case UnaryNode { Operator: "@" }:
                     why ??= "@"; // it gives a range's first value, not the one on the cell's row
                     break;
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
                     if (leaf.Text.Contains("[@") || leaf.Text.IndexOf("#This Row", StringComparison.OrdinalIgnoreCase) >= 0)
                         why ??= "a table's own row";
+                    if (IsOtherWorkbook(leaf.Text))
+                        why ??= "another workbook"; // #REF! here while it's closed; a cell keeps its last value
                     if (isName && IsRelative(leaf.Text))
                         position = true;
                     break;
@@ -81,6 +86,22 @@ internal sealed class EvalSafety
             if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 name = name.Substring(prefix.Length);
         return name;
+    }
+
+    /// <summary><c>[Book.xlsx]Sheet!A1</c>, <c>'C:\x\[Book.xlsx]Sheet'!A1</c>, <c>Book.xlsx!name</c>.</summary>
+    private static bool IsOtherWorkbook(string text)
+    {
+        var sheet = text.LastIndexOf('!');
+        return sheet > 0 && (text.IndexOf('[', 0, sheet) >= 0 || text.IndexOf(".xl", 0, sheet, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    /// <summary>One end of <c>A:A</c> or <c>1:1</c> without its $.</summary>
+    private static bool IsRelativeEnd(FormulaNode end)
+    {
+        if (end is not LeafNode leaf)
+            return false;
+        var text = leaf.Text.Substring(leaf.Text.LastIndexOf('!') + 1);
+        return text.Length > 0 && (text.All(char.IsDigit) || (text.Length <= 3 && text.All(char.IsLetter)));
     }
 
     private static bool IsRelative(string text)

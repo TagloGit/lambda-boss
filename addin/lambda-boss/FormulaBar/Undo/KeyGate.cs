@@ -12,6 +12,8 @@ namespace LambdaBoss.FormulaBar.Undo;
 ///     front of the formula bar's other hooks. Our own keys carry a scan code no keyboard sends, so
 ///     they are told apart from the user's: those of a commit always pass, and those played back pass
 ///     unless a hold has begun again (an = played back opens the overlay, say), which keeps them.
+///     Keys are only ever sent while this Excel is in front; otherwise what is held is given up. Every
+///     state ends by itself in the end: the keyboard must never stay dead.
 /// </summary>
 internal static class KeyGate
 {
@@ -21,8 +23,11 @@ internal static class KeyGate
     private const ushort BatchScan = 0x6F;
     private const ushort PlayBackScan = 0x6E;
 
-    /// <summary>A hold this old was forgotten: the keyboard must never stay dead.</summary>
+    /// <summary>A hold this old was forgotten.</summary>
     private const int ForgottenMs = 10000;
+
+    /// <summary>Keys played back this long ago, and no longer on their way, went somewhere else.</summary>
+    private const int LostMs = 2000;
 
     private enum Mode
     {
@@ -37,10 +42,14 @@ internal static class KeyGate
     /// <summary>Keys being played back when a hold began again: typed before any in <see cref="Held" />.</summary>
     private static readonly List<KeyStroke> HeldAgain = new();
     private static readonly List<ushort> Released = new();
+
+    /// <summary>Modifiers down because we pressed them, and not seen going up since.</summary>
+    private static readonly HashSet<ushort> PressedByUs = new();
     private static volatile Mode _mode = Mode.Open;
     private static int _since;
     private static int _batchLeft;
     private static int _playBackLeft;
+    private static int _playedAt;
     private static bool _releaseAsked;
 
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
@@ -71,11 +80,7 @@ internal static class KeyGate
             if (_overlayHook != IntPtr.Zero)
                 FormulaBarNative.UnhookWindowsHookEx(_overlayHook);
             _excelHook = _overlayHook = IntPtr.Zero;
-            _mode = Mode.Open;
-            _playBackLeft = 0;
-            HeldAgain.Clear();
-            Held.Clear();
-            Released.Clear();
+            GiveUpLocked();
         }
     }
 
@@ -98,27 +103,61 @@ internal static class KeyGate
             if (_mode != Mode.Holding)
                 return;
             // Some of the last play-back may still be on its way: those keys come first.
-            if (_playBackLeft > 0)
+            if (_playBackLeft > 0 && !PlayBackLost())
                 _releaseAsked = true;
             else
                 PlayBackLocked();
         }
     }
 
-    /// <summary>Opens the gate without the kept keys (a refused formula: they were meant for the next cell). Any thread.</summary>
+    /// <summary>
+    ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
+    ///     or another program in front. Any thread.
+    /// </summary>
     public static void Drop()
     {
         lock (Gate)
         {
             var dropped = HeldAgain.Concat(Held).Count(k => !k.Up);
             if (dropped > 0)
-                Logger.Info($"FormulaBar: {dropped} key(s) typed after a refused Enter dropped");
-            HeldAgain.Clear();
-            Held.Clear();
-            // Modifiers still held go down again, so the keyboard is as the user has it.
-            if (_mode != Mode.Open)
-                PlayBackLocked();
+                Logger.Info($"FormulaBar: {dropped} key(s) typed meanwhile dropped");
+            GiveUpLocked();
         }
+    }
+
+    /// <summary>Any thread: a window of this Excel, or the overlay, has the keyboard.</summary>
+    public static bool IsOurs(IntPtr window)
+    {
+        FormulaBarNative.GetWindowThreadProcessId(window, out var process);
+        return window != IntPtr.Zero && process == OwnProcess;
+    }
+
+    /// <summary>
+    ///     Opens the gate and forgets everything. No key is pressed: the only ones sent let go of a
+    ///     modifier we pressed and the user has released since.
+    /// </summary>
+    private static void GiveUpLocked()
+    {
+        var up = CommitKeys.StillDownByUs(PressedByUs, Held).Where(IsDown).Select(m => new KeyStroke(m, true)).ToList();
+        _mode = Mode.Open;
+        _releaseAsked = false;
+        _playBackLeft = 0;
+        HeldAgain.Clear();
+        Held.Clear();
+        Released.Clear();
+        if (up.Count > 0)
+            Send(up, PlayBackScan);
+        PressedByUs.Clear();
+    }
+
+    /// <summary>
+    ///     Keys played back haven't come and aren't waiting on this thread. While Excel is busy they
+    ///     do wait, behind it, and are not lost.
+    /// </summary>
+    private static bool PlayBackLost()
+    {
+        var age = Environment.TickCount - _playedAt;
+        return _playBackLeft > 0 && (age > ForgottenMs || (age > LostMs && (GetQueueStatus(QsKey) >> 16 & QsKey) == 0));
     }
 
     /// <summary>The batch's keys have all reached Excel.</summary>
@@ -126,12 +165,15 @@ internal static class KeyGate
 
     /// <summary>
     ///     Sends Excel a commit's keys in one piece. <paramref name="released" /> are the modifiers it
-    ///     lets go that the user still holds. Excel's thread, while holding. False when Windows refused.
+    ///     lets go that the user still holds. Excel's thread, while holding. False, with nothing sent,
+    ///     when <paramref name="front" /> is not the window in front, or Windows refused.
     /// </summary>
-    public static bool SendBatch(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released)
+    public static bool SendBatch(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released, IntPtr front)
     {
         lock (Gate)
         {
+            if (front == IntPtr.Zero || FormulaBarNative.GetForegroundWindow() != front)
+                return false;
             Released.AddRange(released);
             Volatile.Write(ref _batchLeft, keys.Count);
             return Send(keys, BatchScan) == keys.Count;
@@ -158,7 +200,22 @@ internal static class KeyGate
             return;
         }
 
+        var front = FormulaBarNative.GetForegroundWindow();
+        for (var i = 0; i < 10 && front == IntPtr.Zero; i++)
+        {
+            Thread.Sleep(5); // between two windows there is none for a moment
+            front = FormulaBarNative.GetForegroundWindow();
+        }
+
+        if (!IsOurs(front))
+        {
+            Logger.Info($"FormulaBar: another program is in front: {keys.Count(k => !k.Up)} key(s) typed meanwhile dropped");
+            GiveUpLocked();
+            return;
+        }
+
         _mode = Mode.PlayingBack;
+        _playedAt = Environment.TickCount;
         _playBackLeft = keys.Count;
         if (Send(keys, PlayBackScan) != keys.Count)
         {
@@ -174,6 +231,9 @@ internal static class KeyGate
         try
         {
             var scan = ScanOf(lParam);
+            if (code == 0 && _mode == Mode.Open && PressedByUs.Count > 0 && (lParam.ToInt64() & 0x80000000L) != 0)
+                lock (Gate)
+                    PressedByUs.Remove(SideOf((ushort)wParam.ToInt64(), lParam));
             if (code == 0 && (_mode != Mode.Open || scan == BatchScan))
             {
                 if (scan == BatchScan)
@@ -191,6 +251,12 @@ internal static class KeyGate
                     }
 
                     var ours = scan == PlayBackScan;
+                    if (!ours && PlayBackLost() && (_mode == Mode.PlayingBack || _releaseAsked))
+                    {
+                        Logger.Info($"FormulaBar: {_playBackLeft} key(s) played back never came: the keyboard is the user's again");
+                        GiveUpLocked();
+                    }
+
                     if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
                     {
                         var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
@@ -246,6 +312,11 @@ internal static class KeyGate
                     }
                 }
             };
+        foreach (var k in keys.Where(k => Array.IndexOf(CommitKeys.Modifiers, k.Vk) >= 0))
+            if (k.Up)
+                PressedByUs.Remove(k.Vk);
+            else
+                PressedByUs.Add(k.Vk);
         var sent = (int)SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
         if (sent != inputs.Length)
             Logger.Info($"FormulaBar: SendInput sent {sent} of {inputs.Length} keys (error {Marshal.GetLastWin32Error()})");
@@ -291,6 +362,13 @@ internal static class KeyGate
         public uint Type;
         public InputUnion U;
     }
+
+    private const uint QsKey = 0x0001;
+
+    private static readonly uint OwnProcess = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetQueueStatus(uint flags);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);

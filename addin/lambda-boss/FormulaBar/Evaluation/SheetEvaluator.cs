@@ -64,13 +64,20 @@ internal static class SheetEvaluator
                 return null;
             }
 
+            // What this can't find or read, a cell sometimes can.
+            if (result.Values.Cast<object?>().Any(v => v is EvalError { Text: "#REF!" or "#NAME?" }))
+            {
+                why = "#REF! or #NAME? that may not be the cell's";
+                return null;
+            }
+
             // A cell shows #CALC! for a LAMBDA or an array in an array, where this gives #VALUE!, as it
             // does for a formula it can't read. A real #VALUE! is error type 3.
             if (result.ErrorText == ValueError)
             {
                 var probe = $"ERROR.TYPE({text})";
-                if (probe.Length > EvalShortener.MaxLength || Evaluate(ws, probe) is not double and not int
-                                                           || Convert.ToDouble(Evaluate(ws, probe)) != 3)
+                var type = probe.Length > EvalShortener.MaxLength ? null : Evaluate(ws, probe);
+                if (type is not (double or int) || Convert.ToDouble(type) != 3)
                 {
                     why = "#VALUE! that may not be the cell's";
                     return null;

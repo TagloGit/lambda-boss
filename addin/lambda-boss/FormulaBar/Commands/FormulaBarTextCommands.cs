@@ -140,6 +140,8 @@ internal sealed class FormulaBarTextCommands
         _rename?.Close();
         _formatted = null;
         _formattedFrom = null;
+        if (_commitPending)
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
         _commitPending = false;
         _namesTimer.Stop();
         UpdateMinimap();
@@ -151,6 +153,7 @@ internal sealed class FormulaBarTextCommands
         {
             // Typing after Enter: the pending commit is off.
             _commitPending = false;
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
             _namesTimer.Stop();
             _overlay.SetStatus(null);
         }
@@ -322,12 +325,14 @@ internal sealed class FormulaBarTextCommands
                 case ChainCommitKind.WaitForNames:
                     // Never transpile without this edit's names: a dotted defined name would split.
                     _commitPending = true;
+                    LambdaBoss.FormulaBar.Undo.KeyGate.Hold(); // typed from here on is for the next cell
                     _namesTimer.Stop();
                     _namesTimer.Start();
                     _overlay.SetStatus("Reading the workbook's names…");
                     return null;
                 case ChainCommitKind.Refuse:
                     _overlay.SetStatus(decision.Message);
+                    LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
                     return null;
                 case ChainCommitKind.Transpiled:
                     Logger.Info("FormulaBar: chained text transpiled on Enter");
@@ -572,7 +577,11 @@ internal sealed class FormulaBarTextCommands
     {
         _commitPending = false;
         if (!_overlay.IsEditing)
+        {
+            LambdaBoss.FormulaBar.Undo.KeyGate.Drop();
             return;
+        }
+
         _overlay.SetStatus(null);
         _overlay.RetryCommit();
     }
