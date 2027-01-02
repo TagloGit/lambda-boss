@@ -420,14 +420,28 @@ internal static partial class FormulaBarCommand
     {
         try
         {
-            if (!FormulaBarOverlay.GoingInAnyThread && !KeyGate.IsEnterOnItsWay)
+            var goingIn = FormulaBarOverlay.GoingInAnyThread || KeyGate.IsTypingOnItsWay;
+            var typed = FormulaBarOverlay.HasTypedAnyThread && !FormulaBarOverlay.CommittingAnyThread;
+            if (!goingIn && !typed)
                 return false;
             // No edit yet: the keys kept are for the cell in front.
             var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? ActiveSource()?.Workbook;
-            if (!CloseHold.Holds(KeyGate.HasUserJustActed, FormulaBarNative.IsSessionEnding, book == wb.Name, Environment.TickCount))
+            if (book != wb.Name)
+                return false;
+            var (usersOwn, endsSession, now) = (KeyGate.HasUserJustActed, FormulaBarNative.IsSessionEnding, Environment.TickCount);
+            if (!goingIn)
+            {
+                if (!CloseHold.HoldsEdit(usersOwn, endsSession, typed, FormulaBarOverlay.TypedAtAnyThread, KeyGate.IsKeyRepeating, now))
+                    return false;
+                Logger.Info("FormulaBar: the workbook was closed during an edit: it stays open");
+                Post(o => o.GoOnEditing("This formula isn't in its cell yet, so the workbook stays open. Enter to put it in, Esc to discard; closing again discards it too."));
+                return true;
+            }
+
+            if (!CloseHold.Holds(usersOwn, endsSession, goingIn, now))
                 return false;
             Logger.Info("FormulaBar: the workbook was closed before the formula was in: it stays open");
-            Post(o => o.Tell("The workbook was closed before the formula was in its cell, so it stays open. Close it again once the formula is in."));
+            Post(o => o.Tell("What you typed isn't in its cell yet, so the workbook stays open. Close it again once it is."));
             return true;
         }
         catch (Exception ex)
@@ -1386,6 +1400,7 @@ internal static partial class FormulaBarCommand
         {
             _editSelection = null;
             _wrongCell = null;
+            CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
                 if (ActiveSource() is var active && active != source)

@@ -107,6 +107,8 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _canTakeKeysFlag;
     private static volatile bool _committingFlag;
     private static volatile bool _isInFlag;
+    private static volatile bool _typedFlag;
+    private static volatile int _typedAt;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -147,8 +149,11 @@ internal sealed class FormulaBarOverlay : Window
         {
             UpdateBrackets();
             UpdateLineNumbers();
-            if (IsEditing)
-                RequestLayout();
+            if (!IsEditing)
+                return;
+            _typedAt = Environment.TickCount;
+            NoteTyped();
+            RequestLayout();
         };
         // A line wrapped, or unwrapped: the docked window follows once the lines are laid out.
         Editor.TextArea.TextView.VisualLinesChanged += (_, _) =>
@@ -426,6 +431,16 @@ internal sealed class FormulaBarOverlay : Window
             SetPassingStatus(message);
     }
 
+    /// <summary>The edit goes on, with this message: the keyboard comes back to it.</summary>
+    public void GoOnEditing(string message)
+    {
+        if (!IsEditing || _committing)
+            return;
+        SetStatus(message);
+        Activate();
+        Keyboard.Focus(Editor.TextArea);
+    }
+
     /// <summary>A message with a link after it.</summary>
     public void SetStatus(string message, System.Windows.Documents.Inline link)
     {
@@ -498,6 +513,12 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: the formula is on its way, and not in its cell yet.</summary>
     public static bool GoingInAnyThread => _committingFlag && !_isInFlag;
+
+    /// <summary>Any thread: the edit holds something its cell doesn't.</summary>
+    public static bool HasTypedAnyThread => _typedFlag;
+
+    /// <summary>Any thread: when it last changed.</summary>
+    public static int TypedAtAnyThread => _typedAt;
 
     /// <summary>Any thread: it is in, though the overlay hasn't heard of it yet.</summary>
     public static void NoteIsIn() => _isInFlag = true;
@@ -1327,11 +1348,14 @@ internal sealed class FormulaBarOverlay : Window
         Editor.TextArea.TextView.InvalidateLayer(_brackets.Layer);
     }
 
+    private void NoteTyped() => _typedFlag = IsEditing && Editor.Text is var text && text != _shownText && text.Trim() is not ("" or "=");
+
     private void UpdateFlags()
     {
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
         _committingFlag = IsEditing && _committing;
+        NoteTyped();
         // Hidden for a cell that is Excel's, or for Excel's own edit, it can still open: the key hook sees for
         // itself that the edit is over.
         _canTakeKeysFlag = !IsEditing && Source is not null && _barThere;

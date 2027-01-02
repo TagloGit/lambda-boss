@@ -270,6 +270,52 @@ public class CloseHoldTests
         Assert.False(hold.Holds(true, false, true, unchecked(int.MaxValue - 100 + CloseHold.LongestMs)));
     }
 
+    [Theory]
+    [InlineData(100, false, true)] // a double click
+    [InlineData(600, false, false)]
+    [InlineData(600, true, true)] // Alt+F4 held down
+    [InlineData(600000, false, false)]
+    public void StillEditing_ClosingAgainGivesItUp(int later, bool isRepeat, bool held)
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.Equal(held, hold.HoldsEdit(true, false, true, 0, isRepeat, later));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)] // nothing typed
+    public void StillEditing_NotHeld(bool usersOwn, bool endsSession, bool typed) =>
+        Assert.False(new CloseHold().HoldsEdit(usersOwn, endsSession, typed, 0, false, 0));
+
+    [Fact]
+    public void TheNextEdit_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        hold.NoteNewEdit();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+    }
+
+    [Fact]
+    public void TypedOnSince_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        Assert.True(hold.HoldsEdit(true, false, true, 3000, false, 5000));
+        Assert.False(hold.HoldsEdit(true, false, true, 3000, false, 6000));
+    }
+
+    [Fact]
+    public void RefusedSince_IsHeldAgain()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 0));
+        hold.End();
+        Assert.True(hold.HoldsEdit(true, false, true, 0, false, 5000));
+    }
+
     [Fact]
     public void AnOldHold_DoesntCountForTheNextFormula()
     {

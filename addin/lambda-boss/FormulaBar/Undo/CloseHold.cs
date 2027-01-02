@@ -10,7 +10,11 @@ internal sealed class CloseHold
     /// <summary>A commit that takes longer doesn't keep the user from closing Excel.</summary>
     public const int LongestMs = 5000;
 
+    /// <summary>The user has had time to see the message. A double click, or Alt+F4 pressed twice in a hurry, hasn't.</summary>
+    public const int SeenMs = 500;
+
     private int? _since;
+    private int? _toldOfEdit;
 
     /// <summary>Whether to call this close off.</summary>
     /// <param name="usersOwn">The user closes it. What a macro or an add-in closes has to close.</param>
@@ -25,11 +29,30 @@ internal sealed class CloseHold
         return unchecked(now - since) < LongestMs;
     }
 
+    /// <summary>
+    ///     The same for a formula still being edited: called off once. Closing again, with the message there
+    ///     to see, gives it up.
+    /// </summary>
+    /// <param name="typed">The edit holds something its cell doesn't.</param>
+    /// <param name="typedAt">When it last changed: the message was about what stood there then.</param>
+    /// <param name="isRepeat">The key is just held down.</param>
+    public bool HoldsEdit(bool usersOwn, bool endsSession, bool typed, int typedAt, bool isRepeat, int now)
+    {
+        if (!usersOwn || endsSession || !typed)
+            return false;
+        if (_toldOfEdit is not { } told || unchecked(typedAt - told) > 0)
+            _toldOfEdit = told = now;
+        return isRepeat || unchecked(now - told) < SeenMs;
+    }
+
+    /// <summary>Another edit begins: nobody has been told about that one.</summary>
+    public void NoteNewEdit() => _toldOfEdit = null;
+
     /// <summary>The formula is in, or came back to the bar. True: a close was called off for it.</summary>
     public bool End()
     {
         var held = _since is not null;
-        _since = null;
+        _since = _toldOfEdit = null;
         return held;
     }
 }

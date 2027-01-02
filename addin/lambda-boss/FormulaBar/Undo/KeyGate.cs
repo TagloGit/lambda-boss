@@ -342,23 +342,27 @@ internal static class KeyGate
     }
 
     private static volatile int _userActed = Environment.TickCount - 60000;
+    private static volatile bool _isRepeat;
     private static volatile int _enterAt = Environment.TickCount - 60000;
 
     /// <summary>The user pressed a key or a mouse button in Excel, or a window of it was told to close, just now. Excel's thread.</summary>
     public static bool HasUserJustActed => Environment.TickCount - _userActed < 2000;
 
+    /// <summary>The last key pressed, in Excel or the overlay, is held down and repeats. Any thread.</summary>
+    public static bool IsKeyRepeating => _isRepeat;
+
     /// <summary>See <see cref="HasUserJustActed" />.</summary>
     public static void NoteUserActs() => _userActed = Environment.TickCount;
 
-    /// <summary>An Enter or Tab is kept or on its way back, or the overlay's thread got one just now. Any thread.</summary>
-    public static bool IsEnterOnItsWay
+    /// <summary>Typed keys are kept or on their way back, or the overlay's thread got an Enter just now. Any thread.</summary>
+    public static bool IsTypingOnItsWay
     {
         get
         {
             if (FormulaBarOverlay.EditingAnyThread && Environment.TickCount - _enterAt < 1000)
                 return true;
             using (Gate.Enter())
-                return Keeper.IsEnterKept;
+                return Keeper.IsTypingKept;
         }
     }
 
@@ -408,6 +412,7 @@ internal static class KeyGate
                 }
 
                 var down = (lParam.ToInt64() & 0x80000000L) == 0;
+                _isRepeat = down && (lParam.ToInt64() & 0x40000000L) != 0;
                 if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     NoteUserActs();
                 else if (down && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)

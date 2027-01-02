@@ -815,9 +815,8 @@ internal sealed class GateKeeper
         return true;
     }
 
-    /// <summary>An Enter or Tab is kept, or still on its way back: what was typed before it isn't in a cell yet.</summary>
-    public bool IsEnterKept =>
-        (_playBackLeft > 0 && _enterComing) || _heldAgain.Concat(_held).Any(k => !k.Up && k.Vk is CommitKeys.VkReturn or CommitKeys.VkTab);
+    /// <summary>Something typed is kept, or still on its way back: it isn't even in an edit yet.</summary>
+    public bool IsTypingKept => _comingLetters > 0 || _heldAgain.Concat(_held).Any(k => !k.Up && IsLetter(k.Vk));
 
     private static bool Enters(KeyStroke key) => !key.Up && key.Vk is CommitKeys.VkReturn or CommitKeys.VkTab or CommitKeys.VkEscape;
 
