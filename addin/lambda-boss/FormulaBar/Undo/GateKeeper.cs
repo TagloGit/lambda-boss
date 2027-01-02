@@ -62,7 +62,7 @@ internal interface IKeyWorld
     void Lost(int keys, bool afterEnter);
 
     /// <summary>An Enter was kept: so many keys of its entry are gone, and so many typed on after it were dropped.</summary>
-    void Kept(int missing, int typedOn);
+    void Kept(int missing, int typedOn, bool again);
 
     void Log(string message);
 }
@@ -572,10 +572,10 @@ internal sealed class GateKeeper
         Tell();
     }
 
-    private void Tell()
+    private void Tell(bool again = false)
     {
         if (_keptFor > 0)
-            _world.Kept(_keptFor, _lost);
+            _world.Kept(_keptFor, _lost, again);
         else if (_lost > 0)
             _world.Lost(_lost, _lostAfterEnter);
     }
@@ -638,7 +638,7 @@ internal sealed class GateKeeper
     /// <summary>The next key is an ordinary one.</summary>
     private void EndDropping()
     {
-        Tell(); // said before the overlay was open, nobody saw it
+        Tell(again: true); // said before the overlay was open, nobody saw it
         _lost = _keptFor = 0;
         _isDropping = false;
     }

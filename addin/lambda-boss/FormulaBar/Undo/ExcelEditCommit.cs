@@ -52,7 +52,7 @@ internal static class ExcelEditCommit
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
 
-    /// <summary>Not called off only for another program in front: Excel answered with a dialog, or Alt never came up.</summary>
+    /// <summary>Not called off only for another program in front: Excel answered with a dialog, took too long, or Alt never came up.</summary>
     private static bool _isAnswered;
 
     /// <summary>When Alt or Win was first seen down; null: it's up.</summary>
@@ -236,6 +236,7 @@ internal static class ExcelEditCommit
         if (_ticks > MaxTicks)
         {
             Logger.Info("FormulaBar: Excel didn't finish the edit in time");
+            _isAnswered = true; // a write would wait for the edit's end, and could go over something newer
             End(_changed);
             return;
         }

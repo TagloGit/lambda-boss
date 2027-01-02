@@ -129,7 +129,7 @@ public class KeyGateRandomTests
         public void LookAgainIn(int ms) { }
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why) { }
         public void Lost(int keys, bool afterEnter) { }
-        public void Kept(int missing, int typedOn) => (KeptFor, ShiftWasDown) = (missing, false);
+        public void Kept(int missing, int typedOn, bool again) => (KeptFor, ShiftWasDown) = (missing, false);
         public void Log(string message) { }
     }
 
@@ -348,7 +348,7 @@ public class KeyGateRandomTests
             _elsewhere.Clear();
         }
 
-        public void Kept(int missing, int typedOn)
+        public void Kept(int missing, int typedOn, bool again)
         {
             Note($"Enter kept for {missing}, {typedOn} typed on");
             if (typedOn == 0)

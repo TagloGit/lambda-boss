@@ -585,6 +585,8 @@ internal static class FormulaBarCommand
             // The click that brings the user back from another program only does that.
             if (phase == PointerPhase.Down)
                 _isComingBack = KeyGate.IsJustBack;
+            if (_isComingBack && phase == PointerPhase.Down && ExcelEditCommit.IsRunning)
+                return false; // to another cell: the commit then leaves the selection there
             if (_isComingBack && phase != PointerPhase.Up)
                 return true;
             if (phase == PointerPhase.Up)
