@@ -85,6 +85,18 @@ public class FormulaBarWarmUpTests
     }
 
     [Fact]
+    public void StepTimes_OfAnF2LeftToExcelDontCountForTheNextClick()
+    {
+        var clock = 0.0;
+        var times = new StepTimes(() => clock);
+        times.Start();
+        times.Forget();
+        clock = 9000;
+        times.Step("open");
+        Assert.Null(times.End("first key drawn", over: StepTimes.SlowMs));
+    }
+
+    [Fact]
     public void StepTimes_ForgetAKeyThatCameToNothing_AndStepsOutsideACommit()
     {
         var clock = 0.0;

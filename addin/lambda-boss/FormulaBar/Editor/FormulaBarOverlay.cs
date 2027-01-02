@@ -752,7 +752,10 @@ internal sealed class FormulaBarOverlay : Window
         {
             _lastOpening = null;
             if (!IsEditing)
+            {
+                StepTimes.Opening.Forget(); // the clock of an F2 that was left to Excel
                 Interlocked.Exchange(ref _openedIn, _xlMain.ToInt64()); // clicked: on the bar of this window
+            }
         }
 
         var starting = !IsEditing;

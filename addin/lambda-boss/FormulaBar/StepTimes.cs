@@ -45,6 +45,13 @@ internal sealed class StepTimes
         }
     }
 
+    /// <summary>The key came to nothing: no line for it, whatever follows.</summary>
+    public void Forget()
+    {
+        lock (_lock)
+            _running = false;
+    }
+
     /// <summary><paramref name="what" /> is done; nothing when none was started.</summary>
     public void Step(string what)
     {
