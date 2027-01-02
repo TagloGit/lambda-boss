@@ -676,7 +676,19 @@ internal static partial class FormulaBarCommand
 
         object cellObject = cell;
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+        var fills = request.Finish is FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter;
+        if (OtherWorkbookInFront(cell) is { } own)
+        {
+            // Selecting the cell would pull the user back.
+            if (fills && _editSelection is { } noted && noted.Source == source)
+                request = request with { Fill = cell.Worksheet.Range[noted.Address] };
+            WriteInstead(request, own, "another workbook is in front");
+            return;
+        }
+
         SelectIfMoved(cell, source);
+        if (fills)
+            request = request with { Fill = app.ActiveWindow.RangeSelection };
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
         if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
@@ -713,13 +725,35 @@ internal static partial class FormulaBarCommand
                         Refuse($"Not in {source.Address} yet: something moved the selection to another cell. Press Enter to try again, or Esc to discard.");
                     else
                         QueueCommit(request, again: true); // it selects the cell first
-                }));
+                },
+                // Excel's own bar would have entered it. Mostly the user is still away, and a write needs no keyboard.
+                Interrupted: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "another window came in front"))));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
         }
 
         WriteInstead(request, window, why);
+    }
+
+    /// <summary>The window of the cell's workbook, when another workbook's is in front; else null.</summary>
+    private static IntPtr? OtherWorkbookInFront(dynamic cell)
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
+            return null;
+        dynamic windows = cell.Worksheet.Parent.Windows;
+        var first = IntPtr.Zero;
+        for (var i = 1; i <= (int)windows.Count; i++)
+        {
+            var window = new IntPtr((int)windows[i].Hwnd);
+            if (window == front)
+                return null;
+            if (first == IntPtr.Zero)
+                first = window;
+        }
+
+        return first == IntPtr.Zero ? null : first;
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
@@ -771,9 +805,16 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        MoveAfterEnter(cell, request.Finish);
-        ExcelEditCommit.FocusGrid(window);
-        AfterCommit(window, request);
+        // Back by a click on another cell, or in another workbook: the user stays there.
+        var stays = !IsActive(source);
+        if (!stays)
+            MoveAfterEnter(cell, request.Finish);
+        else
+            _afterPointedCommit = null;
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (!KeyGate.IsOurs(front) || FormulaBarNative.RootOwnerOf(front) == window)
+            ExcelEditCommit.FocusGrid(window);
+        AfterCommit(window, stays ? request with { Finish = FinishKey.None } : request);
         if (undo is not null)
             DirectUndo.Add(undo); // last: any change after it would clear it
         else if (!request.Unchanged)
@@ -873,12 +914,11 @@ internal static partial class FormulaBarCommand
         {
             string before = CellText(cell);
             var format = cell.NumberFormat as string;
-            cell.Formula2 = request.Text;
+            SetText(cell, request.Text);
             return new[] { new CellEdit(book, sheet, request.Source.Address, before, CellText(cell), format) };
         }
 
-        dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
-        dynamic selection = app.ActiveWindow.RangeSelection;
+        dynamic selection = request.Fill ?? throw new InvalidOperationException("the selected cells can't be reached any more.");
         if (request.Finish == FinishKey.CtrlShiftEnter)
         {
             selection.FormulaArray = request.Text;
@@ -897,14 +937,22 @@ internal static partial class FormulaBarCommand
             }
         }
 
-        cell.Formula2 = request.Text;
+        SetText(cell, request.Text);
         // Relative to the active cell, as Ctrl+Enter is; A1 text would be read from the first cell.
         if ((bool)cell.HasFormula)
             selection.Formula2R1C1 = cell.Formula2R1C1;
         else
-            selection.Formula2 = request.Text;
+            SetText(selection, request.Text);
         dynamic ws = cell.Worksheet;
         return edits?.Select(e => e with { After = CellText(ws.Range[e.Address]) }).ToList();
+    }
+
+    private static void SetText(dynamic range, string text)
+    {
+        if (CommitRoute.IsLocal(text))
+            range.Formula2Local = text;
+        else
+            range.Formula2 = text;
     }
 
     /// <summary>How this Excel reads typed text.</summary>

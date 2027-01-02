@@ -312,6 +312,12 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   With another program in front, kept keys wait, however long, for the cell they were typed for. They are
   given up if the user comes back by clicking or to another workbook window. What is typed in the other
   program is never kept.
+  A commit cut short only by another program is finished by writing the cell directly, mostly while the user
+  is still away, without moving the selection if it is elsewhere by then. If Excel answered with a dialog, the
+  overlay stays open. The click that brings the user back never points.
+  The same goes for another workbook of this Excel. Each of a commit's keys is kept from Excel unless the
+  formula's own window is in front and has the keyboard as Excel takes it: a paste and Enter would else go
+  into the other workbook. Ctrl+Enter fills the cells noted as the commit began, never what is selected by then.
   A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
   (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
