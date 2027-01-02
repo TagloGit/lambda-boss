@@ -250,9 +250,9 @@ taste decides, both ways exist behind an option.
   every key arrives once, in order and in the right window, and that no modifier stays down. A new rule
   goes in there first. The one exception: keys still on their way when another program comes in front may
   lose their Shift or Ctrl, and until Excel has refused that commit, come after keys typed on coming back.
-  Known limit: Ctrl pressed within milliseconds of an AltGr letter can be lost. Known fault, skipped in
-  the test until it is fixed: Excel sometimes takes all waiting presses before the releases between them,
-  so a letter typed after Shift came up can get Shift (seen at 5 to 12 ms a key).
+  Known limit: Ctrl pressed within milliseconds of an AltGr letter can be lost.
+  A key kept from Excel isn't swallowed but emptied (`KeyGate.Swallow`): swallowed, Excel's call goes on
+  through all waiting presses, past the releases between them, and letters get a Shift that was let go.
   Caps Lock, Num Lock and Scroll Lock are put back to what they were for the first kept key.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
