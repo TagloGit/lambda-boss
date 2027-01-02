@@ -81,6 +81,7 @@ public sealed class AddIn : IExcelAddIn, IDisposable
         Logger.Info("Lambda Boss add-in loading");
 
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        ShowLambdaPopupCommand.Open();
 
         // Excel is a native host and the add-in ships no .xll.config, so the add-in AppDomain
         // gets .NET Framework 4.0-era quirks and HttpClient offers TLS 1.0 only. GitHub requires
