@@ -48,6 +48,11 @@ internal static class CommitKeys
     public static readonly ushort[] Modifiers =
         { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
 
+    /// <summary>Caps Lock, Num Lock, Scroll Lock: each press turns it over, kept by the gate or not.</summary>
+    public static readonly ushort[] Locks = { 0x14, 0x90, 0x91 };
+
+    public static bool IsLock(ushort vk) => Array.IndexOf(Locks, vk) >= 0;
+
     public static bool IsModifier(ushort vk) =>
         vk is VkShift or VkControl or VkMenu || Array.IndexOf(Modifiers, vk) >= 0;
 
@@ -140,7 +145,7 @@ internal static class CommitKeys
             keys.Add(new KeyStroke(modifiers[i], true));
     }
 
-    private static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
+    public static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
 
     /// <summary>The modifiers the user holds after typing <paramref name="held" />.</summary>
     public static HashSet<ushort> DownAfter(IEnumerable<ushort> down, IEnumerable<KeyStroke> held)
@@ -165,12 +170,24 @@ internal static class CommitKeys
     /// <param name="held">The keys, in order.</param>
     /// <param name="isDown">How Windows has a modifier now.</param>
     /// <param name="released">The modifiers a commit let go while the user held them.</param>
+    /// <param name="turned">The locks that aren't as they were for the first held key: turned over once more first.</param>
     public static List<KeyStroke> PlayBack(IReadOnlyCollection<ushort> down, IReadOnlyList<KeyStroke> held, Func<ushort, bool> isDown,
-        IReadOnlyCollection<ushort> released)
+        IReadOnlyCollection<ushort> released, IReadOnlyCollection<ushort>? turned = null)
     {
+        turned ??= Array.Empty<ushort>();
         var now = new HashSet<ushort>(down);
         var others = new HashSet<ushort>();
         var keys = new List<KeyStroke>();
+        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up)))
+        {
+            if (isDown(l))
+                keys.Add(new KeyStroke(l, true)); // pressed while down it would only repeat
+            if (!turned.Contains(l))
+                continue;
+            keys.Add(new KeyStroke(l, false));
+            keys.Add(new KeyStroke(l, true));
+        }
+
         var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
         foreach (var m in ShiftAndCtrl)
             if (typed ? released.Contains(m) || down.Contains(m) != isDown(m) || held.Any(k => k.Vk == m)
@@ -179,9 +196,21 @@ internal static class CommitKeys
 
         foreach (var k in held)
         {
+            if (IsLock(k.Vk))
+            {
+                // A whole tap at once: left down, the user's next press would only repeat.
+                if (!k.Up)
+                {
+                    keys.Add(k);
+                    keys.Add(new KeyStroke(k.Vk, true));
+                }
+
+                continue;
+            }
+
             if (!IsModifier(k.Vk))
             {
-                if (!k.Up || others.Remove(k.Vk))
+                if (!k.Up || others.Remove(k.Vk) || isDown(k.Vk))
                     keys.Add(k);
                 if (!k.Up)
                     others.Add(k.Vk);

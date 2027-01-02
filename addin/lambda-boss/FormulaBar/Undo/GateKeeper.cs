@@ -58,6 +58,7 @@ internal sealed class GateKeeper
     /// <summary>Keys played back this long ago, and no longer on their way, went somewhere else.</summary>
     private const int LostMs = 2000;
     private const int SwitchLookMs = 20;
+    private const int RefusalsAllowed = 10;
 
     private enum Mode
     {
@@ -90,6 +91,25 @@ internal sealed class GateKeeper
 
     /// <summary>Modifiers we let go for a key typed before the user pressed them: Windows having them up says nothing.</summary>
     private readonly HashSet<ushort> _letGoByUs = new();
+
+    /// <summary>
+    ///     The locks that aren't as they were for the first held key. Every press turns Windows' lock over,
+    ///     kept here or not.
+    /// </summary>
+    private readonly HashSet<ushort> _turned = new();
+
+    /// <summary>
+    ///     Modifiers whose release was kept here when the gate gave up with another program in front: this
+    ///     program still has them as down.
+    /// </summary>
+    private readonly HashSet<ushort> _upsUnheard = new();
+
+    /// <summary>Shift and Ctrl were compared with Windows at the end of this hold.</summary>
+    private bool _evened;
+
+    /// <summary>Times in a row Windows took none of the keys.</summary>
+    private int _refusals;
+
     private volatile Mode _mode = Mode.Open;
     private int _since;
     private int _batchLeft;
@@ -103,6 +123,9 @@ internal sealed class GateKeeper
     /// <summary>Times in a row a play-back found no window in front.</summary>
     private int _frontLooks;
 
+    /// <summary>Times in a row a play-back waited for the release of a kept Alt or Win that is on its way.</summary>
+    private int _upLooks;
+
     /// <summary>When a release began to wait for Alt or Win to come up; null: none is waiting.</summary>
     private int? _switchingSince;
 
@@ -114,8 +137,11 @@ internal sealed class GateKeeper
     /// <summary>Counts the holds: a release meant for one before this mustn't end it.</summary>
     public int HoldNumber { get; private set; }
 
-    /// <summary>Nothing is kept or on its way: a key needs no look. Any thread.</summary>
+    /// <summary>Nothing is kept or on its way. Any thread.</summary>
     public bool IsIdle => _mode == Mode.Open;
+
+    /// <summary>A key needs no look at all. Any thread.</summary>
+    public bool IgnoresKeys => IsIdle && _upsUnheard.Count == 0;
 
     /// <summary>The batch's keys have all reached Excel.</summary>
     public bool BatchDelivered => Volatile.Read(ref _batchLeft) <= 0;
@@ -135,11 +161,27 @@ internal sealed class GateKeeper
         HoldOn();
     }
 
+    /// <summary>The key that began this hold is to be played back too, before all others.</summary>
+    public void PutBack(ushort vk)
+    {
+        if (_mode != Mode.Holding)
+            return;
+        _heldAgain.PutFirst(new KeyStroke(vk, true));
+        _heldAgain.PutFirst(new KeyStroke(vk, false));
+    }
+
     /// <summary>Goes on keeping keys, for as long again.</summary>
     public void HoldOn()
     {
         if (_mode == Mode.Open)
-            _downAtFirst = new HashSet<ushort>(CommitKeys.Modifiers.Where(_world.WasDown));
+        {
+            _turned.Clear();
+            _upsUnheard.RemoveWhere(m => _world.IsDown(m) || !_world.WasDown(m));
+            _downAtFirst = new HashSet<ushort>(CommitKeys.Modifiers.Where(m => _world.WasDown(m) && !_upsUnheard.Contains(m)));
+            _evened = false;
+            _upLooks = 0;
+        }
+
         _since = _world.Now;
         _releaseAsked = false;
         _dropWhy = null;
@@ -191,8 +233,12 @@ internal sealed class GateKeeper
     public bool Takes(KeyStroke key, bool ours)
     {
         if (_mode == Mode.Open)
+        {
+            _upsUnheard.Remove(key.Vk);
             return false;
-        if (_mode == Mode.Holding && !IsPlayBackComing && _world.Now - _since > ForgottenMs
+        }
+
+        if (!ours && _mode == Mode.Holding && !IsPlayBackComing && _world.Now - _since > ForgottenMs
             && _world.Now - _world.ExcelRunsSince > ForgottenMs)
         {
             _world.Log("FormulaBar: keys held for 10 s: letting them go");
@@ -211,8 +257,12 @@ internal sealed class GateKeeper
         if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
         {
             (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
+            if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
+                _turned.Add(key.Vk);
             if (ours)
                 _playBackLeft--; // the last one: the timer plays them back
+            else if (_mode == Mode.PlayingBack && !key.Up && CommitKeys.IsLock(key.Vk))
+                Wait(5); // typed before the play-back was sent, and now the wrong way round for it: play that again
             return true;
         }
 
@@ -276,6 +326,11 @@ internal sealed class GateKeeper
         var up = CommitKeys.Modifiers.Where(m => !user.Contains(m)
                                                  && (_releaseDue.Contains(m) || ((ours || _world.IsDown(m)) && kept.Any(k => k.Vk == m)) || (_playBackLeft > 0 && _world.IsDown(m))))
             .Select(m => new KeyStroke(m, true)).ToList();
+        // Kept presses of a lock count: it ends as the user has it.
+        foreach (var l in CommitKeys.Locks.Where(l => kept.Count(k => k.Vk == l && !k.Up) % 2 == 1 != _turned.Contains(l)))
+            up.AddRange(new[] { new KeyStroke(l, true), new KeyStroke(l, false), new KeyStroke(l, true) });
+        if (!ours)
+            _upsUnheard.UnionWith(kept.Where(k => k.Up && CommitKeys.IsModifier(k.Vk) && !user.Contains(k.Vk)).Select(k => k.Vk));
         _mode = Mode.Open;
         _releaseAsked = false;
         _dropWhy = null;
@@ -286,13 +341,20 @@ internal sealed class GateKeeper
         _released.Clear();
         _releaseDue.Clear();
         _letGoByUs.Clear();
-        if (up.Count > 0)
-            _world.Send(up, playBack: true);
+        SendAll(up);
+    }
+
+    private int SendAll(List<KeyStroke> keys)
+    {
+        var sent = 0;
+        for (var i = 0; i < RefusalsAllowed && sent < keys.Count; i++)
+            sent += Math.Max(0, _world.Send(keys.Skip(sent).ToList(), playBack: true));
+        return sent;
     }
 
     private void Report(string why)
     {
-        var letters = _heldAgain.Concat(_held).Where(k => !k.Up && !CommitKeys.IsModifier(k.Vk)).ToList();
+        var letters = _heldAgain.Concat(_held).Where(k => !k.Up && !CommitKeys.IsModifier(k.Vk) && !CommitKeys.IsLock(k.Vk)).ToList();
         if (letters.Count > 0)
             _world.Dropped(letters, why);
     }
@@ -323,10 +385,26 @@ internal sealed class GateKeeper
         _releaseDue.Clear();
 
         var held = _heldAgain.Concat(_held).ToList();
-        var keys = CommitKeys.PlayBack(_downAtFirst, held, _world.IsDown, _released);
+        var down = CommitKeys.DownAfter(_downAtFirst, held);
+        if (CommitKeys.Switching.Any(m => !_world.IsDown(m) && ((held.Count > 0 && down.Contains(m)) || (_world.IsKeyWaiting && _world.WasDown(m)))) && _upLooks++ < 10)
+        {
+            Wait(5); // played now, AltGr's letter would come without it
+            return;
+        }
+
+        var keys = CommitKeys.PlayBack(_downAtFirst, held, _world.IsDown, _released, _turned);
         // Taken by both threads in turn, Alt's or Win's press can have come after its release.
-        foreach (var m in CommitKeys.Switching.Where(m => !_world.IsDown(m) && _world.WasDown(m) && keys.All(k => k.Vk != m)))
+        foreach (var m in CommitKeys.Switching.Where(m => !_world.IsDown(m) && _world.WasDown(m) && !_downAtFirst.Contains(m)
+                                                          && !keys.Where(k => k.Vk == m).Take(1).Any(k => k.Up)))
             keys.Insert(0, new KeyStroke(m, true));
+        // Shift or Ctrl let go, and the program never heard: once, before the gate opens.
+        if (held.Count == 0 && !_evened && !_world.IsKeyWaiting)
+        {
+            _evened = true;
+            keys.AddRange(CommitKeys.ShiftAndCtrl.Where(m => !_world.IsDown(m) && _world.WasDown(m) && keys.All(k => k.Vk != m))
+                .Select(m => new KeyStroke(m, true)));
+        }
+
         if (keys.Count > 0 && IsSwitching)
         {
             // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
@@ -357,38 +435,68 @@ internal sealed class GateKeeper
             return;
         }
 
-        _downAfter = CommitKeys.DownAfter(_downAtFirst, held);
-        _downAfter.ExceptWith(CommitKeys.Switching.Where(m => !_world.IsDown(m)));
-        _releaseDue.UnionWith(_downAfter.Where(m => !_released.Contains(m) && !_letGoByUs.Contains(m) && !_world.IsDown(m)));
-        foreach (var m in keys.Where(k => CommitKeys.IsModifier(k.Vk)).GroupBy(k => k.Vk))
-            if (!m.Last().Up)
-                _letGoByUs.Remove(m.Key);
-            else if (_world.IsDown(m.Key))
-                _letGoByUs.Add(m.Key);
-        _switchingSince = null;
-        _released.Clear();
-        _heldAgain.Clear();
-        _held.Clear();
-        _releaseAsked = false;
-        _playBackLeft = 0;
         if (keys.Count == 0)
         {
+            Played();
+            _playBackLeft = 0;
             _releaseDue.Clear();
             _letGoByUs.Clear();
             _mode = Mode.Open;
             return;
         }
 
+        // As Windows has it now: what we send changes it.
+        var downAfter = CommitKeys.DownAfter(_downAtFirst, held);
+        downAfter.ExceptWith(CommitKeys.Switching.Where(m => !_world.IsDown(m)));
+        var upNow = CommitKeys.Modifiers.Where(m => !_world.IsDown(m)).ToList();
+
+        var sent = Math.Max(0, _world.Send(keys, playBack: true));
+        if (sent == 0)
+        {
+            // Windows refused (a locked desktop). Shift and Ctrl can change until the next try: nothing is settled yet.
+            if (_refusals++ < RefusalsAllowed)
+                Wait(SwitchLookMs);
+            else
+                GiveUp("Windows took no keys");
+            return;
+        }
+
+        // A part only: the rest at once, before the user changes anything.
+        sent += SendAll(keys.Skip(sent).ToList());
+
+        _downAfter = downAfter;
+        _releaseDue.UnionWith(downAfter.Where(m => !_released.Contains(m) && !_letGoByUs.Contains(m) && upNow.Contains(m)));
+        foreach (var m in keys.Where(k => CommitKeys.IsModifier(k.Vk)).GroupBy(k => k.Vk))
+            if (!m.Last().Up)
+                _letGoByUs.Remove(m.Key);
+            else if (!upNow.Contains(m.Key))
+                _letGoByUs.Add(m.Key);
+        _turned.ExceptWith(held.Where(k => !k.Up).Select(k => k.Vk));
+        Played();
         _mode = Mode.PlayingBack;
         _playedAt = _world.Now;
-        _playBackLeft = keys.Count;
-        if (_world.Send(keys, playBack: true) != keys.Count)
+        _playBackLeft = sent;
+        if (sent < keys.Count)
         {
-            _mode = Mode.Open; // Windows refused (a locked desktop): don't wait for them
-            _playBackLeft = 0;
-            _releaseDue.Clear();
+            foreach (var k in keys.Skip(sent))
+                _heldAgain.Add(k, onFirstThread: false);
+            GiveUp("Windows took a part of the keys");
+            return;
         }
-        else if (keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk)))
+
+        if (keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk)))
             _world.Log($"FormulaBar: {keys.Count(k => !k.Up)} key(s) typed meanwhile played back");
+    }
+
+    /// <summary>What was kept is on its way, or came to nothing.</summary>
+    private void Played()
+    {
+        _switchingSince = null;
+        _released.Clear();
+        _heldAgain.Clear();
+        _held.Clear();
+        _releaseAsked = false;
+        _refusals = 0;
+        _upLooks = 0;
     }
 }

@@ -85,6 +85,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _editingFlag;
     private static volatile bool _openingFlag;
     private static volatile bool _canTakeKeysFlag;
+    private bool _hiddenForExcelEdit;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -390,6 +391,23 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>The edit just begun really has the keyboard, or will when the user is back from another program.</summary>
+    public bool HasKeyboard =>
+        IsEditing && (FormulaBarNative.GetFocus() == new WindowInteropHelper(this).Handle || !KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()));
+
+    /// <summary>An edit that couldn't have the keyboard: as if it had never begun.</summary>
+    public void CancelOpening()
+    {
+        if (!IsEditing)
+            return;
+        var source = Source;
+        var hadKeyboard = HasKeyboard;
+        EndEdit();
+        ShowCell(source, _shownText);
+        if (hadKeyboard && KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
+            FocusExcel();
+    }
 
     /// <summary>Any thread: between <see cref="Opening" /> and <see cref="Opened" />.</summary>
     public static bool OpeningAnyThread => _openingFlag;
@@ -848,7 +866,8 @@ internal sealed class FormulaBarOverlay : Window
     {
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
-        _canTakeKeysFlag = !IsEditing && Source is not null && IsVisible;
+        // Hidden for Excel's own edit it can still open: the key hook sees for itself that the edit is over.
+        _canTakeKeysFlag = !IsEditing && Source is not null && (IsVisible || _hiddenForExcelEdit);
     }
 
     // ------------------------------------------------------------ following the bar
@@ -886,6 +905,8 @@ internal sealed class FormulaBarOverlay : Window
             var rect = bar != IntPtr.Zero && FormulaBarNative.IsWindowVisible(bar) ? FormulaBarNative.RectOf(bar) : null;
             // Excel editing a cell itself (a double-click, a typed constant): show its own edit line.
             var excelEditing = !IsEditing && FormulaBarKeyHook.ExcelEditingAnyThread;
+            var barShown = excelShown && rect is { IsEmpty: false };
+            _hiddenForExcelEdit = excelEditing && barShown;
             if (!excelShown || excelEditing || rect is not { IsEmpty: false } barRect)
             {
                 HideByPoll();

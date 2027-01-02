@@ -487,6 +487,7 @@ internal static class FormulaBarCommand
 
     private static bool OnOverlayKey(OverlayKey key)
     {
+        var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
         if (!CellsSelected())
@@ -494,18 +495,42 @@ internal static class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         FormulaBarOverlay.Opening();
-        KeyGate.ReleaseOnceOpen(release => Post(_ => release()));
+        FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
+        var opening = new Opening();
         Post(o =>
         {
+            if (!opening.Start())
+                return; // too late: Excel has the keys
             try
             {
-                o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true);
+                var opened = o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true) && o.HasKeyboard;
+                if (!opening.Finish(opened))
+                    o.CancelOpening();
             }
-            finally
+            catch
             {
-                FormulaBarOverlay.Opened();
+                if (!opening.Finish(false))
+                    o.CancelOpening();
+                throw;
             }
+        });
+        KeyGate.ReleaseOnce(() => opening.IsSettled, release =>
+        {
+            FormulaBarOverlay.Opened();
+            if (opening.IsOpen)
+            {
+                Post(_ => release());
+                return;
+            }
+
+            // All Excel's then, as if there were no overlay: its grid, the key itself, and the rest.
+            Logger.Info($"FormulaBar: the overlay didn't open for {key}: left to Excel");
+            if (KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
+                ExcelEditCommit.FocusGrid(excelWindow);
+            FormulaBarKeyHook.LeaveNextToExcel = true;
+            KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
+            release();
         });
         return true;
     }

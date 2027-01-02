@@ -34,10 +34,10 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
         _fromFirst++;
     }
 
-    /// <summary>Only what Shift, Ctrl, Alt and Win did stays.</summary>
+    /// <summary>Only what Shift, Ctrl, Alt, Win and the locks did stays.</summary>
     public void RemoveLetters()
     {
-        _keys.RemoveAll(k => !CommitKeys.IsModifier(k.Vk));
+        _keys.RemoveAll(k => !CommitKeys.IsModifier(k.Vk) && !CommitKeys.IsLock(k.Vk));
         _fromFirst = _keys.Count;
     }
 

@@ -67,8 +67,9 @@ public class CommitKeysTests
     public void PlayBack_ShiftComingUpAfterItsPressWasPlayed_StillComesUp()
     {
         // =C6 typed fast: C was in the play-back before, and 6 came out as ^ with Shift left down.
+        // The press isn't played again: nothing was typed between it and the release.
         var held = new[] { Up(Shift), Down(A), Up(A) };
-        Assert.Equal(new[] { Down(Shift), Up(Shift), Down(A), Up(A) }, PlayBack(held, Shift));
+        Assert.Equal(new[] { Up(Shift), Down(A), Up(A) }, PlayBack(held, Shift));
     }
 
     [Fact]
@@ -105,6 +106,16 @@ public class CommitKeysTests
     {
         var held = new[] { Down(Shift), Down(Shift), Down(A), Down(A), Up(A), Up(Shift) };
         Assert.Equal(new[] { Up(Shift), Down(Shift), Down(A), Down(A), Up(A), Up(Shift) }, PlayBack(held));
+    }
+
+    [Fact]
+    public void PlayBack_CapsLockPressedMeanwhile_IsFirstPutBackAsItWas()
+    {
+        const ushort caps = 0x14;
+        var held = new[] { Down(A), Up(A), Down(caps), Up(caps), Down(A), Up(A) };
+        var tap = new[] { Down(caps), Up(caps) };
+        var keys = CommitKeys.PlayBack(Array.Empty<ushort>(), held, _ => false, Array.Empty<ushort>(), new[] { caps });
+        Assert.Equal(tap.Concat(held), keys);
     }
 }
 
@@ -325,5 +336,47 @@ public class SheetEvaluatorTests
         held.Add(new KeyStroke('3', false), onFirstThread: true);
 
         Assert.Equal("1234", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+}
+
+public class OpeningTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheOverlaySaysWhetherItOpened(bool opens)
+    {
+        var opening = new Opening(() => 0);
+        Assert.False(opening.IsSettled);
+        Assert.True(opening.Start());
+        Assert.False(opening.IsSettled);
+        Assert.Equal(opens, opening.Finish(opens));
+        Assert.True(opening.IsSettled);
+        Assert.Equal(opens, opening.IsOpen);
+    }
+
+    [Fact]
+    public void NotBegunInTime_ItMayNotBegin()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        now = Opening.StartMs + 1;
+        Assert.True(opening.IsSettled);
+        Assert.False(opening.Start());
+        Assert.False(opening.IsOpen);
+    }
+
+    [Fact]
+    public void NotDoneInTime_ItHasToUndoWhatItDid()
+    {
+        var now = 0;
+        var opening = new Opening(() => now);
+        Assert.True(opening.Start());
+        now = Opening.StartMs + 1;
+        Assert.False(opening.IsSettled);
+        now = Opening.FinishMs + 1;
+        Assert.True(opening.IsSettled);
+        Assert.False(opening.Finish(true));
+        Assert.False(opening.IsOpen);
     }
 }

@@ -20,12 +20,12 @@ internal static class KeyGate
 {
     private const int WhKeyboard = 2;
 
-    /// <summary>Scan codes of our keys: unused on every keyboard we know of.</summary>
+    /// <summary>Scan codes of our keys: none is assigned to a key (0x64 to 0x6E are F13 to F23).</summary>
     private const ushort BatchScan = 0x6F;
-    private const ushort PlayBackScan = 0x6E;
+    private const ushort PlayBackScan = 0x61;
 
     /// <summary>The right Shift's: the hook only says Shift, and tells the two apart by scan code.</summary>
-    private const ushort PlayBackRightShiftScan = 0x6D;
+    private const ushort PlayBackRightShiftScan = 0x62;
 
     /// <summary>A hold this old was forgotten.</summary>
     public const int ForgottenMs = GateKeeper.ForgottenMs;
@@ -89,6 +89,13 @@ internal static class KeyGate
             Keeper.Hold();
     }
 
+    /// <summary>The key that began this hold is to be played back too, before all others. Any thread.</summary>
+    public static void PutBack(ushort vk)
+    {
+        using (Gate.Enter())
+            Keeper.PutBack(vk);
+    }
+
     /// <summary>Goes on keeping keys, for as long again. Any thread.</summary>
     public static void HoldOn()
     {
@@ -110,7 +117,11 @@ internal static class KeyGate
     /// <param name="onOverlay">Runs what it is given on the overlay's thread. See <see cref="ReleaseWhen" />.</param>
     /// <param name="dropWhy">Give up the letters kept, for this reason, instead of playing them back.</param>
     public static void ReleaseOnceOpen(Action<Action> onOverlay, string? dropWhy = null) =>
-        ReleaseWhen(() => !FormulaBarOverlay.OpeningAnyThread && (!IsKeyWaiting || _looks >= MaxLooks), onOverlay, dropWhy);
+        ReleaseOnce(() => !FormulaBarOverlay.OpeningAnyThread, onOverlay, dropWhy);
+
+    /// <summary>The same, for when <paramref name="ready" /> says so.</summary>
+    public static void ReleaseOnce(Func<bool> ready, Action<Action> onOverlay, string? dropWhy = null) =>
+        ReleaseWhen(() => ready() && (!IsKeyWaiting || _looks >= MaxLooks), onOverlay, dropWhy);
 
     /// <summary>
     ///     Looks from a timer on Excel's thread, whose message only comes when nothing else waits.
@@ -228,8 +239,10 @@ internal static class KeyGate
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
 
-                if (!Keeper.IsIdle)
+                if (!Keeper.IgnoresKeys)
                 {
+                    if (CommitKeys.IsLock((ushort)wParam.ToInt64()) && (lParam.ToInt64() & 0xC0000000L) == 0x40000000L && !IsPlayBackScan(scan))
+                        return new IntPtr(1); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
                         if (Keeper.Takes(key, IsPlayBackScan(scan)))
