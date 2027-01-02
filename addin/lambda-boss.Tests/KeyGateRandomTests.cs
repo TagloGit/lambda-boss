@@ -84,6 +84,20 @@ public class KeyGateRandomTests
         Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "the second one is meant");
     }
 
+    /// <summary>The formula is whole: the next Enter enters it, and nothing is said of keys after an Enter that never came.</summary>
+    [Fact]
+    public void AnEnterThatCameTooLate_IsOnlyPressedAgain()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.LoseKey(new KeyStroke(CommitKeys.VkReturn, false));
+        Assert.Equal((1, false), (world.LostKeys, world.AfterEnter));
+        world.Now += 5000;
+        gate.LookForPause();
+        gate.LookForPause();
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "");
+    }
+
     /// <summary>
     ///     Both threads kept keys, and another workbook came in front since: none is played back. Without that,
     ///     or with one thread's keys only, all are.
