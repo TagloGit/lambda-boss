@@ -96,7 +96,8 @@ internal sealed class FormulaView
         Theme.Attach(view._view, onChanged: view.Restyle);
         box.TextChanged += (_, _) =>
         {
-            if (box.Text.Length <= QuickToColour)
+            // The first is never put off: the window takes its size from it.
+            if (!view._view.IsLoaded || box.Text.Length <= QuickToColour)
                 view.Write();
             else
                 view._soon.Trigger();
