@@ -266,6 +266,33 @@ public class SheetEvaluatorTests
         Assert.Equal(fits, SheetEvaluator.FitsFrom(address, rows, cols));
 
     [Fact]
+    public void QuietWaits_ALockStillWaitsForItsOwner_AndTheContextComesBack()
+    {
+        var gate = new object();
+        using var taken = new ManualResetEventSlim();
+        var released = false;
+        var before = SynchronizationContext.Current;
+        var other = new Thread(() =>
+        {
+            lock (gate)
+            {
+                taken.Set();
+                Thread.Sleep(100);
+                released = true;
+            }
+        });
+        other.Start();
+        taken.Wait();
+
+        using (QuietWaits.Begin())
+            lock (gate)
+                Assert.True(released);
+
+        other.Join();
+        Assert.Same(before, SynchronizationContext.Current);
+    }
+
+    [Fact]
     public void HookLock_KeepsOthersOut_AndLetsItsOwnerInAgain()
     {
         var gate = new HookLock();

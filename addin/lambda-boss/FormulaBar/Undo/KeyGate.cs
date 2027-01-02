@@ -58,6 +58,9 @@ internal static class KeyGate
     private static readonly Timer Again = new(_ => ReleaseIfAsked(), null, Timeout.Infinite, Timeout.Infinite);
     private static bool _releaseAsked;
 
+    /// <summary>Times in a row a play-back found no window in front.</summary>
+    private static int _frontLooks;
+
     /// <summary>When a release began to wait for Alt or Win to come up; null: none is waiting.</summary>
     private static int? _switchingSince;
 
@@ -146,6 +149,10 @@ internal static class KeyGate
     /// <summary>Plays the kept keys back to the window that has the keyboard, and opens the gate. On the thread that gets them.</summary>
     private static void Release(int hold)
     {
+        // Between two windows none is in front for a moment. Waited for out here: the other thread's
+        // hook may want the gate.
+        for (var i = 0; i < 10 && FormulaBarNative.GetForegroundWindow() == IntPtr.Zero; i++)
+            Thread.Sleep(5);
         using (Gate.Enter())
             if (_mode == Mode.Holding && _hold == hold)
                 PlayBackLocked();
@@ -322,6 +329,17 @@ internal static class KeyGate
             return;
         }
 
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (keys.Count > 0 && front == IntPtr.Zero && _frontLooks++ < 10)
+        {
+            _releaseAsked = true;
+            _mode = Mode.Holding;
+            Again.Change(5, Timeout.Infinite);
+            return;
+        }
+
+        _frontLooks = 0;
+
         // A modifier let go while another program had the keyboard. Only then: otherwise its release is
         // on its way, behind other keys, and here would come too soon (=SuM).
         if (_switchingSince is not null)
@@ -345,13 +363,6 @@ internal static class KeyGate
             return;
         }
 
-        var front = FormulaBarNative.GetForegroundWindow();
-        for (var i = 0; i < 10 && front == IntPtr.Zero; i++)
-        {
-            Thread.Sleep(5); // between two windows there is none for a moment
-            front = FormulaBarNative.GetForegroundWindow();
-        }
-
         if (!IsOurs(front))
         {
             Log($"FormulaBar: another program is in front: {keys.Count(k => !k.Up)} key(s) typed meanwhile dropped");
@@ -373,6 +384,7 @@ internal static class KeyGate
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
+        using var quiet = QuietWaits.Begin();
         try
         {
             var scan = ScanOf(lParam);
