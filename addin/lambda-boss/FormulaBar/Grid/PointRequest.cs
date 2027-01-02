@@ -1,3 +1,7 @@
+using System.Runtime.InteropServices;
+
+using Microsoft.Win32.SafeHandles;
+
 namespace LambdaBoss.FormulaBar.OnSheet;
 
 /// <summary>
@@ -8,7 +12,7 @@ internal sealed class PointRequest
 {
     public const int MostWaitMs = 250;
 
-    private readonly ManualResetEventSlim _done = new(false);
+    private readonly ManualResetEvent _done = new(false);
     private volatile bool _cancelled;
     private volatile string? _reference;
 
@@ -41,5 +45,12 @@ internal sealed class PointRequest
         _done.Set();
     }
 
-    public bool Wait() => _done.Wait(MostWaitMs);
+    /// <summary>
+    ///     Waits without handling messages. .NET's own wait on a window thread takes keys in meanwhile:
+    ///     the next ones came in the middle of this one, so ) lost its Shift and Enter was lost.
+    /// </summary>
+    public bool Wait() => WaitForSingleObject(_done.SafeWaitHandle, MostWaitMs) == 0;
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WaitForSingleObject(SafeWaitHandle handle, uint milliseconds);
 }
