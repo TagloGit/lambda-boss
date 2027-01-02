@@ -280,6 +280,7 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
   colour: the editor's own way took over 100 ms a key at 5,000 characters.
 - **The names are read after typing starts:** 60 ms after the editor has the keyboard
   (`EditSettled`), in slices of 8 ms (`Assist/WorkbookNames.cs`), at once if Enter waits for them.
+  Sheets and tables come with them; formulas follow, a block of rows at a time, for 40 ms in all.
   While Excel's thread is busy it can't pass on keys it still holds. This makes a changed key order
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
