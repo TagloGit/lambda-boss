@@ -64,8 +64,8 @@ internal static class CommitKeys
         Empty
     }
 
-    /// <summary>A key code no keyboard or program uses.</summary>
-    public const ushort VkNothing = 0xE8;
+    /// <summary>Alt and Win: while one is down the user may be switching programs, so nothing is sent.</summary>
+    public static readonly ushort[] Switching = { VkLMenu, VkRMenu, VkLWin, VkRWin };
 
     /// <summary>Held keys up, then F2: on its own, so nothing follows until Excel is seen to be editing.</summary>
     public static List<KeyStroke> OpenEdit(IEnumerable<ushort> heldKeys)
@@ -120,16 +120,8 @@ internal static class CommitKeys
         return keys;
     }
 
-    /// <summary>Alt or Win going up alone opens key tips or Start: another key in between prevents it.</summary>
-    private static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys)
-    {
-        var held = heldKeys.ToList();
-        var keys = new List<KeyStroke>();
-        if (held.Any(k => k is VkMenu or VkLMenu or VkRMenu or VkLWin or VkRWin))
-            Press(keys, VkNothing);
-        keys.AddRange(held.Select(k => new KeyStroke(k, true)));
-        return keys;
-    }
+    private static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
+        heldKeys.Select(k => new KeyStroke(k, true)).ToList();
 
     /// <summary>
     ///     The modifiers to let go when held keys are given up: those we pressed (playing keys back)
@@ -137,6 +129,22 @@ internal static class CommitKeys
     /// </summary>
     public static List<ushort> StillDownByUs(IEnumerable<ushort> pressedByUs, IReadOnlyList<KeyStroke> heldFromUser) =>
         pressedByUs.Where(m => heldFromUser.Any(k => k.Vk == m) && heldFromUser.Last(k => k.Vk == m).Up).ToList();
+
+    /// <summary>
+    ///     The modifiers whose last held stroke is an up. Windows knows they are up, but the program
+    ///     never saw it: to Excel, F2 would be Ctrl+F2. They are let go once more.
+    /// </summary>
+    public static List<ushort> UpsHeldBack(IEnumerable<KeyStroke> held) =>
+        held.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk).Where(g => g.Last().Up).Select(g => g.Key).ToList();
+
+    /// <summary>
+    ///     The modifiers these keys would leave down though the user has let them go: that happened
+    ///     while another program had the keyboard.
+    /// </summary>
+    public static List<ushort> LeftDown(IReadOnlyList<KeyStroke> keys, IEnumerable<ushort> released, Func<ushort, bool> isDown) =>
+        keys.Where(k => IsModifier(k.Vk)).GroupBy(k => k.Vk)
+            .Where(g => !g.Last().Up && !released.Contains(g.Key) && !isDown(g.Key))
+            .Select(g => g.Key).ToList();
 
     private static void Press(List<KeyStroke> keys, ushort vk, params ushort[] modifiers)
     {

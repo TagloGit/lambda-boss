@@ -25,6 +25,11 @@ internal sealed class ClipboardKeeper
     private static readonly uint History = RegisterClipboardFormat("CanIncludeInClipboardHistory");
     private static readonly uint Cloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
 
+    // Not memory: bitmaps, metafiles, palettes, owner-drawn. And OLE's own, which point at a live object.
+    private static readonly uint[] Handles = { 2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E };
+    private static readonly uint OleObject = RegisterClipboardFormat("DataObject");
+    private static readonly uint OlePrivate = RegisterClipboardFormat("Ole Private Data");
+
     private static readonly uint[] OwnCells = { CfUnicodeText };
 
     private static readonly uint[] All =
@@ -189,9 +194,9 @@ internal sealed class ClipboardKeeper
         // Cells copied in this Excel: each format is made only now, which takes long for a big range.
         // An edit in Excel's own bar empties the clipboard then; the text is kept all the same.
         GetWindowThreadProcessId(GetClipboardOwner(), out var owner);
-        var ownCells = owner == (uint)System.Diagnostics.Process.GetCurrentProcess().Id
-                       && IsClipboardFormatAvailable(CfUnicodeText);
-        foreach (var format in ownCells ? OwnCells : All)
+        var own = owner == (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+        // A chart or shape copied here has no text. Excel's own edit leaves it, still pasted as a chart.
+        foreach (var format in !own ? All : IsClipboardFormatAvailable(CfUnicodeText) ? OwnCells : OwnObject())
         {
             if (!IsClipboardFormatAvailable(format))
                 continue;
@@ -222,6 +227,16 @@ internal sealed class ClipboardKeeper
                 GlobalUnlock(handle);
             }
         }
+    }
+
+    /// <summary>Every format that is plain memory, in its order: Excel takes the first it likes.</summary>
+    private static uint[] OwnObject()
+    {
+        var formats = new List<uint>();
+        for (var f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
+            if (Array.IndexOf(Handles, f) < 0 && f != OleObject && f != OlePrivate)
+                formats.Add(f);
+        return formats.ToArray();
     }
 
     private static void MarkPrivate()
@@ -275,6 +290,9 @@ internal sealed class ClipboardKeeper
 
     [DllImport("user32.dll")]
     private static extern bool IsClipboardFormatAvailable(uint format);
+
+    [DllImport("user32.dll")]
+    private static extern uint EnumClipboardFormats(uint format);
 
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();

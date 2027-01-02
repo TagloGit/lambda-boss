@@ -107,9 +107,12 @@ internal static class ExcelEditCommit
         return true;
     }
 
-    /// <summary>Enter itself is usually still down: let go, so Excel sees a fresh press.</summary>
+    /// <summary>
+    ///     What to let go first. Enter itself is usually still down: let go, so Excel sees a fresh press.
+    /// </summary>
     private static List<ushort> Down(IEnumerable<ushort> modifiers) =>
-        modifiers.Concat(new[] { CommitKeys.VkReturn, CommitKeys.VkTab }.Where(KeyGate.IsDown)).ToList();
+        modifiers.Concat(KeyGate.UpsHeldBack())
+            .Concat(new[] { CommitKeys.VkReturn, CommitKeys.VkTab }.Where(KeyGate.IsDown)).Distinct().ToList();
 
     /// <summary>Gives the sheet of <paramref name="excelWindow" /> the keyboard. Excel's thread.</summary>
     public static bool FocusGrid(IntPtr excelWindow)
@@ -120,7 +123,9 @@ internal static class ExcelEditCommit
             : FormulaBarNative.FindWindowEx(desk, IntPtr.Zero, FormulaBarNative.SheetGridClass, null);
         if (grid == IntPtr.Zero)
             return false;
-        if (FormulaBarNative.GetForegroundWindow() != excelWindow)
+        // Never over another program; the focus below is then what the user comes back to.
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front != excelWindow && KeyGate.IsOurs(front))
             FormulaBarNative.SetForegroundWindow(excelWindow);
         if (FormulaBarNative.GetFocus() != grid)
             SetFocus(grid);
@@ -165,7 +170,8 @@ internal static class ExcelEditCommit
         var front = FormulaBarNative.GetForegroundWindow();
         if (front == IntPtr.Zero)
             return; // between two windows
-        if (!KeyGate.IsOurs(front))
+        var ours = KeyGate.IsOurs(front);
+        if (!ours)
         {
             if (!_away)
             {
@@ -177,11 +183,12 @@ internal static class ExcelEditCommit
             if (_opening || KeyGate.BatchDelivered)
                 _clipboard?.Restore(); // Excel has pasted already, or won't
         }
-        else
-        {
-            _ticks++;
-        }
 
+        if (KeyGate.IsSwitching)
+            return; // wait for Alt or Win to come up, and see who is in front then
+
+        if (ours)
+            _ticks++;
         if (_ticks > MaxTicks)
         {
             Logger.Info("FormulaBar: Excel didn't finish the edit in time");
@@ -226,6 +233,7 @@ internal static class ExcelEditCommit
             {
                 _opening = false;
                 _notDelivered = 0;
+                KeyGate.Hold(); // after a long wait for Alt it may have opened
                 var modifiers = KeyGate.HeldModifiers();
                 if (!KeyGate.SendBatch(CommitKeys.Fill(Down(modifiers), _content, job.Finish), modifiers, job.ExcelWindow))
                 {
