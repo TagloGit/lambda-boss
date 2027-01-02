@@ -214,8 +214,9 @@ taste decides, both ways exist behind an option.
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
   They are played back only once the window giving the keyboard away has taken every key still waiting
-  for it, and a key it takes late goes before the others'. If Alt or Win seems down for 10 s, its
-  release was lost: what was kept is dropped and the keyboard is the user's again.
+  for it, a key it takes late goes before the others', and they bring their own Shift and Ctrl. If Alt
+  or Win seems down for 10 s, its release was lost: what was kept is dropped, the commit ends as
+  refused and the keyboard is the user's again.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown

@@ -45,6 +45,9 @@ internal static class KeyGate
 
     /// <summary>Modifiers down because we pressed them, and not seen going up since.</summary>
     private static readonly HashSet<ushort> PressedByUs = new();
+
+    /// <summary>The modifiers down for the first held key, as far as typing goes.</summary>
+    private static readonly HashSet<ushort> DownAtFirst = new();
     private static volatile Mode _mode = Mode.Open;
     private static int _since;
     private static int _batchLeft;
@@ -120,6 +123,12 @@ internal static class KeyGate
     {
         lock (Gate)
         {
+            if (_mode != Mode.Holding)
+            {
+                DownAtFirst.Clear();
+                DownAtFirst.UnionWith(CommitKeys.Modifiers.Where(m => FormulaBarNative.GetKeyState(m) < 0));
+            }
+
             _since = Environment.TickCount;
             _releaseAsked = false;
             _switchingSince = null;
@@ -275,7 +284,8 @@ internal static class KeyGate
 
     private static void PlayBackLocked()
     {
-        var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
+        var down = new HashSet<ushort>(DownAtFirst);
+        var keys = CommitKeys.PlayBack(down, HeldAgain.Concat(Held).ToList(), IsDown, Released);
         if (keys.Count > 0 && IsSwitching)
         {
             // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
@@ -298,7 +308,14 @@ internal static class KeyGate
         // A modifier let go while another program had the keyboard. Only then: otherwise its release is
         // on its way, behind other keys, and here would come too soon (=SuM).
         if (_switchingSince is not null)
-            keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
+            foreach (var m in CommitKeys.LeftDown(keys, Released, IsDown))
+            {
+                keys.Add(new KeyStroke(m, true));
+                down.Remove(m);
+            }
+
+        DownAtFirst.Clear();
+        DownAtFirst.UnionWith(down);
         _switchingSince = null;
         Released.Clear();
         HeldAgain.Clear();
