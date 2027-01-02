@@ -367,7 +367,13 @@ internal static partial class FormulaBarCommand
             {
                 EndDrag();
                 _keptDown = null;
-                _isComingBack = KeyGate.IsJustBack && FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread;
+                var origin = FormulaBarOverlay.EditingAnyThread && !FormulaBarOverlay.CommittingAnyThread ? KeyGate.OriginOfClick() : ClickOrigin.Ordinary;
+                _isComingBack = origin != ClickOrigin.Ordinary;
+                if (origin == ClickOrigin.Unknown)
+                {
+                    Logger.Info("FormulaBar/mouse: a click from about when another program was in front: not used");
+                    KeyGate.LoseClick(); // perhaps meant for the formula: what is typed after it can't go in without
+                }
             }
 
             if (_isComingBack && phase != PointerPhase.RightDown)
@@ -424,7 +430,10 @@ internal static partial class FormulaBarCommand
         {
             EndDrag();
             Logger.Error("FormulaBar/pointer", ex);
-            return false;
+            if (phase is not (PointerPhase.Down or PointerPhase.DoubleDown) || !FormulaBarOverlay.EditingAnyThread)
+                return false;
+            KeyGate.LoseClick();
+            return true; // Excel would move the selection
         }
     }
 
@@ -439,7 +448,7 @@ internal static partial class FormulaBarCommand
         {
             window = WindowOf(grid);
             if (window is null)
-                return false;
+                return true; // looked at again in its turn, and lost openly if it's still not found
             if (!IsActive(window))
                 return true; // no cell is found in a window that isn't active
             sheet = (object)((dynamic)window).ActiveSheet;

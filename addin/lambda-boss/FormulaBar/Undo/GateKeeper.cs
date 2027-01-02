@@ -9,6 +9,19 @@ internal enum FrontWindow
     Other
 }
 
+/// <summary>A click taken while another program is or was in front: what it was for.</summary>
+internal enum ClickOrigin
+{
+    /// <summary>Made with the workbook in front.</summary>
+    Ordinary,
+
+    /// <summary>It brought the user back from the other program, and that is all it does.</summary>
+    BringsBack,
+
+    /// <summary>Excel was busy, and takes it too late to tell.</summary>
+    Unknown
+}
+
 /// <summary>What the key gate needs to know of Windows, and can ask of it.</summary>
 internal interface IKeyWorld
 {
@@ -98,6 +111,9 @@ internal sealed class GateKeeper
     /// <summary>Typed on after lost keys.</summary>
     public const string TypedOn = "typed on after lost keys";
     private const string ClickFailed = "after a click that couldn't be done";
+
+    /// <summary>Why a click isn't used: see <see cref="LoseClick" />.</summary>
+    public const string ClickLate = "after a click that came to nothing";
     private const string LeftWindow = "another window came in front";
     private const int AwayLookMs = 50;
 
@@ -409,6 +425,31 @@ internal sealed class GateKeeper
         _clicks.Add(new KeptTurn(turn, window, isFirst ? _world.Window : window));
         if (open)
             PlayBack();
+    }
+
+    /// <summary>A click of an open entry comes to nothing: lost like a key, and the kept ones with it.</summary>
+    public void LoseClick()
+    {
+        if (_isDropping)
+        {
+            _world.Dropped(new[] { CommitKeys.Click }, TypedOn);
+            Lose(1, TypedOn);
+            return;
+        }
+
+        _held.Add(CommitKeys.Click, onFirstThread: false);
+        Lose(0, ClickLate);
+    }
+
+    /// <summary>Was the click now taken made before the user left for another program, by coming back, or after that?</summary>
+    /// <param name="left">When another program was last seen to come in front; null: never.</param>
+    /// <param name="back">When ours was again; null: not yet.</param>
+    /// <param name="freeAt">When Excel's thread last had no click waiting: this one was made after that.</param>
+    public static ClickOrigin OriginOf(int? left, int? back, int freeAt, int now)
+    {
+        if (left is not { } away || (back is { } since && freeAt - since > 0))
+            return ClickOrigin.Ordinary;
+        return freeAt - away > 0 && (back is null || now - back < 200) ? ClickOrigin.BringsBack : ClickOrigin.Unknown;
     }
 
     public void EndTurn(int turn, bool done)

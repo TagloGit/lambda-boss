@@ -569,11 +569,24 @@ internal static class KeyGate
     private static volatile int _excelFree;
     private static volatile int _overlayFree;
     private static volatile bool _beeped;
-    private static volatile bool _isAway;
-    private static volatile int _backAt;
+    private static readonly object AwayLock = new();
+    private static int? _leftAt;
+    private static int? _backAt;
 
-    /// <summary>Another program was in front until just now. Any thread.</summary>
-    public static bool IsJustBack => _isAway || Environment.TickCount - _backAt < 2 * FreeMs;
+    /// <summary>See <see cref="GateKeeper.OriginOf" />: of the click Excel's thread takes now.</summary>
+    public static ClickOrigin OriginOfClick()
+    {
+        NoteFront();
+        lock (AwayLock)
+            return GateKeeper.OriginOf(_leftAt, _backAt, _excelFree, Environment.TickCount);
+    }
+
+    /// <inheritdoc cref="GateKeeper.LoseClick" />
+    public static void LoseClick()
+    {
+        using (Gate.Enter())
+            Keeper.LoseClick();
+    }
 
     private static void NoteFront()
     {
@@ -581,9 +594,14 @@ internal static class KeyGate
         if (front == IntPtr.Zero)
             return;
         var ours = IsOurs(front);
-        if (ours && _isAway)
-            _backAt = Environment.TickCount;
-        _isAway = !ours;
+        lock (AwayLock)
+        {
+            var isAway = _leftAt is not null && _backAt is null;
+            if (ours && isAway)
+                _backAt = Environment.TickCount;
+            else if (!ours && !isAway)
+                (_leftAt, _backAt) = (Environment.TickCount, null);
+        }
     }
 
     private static readonly object WindowLock = new();
