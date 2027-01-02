@@ -47,7 +47,7 @@ internal sealed class ThemeValues
         _resources[CodeFont] = new FontFamily(o.CodeFont + ", Consolas");
         _resources[SizeEditor] = 11 * 96.0 / 72.0 * t;
         _resources[ColumnTick] = new GridLength(28);
-        _resources[ColumnAddress] = new GridLength(70 * t);
+        _resources[ColumnAddress] = new GridLength((o.Look.IsClassic ? 70 : o.Look.Layout == LookLayout.Side ? 98 : 84) * t);
         _resources[ColumnRole] = new GridLength(60 * t);
         _resources[ColumnName] = new GridLength(160 * t);
         _resources[ColumnCommand] = new GridLength(190 * t);

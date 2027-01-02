@@ -27,7 +27,7 @@ internal sealed record Look(
     public LookPlace OwnPlace => Layout switch
     {
         LookLayout.Minimal => LookPlace.Top,
-        LookLayout.Side => LookPlace.Right,
+        LookLayout.Side => LookPlace.Side,
         _ => LookPlace.Centre
     };
 }

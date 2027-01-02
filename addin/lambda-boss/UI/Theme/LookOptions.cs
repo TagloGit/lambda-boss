@@ -35,6 +35,9 @@ internal enum LookPlace
     /// <summary>Down the right-hand side of the sheet.</summary>
     Right,
 
+    /// <summary>Down the right-hand side, or the left when the active cell would be covered.</summary>
+    Side,
+
     /// <summary>Where it was last dragged to, measured from Excel's corner.</summary>
     Left
 }
@@ -70,6 +73,7 @@ internal sealed record LookOptions(
     public static readonly IReadOnlyList<(string Id, string Label)> Places = new[]
     {
         ("own", "The look's own place"), ("centre", "Centre of Excel"), ("cell", "Beside the active cell"),
+        ("side", "The side away from the active cell"),
         ("right", "Right-hand side of the sheet"), ("left", "Where I last left it")
     };
 
@@ -96,6 +100,7 @@ internal sealed record LookOptions(
         {
             "centre" => LookPlace.Centre,
             "cell" => LookPlace.Cell,
+            "side" => LookPlace.Side,
             "right" => LookPlace.Right,
             "left" => LookPlace.Left,
             _ => null

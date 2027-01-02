@@ -332,7 +332,12 @@ public partial class LetToLambdaWindow
     private void UpdateAbsolutizeWarningVisibility()
     {
         var anyAbsolutized = _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
+        var was = OptionalWarningText.Visibility;
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
+        if (!anyAbsolutized || was == Visibility.Visible || !IsVisible)
+            return;
+        OptionalWarningText.Measure(new Size(Math.Max(100, Root.ActualWidth), double.PositiveInfinity));
+        LookFrame.MakeRoom(this, OptionalWarningText.DesiredSize.Height);
     }
 
     /// <summary>

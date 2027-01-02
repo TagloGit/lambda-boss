@@ -240,6 +240,31 @@ internal sealed class LookFrame
 
         _window.SizeToContent = SizeToContent.Manual;
         _window.Height = height;
+        KeepOnScreen();
+    }
+
+    /// <summary>Makes room for a line that has appeared, rather than take it from the list above.</summary>
+    public static void MakeRoom(Window window, double by)
+    {
+        if (!Options.On || Options.Look.IsClassic || !window.IsVisible || window.SizeToContent != SizeToContent.Manual)
+            return;
+        window.Height = Math.Min(window.MaxHeight, window.ActualHeight + by);
+        if (Frames.TryGetValue(new WindowInteropHelper(window).Handle, out var frame))
+            frame.KeepOnScreen();
+    }
+
+    /// <summary>Moves it up if its new height runs off the bottom of the screen or over the taskbar.</summary>
+    private void KeepOnScreen()
+    {
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var me))
+            return;
+        var info = NativeMethods.Monitorinfo.Create();
+        NativeMethods.GetMonitorInfo(NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest), ref info);
+        if (me.Bottom <= info.rcWork.Bottom)
+            return;
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, me.Left, Math.Max(info.rcWork.Top, info.rcWork.Bottom - me.Height), 0, 0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
     }
 
     private void Drag(object sender, MouseButtonEventArgs e)
@@ -394,10 +419,11 @@ internal sealed class LookFrame
             _window.MaxHeight = work.Height / scale * 0.92;
             if (_window.Width > work.Width / scale)
                 _window.Width = work.Width / scale;
-            if (place == LookPlace.Right && Layout == LookLayout.Side && Remembered == null)
+            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null)
             {
+                // As tall as the sheet, and taller where a small screen or big text leaves that too little.
                 _window.SizeToContent = SizeToContent.Manual;
-                _window.Height = Math.Max(420, sheet.Height / scale);
+                _window.Height = Math.Max(Math.Min(_window.MaxHeight, 620 * Options.TextScale), sheet.Height / scale);
             }
         }
         finally
@@ -438,9 +464,12 @@ internal sealed class LookFrame
                 left = excel.Left + (excel.Width - me.Width) / 2;
                 top = excel.Top + excel.Height / 8;
                 break;
-            case LookPlace.Right:
+            case LookPlace.Right or LookPlace.Side:
                 left = sheet.Right - me.Width - (int)(20 * scale);
                 top = sheet.Top;
+                if (place == LookPlace.Side && ActiveCell is { } active && active.Right > left
+                    && active.Left > sheet.Left + me.Width + 8)
+                    left = sheet.Left;
                 break;
             case LookPlace.Left when Remembered is { } r:
                 left = excel.Left + (int)r[2];

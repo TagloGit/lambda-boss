@@ -148,7 +148,7 @@ internal sealed class DialogLayout
 
         switch (layout)
         {
-            case LookLayout.Form:
+            case LookLayout.Form or LookLayout.Side:
                 Form(root);
                 break;
             case LookLayout.Panes when _parts.Result != null:
