@@ -292,6 +292,34 @@ public class FormulaBarGeometryTests
         Assert.Equal(new PixelRect(expectedLeft, expectedTop, 500, 300), at);
     }
 
+    // The line is at 100 to 120 on a screen of 1000, the gap is 2, and the message, when there is one, 20 high.
+    [Theory]
+    [InlineData(20, 0, 0, 122, null)] // no message: right under the line
+    [InlineData(20, 100, 0, 122, 144)]
+    [InlineData(20, 0, 120, 142, null)] // one line: the tip would cover it
+    [InlineData(0, 100, 120, null, 142)] // the list alone too
+    [InlineData(20, 100, 120, 142, 164)]
+    [InlineData(20, 100, 180, 122, 202)] // several lines: the tip is clear of it, only the list goes under it
+    [InlineData(20, 30, 180, 122, 144)] // both are clear
+    public void The_tip_and_the_list_dont_cover_the_message(int tip, int list, int message, int? expectedTip, int? expectedList)
+    {
+        var at = OverlayGeometry.ByLine(100, 120, tip, list, 2, message == 0 ? null : new PixelRect(0, message, 800, 20), new PixelRect(0, 0, 1600, 1000));
+        Assert.NotNull(at);
+        if (expectedTip is { } t)
+            Assert.Equal(t, at.Value.Tip);
+        if (expectedList is { } l)
+            Assert.Equal(l, at.Value.List);
+    }
+
+    [Fact]
+    public void Near_the_bottom_they_go_above_the_line_or_stay_closed_beside_a_message()
+    {
+        var message = new PixelRect(0, 920, 800, 20);
+        Assert.Equal((878, 776), OverlayGeometry.ByLine(900, 920, 20, 100, 2, message, new PixelRect(0, 0, 1600, 1000)));
+        Assert.Null(OverlayGeometry.ByLine(900, 920, 20, 100, 2, message, new PixelRect(0, 800, 1600, 200)));
+        Assert.NotNull(OverlayGeometry.ByLine(900, 920, 20, 100, 2, null, new PixelRect(0, 800, 1600, 200)));
+    }
+
     [Theory]
     [InlineData(-200, -500)] // near its right edge, where the main screen begins
     [InlineData(100, -500)] // across both, the word on the main screen

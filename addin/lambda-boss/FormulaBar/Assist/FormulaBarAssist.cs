@@ -128,6 +128,11 @@ internal sealed class FormulaBarAssist
         }
 
         overlay.DpiChanged += (_, _) => RemakePanels();
+        overlay.MessageMoved += () =>
+        {
+            if (!_passPending && _overlay.IsEditing)
+                PlacePopups();
+        };
         _list.Panel.ScreensChanged += RemakePanels;
 
         _openTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = OpenDelay };
@@ -466,7 +471,9 @@ internal sealed class FormulaBarAssist
         var list = _spot is not null;
         if (!tip && !list)
             return;
-        _surface.Place(tip ? _tip.Panel : null, _tipCall?.NameStart ?? 0, list ? _list.Panel : null, _spot?.Start ?? 0);
+        // No room beside the message: closed until the next key. A list that isn't seen mustn't take keys either.
+        if (!_surface.Place(tip ? _tip.Panel : null, _tipCall?.NameStart ?? 0, list ? _list.Panel : null, _spot?.Start ?? 0, _overlay.MessageRect))
+            HidePopups();
     }
 
     // ------------------------------------------------------------ grey names and red markers (#3, #12)
