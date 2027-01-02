@@ -266,6 +266,24 @@ public class SheetEvaluatorTests
         Assert.Equal(fits, SheetEvaluator.FitsFrom(address, rows, cols));
 
     [Fact]
+    public void HookLock_KeepsOthersOut_AndLetsItsOwnerInAgain()
+    {
+        var gate = new HookLock();
+        var count = 0;
+        var threads = Enumerable.Range(0, 4).Select(_ => new Thread(() =>
+        {
+            for (var n = 0; n < 20000; n++)
+                using (gate.Enter())
+                using (gate.Enter())
+                    count++;
+        })).ToList();
+        threads.ForEach(t => t.Start());
+        threads.ForEach(t => t.Join());
+
+        Assert.Equal(80000, count);
+    }
+
+    [Fact]
     public void HeldKeys_KeyTheBusyThreadTakesLate_GoesBeforeTheOtherThreads()
     {
         var held = new HeldKeys();
