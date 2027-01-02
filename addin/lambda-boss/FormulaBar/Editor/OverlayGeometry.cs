@@ -82,15 +82,17 @@ internal static class OverlayGeometry
     /// </summary>
     public static (int X, int Y)? Waiting(PixelRect screen, IEnumerable<PixelRect> screens, int width, int height)
     {
-        // Half a side at most: with its corner against a taller screen beside it, that one would be as near.
+        // In the middle of the side: at its end, a taller screen beside this one would be as near.
         width = Math.Min(width, screen.Width / 2);
         height = Math.Min(height, screen.Height / 2);
+        var x = screen.Left + (screen.Width - width) / 2;
+        var y = screen.Top + (screen.Height - height) / 2;
         var sides = new[]
         {
-            new PixelRect(screen.Left, screen.Bottom + 1, width, height),
-            new PixelRect(screen.Left, screen.Top - 1 - height, width, height),
-            new PixelRect(screen.Left - 1 - width, screen.Top, width, height),
-            new PixelRect(screen.Right + 1, screen.Top, width, height)
+            new PixelRect(x, screen.Bottom + 1, width, height),
+            new PixelRect(x, screen.Top - 1 - height, width, height),
+            new PixelRect(screen.Left - 1 - width, y, width, height),
+            new PixelRect(screen.Right + 1, y, width, height)
         };
         foreach (var side in sides)
             if (!screens.Any(s => s.Left < side.Right && side.Left < s.Right && s.Top < side.Bottom && side.Top < s.Bottom))
