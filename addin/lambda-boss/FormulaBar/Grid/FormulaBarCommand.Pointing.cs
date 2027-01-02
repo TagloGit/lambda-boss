@@ -335,7 +335,9 @@ internal static partial class FormulaBarCommand
             if (cell is null || then is null)
                 return;
             then(cell);
-            ExcelEditCommit.FocusGrid(new IntPtr((int)((dynamic)_app!).Hwnd));
+            var window = new IntPtr((int)((dynamic)_app!).Hwnd);
+            ExcelEditCommit.FocusGrid(window);
+            KeyGate.LeadTo(window);
         }
         catch (Exception ex)
         {
@@ -392,7 +394,7 @@ internal static partial class FormulaBarCommand
             var click = new KeptClick(phase, x, y, grid, IsKeyDown(0x10), IsKeyDown(0x11));
             if (phase != PointerPhase.RightDown)
                 _keptDown = click;
-            KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread);
+            KeyGate.KeepClick(turn => PlayClick(click, turn), FormulaBarOverlay.CommittingAnyThread, FormulaBarNative.TopLevelOf(grid));
             var number = ++_clicksKept;
             _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => _caughtUp = number));
             return true;
@@ -453,6 +455,7 @@ internal static partial class FormulaBarCommand
     private static void BackToSource(SourceCell source)
     {
         BringToFront(_editWindow);
+        KeyGate.LeadTo(_editWindow);
         SelectOn(source.Workbook, source.Sheet, source.Address);
     }
 
