@@ -12,7 +12,8 @@ namespace LambdaBoss.FormulaBar.Evaluation;
 /// <summary>
 ///     Evaluates a formula by writing it into A1 of a very hidden sheet in the user's workbook and
 ///     reading the value (or spill) back (spec 0023, probe P2). The sheet shares the workbook's
-///     names, tables and calculation version, so the formula means what it would in the cell.
+///     names, tables and calculation version, so the formula means what it would in the cell, except
+///     what <see cref="HiddenSheetCheck" /> turns down first.
 ///     COM: call on Excel's main thread in a macro context (<c>ExcelAsyncUtil.QueueAsMacro</c>).
 ///     Every write clears Excel's undo stack.
 /// </summary>
