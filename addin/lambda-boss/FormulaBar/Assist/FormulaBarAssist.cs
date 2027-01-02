@@ -177,15 +177,14 @@ internal sealed class FormulaBarAssist
         _editor.TextArea.LostKeyboardFocus += (_, _) => HidePopups();
         _editor.TextArea.GotKeyboardFocus += (_, _) => SchedulePass();
 
-        Action optionsChanged = () => _dispatcher.BeginInvoke(new Action(() =>
+        // An option or the look: the hints are drawn again, and the list and the tip placed again at their new size.
+        overlay.OptionsApplied += (_, _) =>
         {
             view.Redraw();
             SchedulePass();
-        }));
-        FormulaBarOptions.Changed += optionsChanged;
+        };
         overlay.Closed += (_, _) =>
         {
-            FormulaBarOptions.Changed -= optionsChanged;
             _list.Panel.Destroy();
             _tip.Panel.Destroy();
         };

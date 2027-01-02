@@ -8,10 +8,12 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Folding;
 
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Undo;
+using LambdaBoss.UI.Theming;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -64,6 +66,8 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     private static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(60);
 
+    private const int WmSettingChange = 0x1A;
+
     private readonly DispatcherTimer _settle;
     private readonly DispatcherTimer _poll;
     private readonly FormulaColorizer _colorizer = new();
@@ -109,17 +113,16 @@ internal sealed class FormulaBarOverlay : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = false;
-        Background = FormulaBarTheme.Background;
+        // First, so that nothing is drawn in one look and then in another.
+        FormulaBarTheme.Use(BarLook.For(Theme.Options, FormulaBarOptions.Is(FormulaBarOptions.Look, "lambda-boss")));
+        this.Paint(BackgroundProperty, nameof(FormulaBarTheme.Background)).Paint(ForegroundProperty, nameof(FormulaBarTheme.WindowText));
+        FormulaBarTheme.Attach(this);
         SizeToContent = SizeToContent.Manual;
         Width = 600;
         Height = 24;
 
         Editor = new TextEditor
         {
-            FontFamily = FormulaBarTheme.Font,
-            Foreground = FormulaBarTheme.Foreground,
-            Background = FormulaBarTheme.Background,
-            LineNumbersForeground = FormulaBarTheme.LineNumbers,
             IsReadOnly = true,
             Padding = new Thickness(2, 1, 2, 1),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -129,8 +132,8 @@ internal sealed class FormulaBarOverlay : Window
         Editor.Options.EnableEmailHyperlinks = false;
         Editor.Options.ConvertTabsToSpaces = true;
         Editor.Options.IndentationSize = 2;
-        Editor.TextArea.TextView.CurrentLineBackground = FormulaBarTheme.CurrentLine;
         Editor.TextArea.TextView.CurrentLineBorder = null;
+        DressEditor();
         Editor.TextArea.TextView.LineTransformers.Add(_colorizer);
         LongLineText.Attach(Editor, _colorizer);
         Editor.TextArea.TextView.BackgroundRenderers.Add(_brackets);
@@ -178,16 +181,15 @@ internal sealed class FormulaBarOverlay : Window
         {
             Content = "⇲",
             FontFamily = new FontFamily("Segoe UI Symbol"),
-            FontSize = 11,
             Width = 18,
             Padding = new Thickness(0),
             Focusable = false,
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
-            Foreground = FormulaBarTheme.ButtonForeground,
             VerticalAlignment = VerticalAlignment.Top,
             ToolTip = "Float or dock the formula editor (Ctrl+Shift+D)"
         };
+        DressButton(_floatButton);
         _floatButton.Click += (_, _) => ToggleFloating();
         AutomationProperties.SetName(_floatButton, "Float or dock");
         AutomationProperties.SetAutomationId(_floatButton, "FloatButton");
@@ -196,29 +198,28 @@ internal sealed class FormulaBarOverlay : Window
         {
             Content = "\u2699",
             FontFamily = new FontFamily("Segoe UI Symbol"),
-            FontSize = 11,
             Width = 18,
             Padding = new Thickness(0),
             Focusable = false,
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
-            Foreground = FormulaBarTheme.ButtonForeground,
             VerticalAlignment = VerticalAlignment.Top,
             ToolTip = "Formula bar options (Ctrl+,)"
         };
+        DressButton(optionsButton);
         optionsButton.Click += (_, _) => OpenOptions();
         AutomationProperties.SetName(optionsButton, "Options");
         AutomationProperties.SetAutomationId(optionsButton, "OptionsButton");
 
         _status = new TextBlock
         {
-            Background = FormulaBarTheme.StatusBackground,
-            Foreground = FormulaBarTheme.StatusForeground,
             Padding = new Thickness(6, 2, 6, 2),
             TextWrapping = TextWrapping.Wrap,
-            FontSize = 11,
             Visibility = Visibility.Collapsed
         };
+        _status.Paint(TextBlock.BackgroundProperty, nameof(FormulaBarTheme.StatusBackground))
+            .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.StatusForeground))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize));
 
         ExtrasPanel = new StackPanel();
         SidePanel = new DockPanel { LastChildFill = false };
@@ -239,9 +240,8 @@ internal sealed class FormulaBarOverlay : Window
         _frame = new Border
         {
             BorderThickness = new Thickness(1),
-            BorderBrush = FormulaBarTheme.ReadOnlyBorder,
             Child = dock
-        };
+        }.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.ReadOnlyBorder));
         Content = _frame;
         _menu = BuildMenu();
         _frame.ContextMenu = _menu;
@@ -488,6 +488,8 @@ internal sealed class FormulaBarOverlay : Window
         Logger.Info($"FormulaBar: overlay window 0x{hwnd.ToInt64():X} (\"Formula editor\", owner XLMAIN 0x{xlMain.ToInt64():X})");
         ApplyOptions();
         FormulaBarOptions.Changed += OnOptionsChanged;
+        Theme.Changed += OnOptionsChanged;
+        HwndSource.FromHwnd(hwnd)?.AddHook(OnWindowsColours);
         _poll.Start();
         Poll();
     }
@@ -496,6 +498,7 @@ internal sealed class FormulaBarOverlay : Window
     public void Shutdown()
     {
         FormulaBarOptions.Changed -= OnOptionsChanged;
+        Theme.Changed -= OnOptionsChanged;
         _options?.Close();
         _keySheet.Close();
         _poll.Stop();
@@ -611,7 +614,7 @@ internal sealed class FormulaBarOverlay : Window
             _pointed = null;
             _committing = false;
             Editor.IsReadOnly = false;
-            _frame.BorderBrush = FormulaBarTheme.EditingBorder;
+            _frame.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.EditingBorder));
             Editor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             if (IsFloating)
                 Editor.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -964,7 +967,7 @@ internal sealed class FormulaBarOverlay : Window
         _editPlace = null;
         UpdateColours();
         Editor.IsReadOnly = true;
-        _frame.BorderBrush = FormulaBarTheme.ReadOnlyBorder;
+        _frame.Paint(Border.BorderBrushProperty, nameof(FormulaBarTheme.ReadOnlyBorder));
         if (!IsFloating)
         {
             Editor.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
@@ -1123,13 +1126,42 @@ internal sealed class FormulaBarOverlay : Window
             OverlayGeometry.ToPixels(8, scale), FormulaBarNative.WorkArea(_xlMain)));
     }
 
+    /// <summary>An option, or Lambda Boss's look (raised on any thread, which doesn't wait).</summary>
     private void OnOptionsChanged() => Dispatcher.BeginInvoke(new Action(ApplyOptions));
+
+    /// <summary>Windows went light or dark: a look that follows it changes now, not when a dialog next opens.</summary>
+    private IntPtr OnWindowsColours(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (message == WmSettingChange && lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet")
+            Dispatcher.BeginInvoke(new Action(Theme.Refresh));
+        return IntPtr.Zero;
+    }
+
+    /// <summary>The editor's own colours and font. Text, caret, selection and undo stay as they are.</summary>
+    private void DressEditor()
+    {
+        Editor.FontFamily = FormulaBarTheme.Font;
+        Editor.Background = FormulaBarTheme.Background;
+        Editor.LineNumbersForeground = FormulaBarTheme.LineNumbers;
+        Editor.TextArea.TextView.CurrentLineBackground = FormulaBarTheme.CurrentLine;
+        FoldingMargin.SetFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarker);
+        FoldingMargin.SetFoldingMarkerBackgroundBrush(Editor, FormulaBarTheme.Background);
+        FoldingMargin.SetSelectedFoldingMarkerBrush(Editor, FormulaBarTheme.FoldMarkerSelected);
+        FoldingMargin.SetSelectedFoldingMarkerBackgroundBrush(Editor, FormulaBarTheme.Background);
+        FoldingElementGenerator.TextBrush = FormulaBarTheme.FoldMarker;
+    }
+
+    private static void DressButton(Button button) => FormulaBarTheme.Attach(button
+        .Paint(ForegroundProperty, nameof(FormulaBarTheme.ButtonForeground))
+        .Paint(FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize)), controls: true);
 
     /// <summary>Applies the options this window draws; the others are read where they are used.</summary>
     private void ApplyOptions()
     {
+        FormulaBarTheme.Use(BarLook.For(Theme.Options, FormulaBarOptions.Is(FormulaBarOptions.Look, "lambda-boss")));
+        DressEditor();
         Editor.FontSize = int.Parse(FormulaBarOptions.Get(FormulaBarOptions.FontSize),
-            System.Globalization.CultureInfo.InvariantCulture) * 96.0 / 72.0;
+            System.Globalization.CultureInfo.InvariantCulture) * 96.0 / 72.0 * FormulaBarTheme.Look.TextScale;
         Editor.WordWrap = FormulaBarOptions.IsOn(FormulaBarOptions.Wrap);
         Editor.Options.HighlightCurrentLine = FormulaBarOptions.IsOn(FormulaBarOptions.CurrentLine);
         UpdateLineNumbers();
@@ -1168,11 +1200,12 @@ internal sealed class FormulaBarOverlay : Window
         Editor.Foreground = spilled ? FormulaBarTheme.SpilledForeground : FormulaBarTheme.Foreground;
         _colorizer.Enabled = !spilled;
         Editor.TextArea.TextView.Redraw();
+        Editor.TextArea.TextView.InvalidateLayer(_brackets.Layer);
     }
 
     private ContextMenu BuildMenu()
     {
-        var menu = new ContextMenu();
+        var menu = FormulaBarTheme.Attach(new ContextMenu(), controls: true);
         foreach (var command in new[] { ApplicationCommands.Cut, ApplicationCommands.Copy, ApplicationCommands.Paste })
             menu.Items.Add(new MenuItem { Command = command, CommandTarget = Editor.TextArea });
         menu.Items.Add(new Separator());

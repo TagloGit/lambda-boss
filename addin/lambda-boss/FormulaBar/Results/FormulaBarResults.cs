@@ -96,14 +96,15 @@ internal sealed class FormulaBarResults
         _host.Children.Add(_errorBar);
         _line = new TextBlock
         {
-            FontFamily = FormulaBarTheme.Font,
-            FontSize = FormulaBarTheme.SmallFontSize,
-            Foreground = FormulaBarTheme.CardHeader,
-            Background = FormulaBarTheme.CardBackground,
             Padding = new Thickness(6, 1, 6, 1),
             TextTrimming = TextTrimming.CharacterEllipsis,
             Visibility = Visibility.Collapsed
         };
+        _line.Paint(TextBlock.FontFamilyProperty, nameof(FormulaBarTheme.Font))
+            .Paint(TextBlock.FontSizeProperty, nameof(FormulaBarTheme.SmallFontSize))
+            .Paint(TextBlock.ForegroundProperty, nameof(FormulaBarTheme.CardHeader))
+            .Paint(TextBlock.BackgroundProperty, nameof(FormulaBarTheme.CardBackground));
+        FormulaBarTheme.Attach(_host, controls: true, changed: PlaceWindow);
         System.Windows.Automation.AutomationProperties.SetAutomationId(_line, "ResultLine");
         _line.MouseLeftButtonUp += (_, _) =>
         {
