@@ -460,6 +460,69 @@ public class EvalSafetyTests
     }
 }
 
+public class HiddenSheetCheckTests
+{
+    private static string? WhyNot(string formula, bool sameAddress = true, params (string Name, string? RefersTo, bool IsLocal)[] names) =>
+        HiddenSheetCheck.WhyNot(formula, sameAddress, n => names.Where(d => string.Equals(d.Name, n, StringComparison.OrdinalIgnoreCase))
+            .Select(d => new FoundName(d.RefersTo, d.IsLocal)).FirstOrDefault());
+
+    [Theory]
+    [InlineData("=INDIRECT(\"B2\")*2", "INDIRECT")]
+    [InlineData("=SUM(IF(TRUE,indirect(\"B\"&2)))", "INDIRECT")]
+    [InlineData("=MAP(Sheet1!A1:A3,INDIRECT)", "INDIRECT")]
+    [InlineData("=CELL(\"address\")", "CELL")]
+    [InlineData("=_xlfn.SHEET()", "SHEET")]
+    [InlineData("=SHEETS()", "SHEETS")]
+    [InlineData("=INFO(\"numfile\")", "INFO")]
+    public void WhatDependsOnTheSheet_GivesNoValue(string formula, string function) =>
+        Assert.Equal($"No value: {function} depends on the sheet the formula is on.", WhyNot(formula));
+
+    [Theory]
+    [InlineData("=\"INDIRECT(\"&1")]
+    [InlineData("=LET(cell, 1, sheet, 2, info, 3, cell+sheet+info)")]
+    [InlineData("=LAMBDA(indirect, indirect+1)(2)")]
+    [InlineData("=ROW()+COLUMN()")]
+    [InlineData("=SUM(@Sheet1!A1:A3)")]
+    [InlineData("=SUM(Sales[Price])")]
+    [InlineData("=OFFSET(Sheet1!A1,1,0)")]
+    public void WhatDoesnt_StillGivesOne(string formula) => Assert.Null(WhyNot(formula));
+
+    [Theory]
+    [InlineData("=ROW()")]
+    [InlineData("=@Sheet1!A1:A3")]
+    [InlineData("=Sales[@Price]")]
+    [InlineData("=here")]
+    public void AtAnotherAddress_WhatReadsItsCellGivesNone(string formula)
+    {
+        var here = ("here", "=Sheet1!B2", false);
+        Assert.NotNull(WhyNot(formula, sameAddress: false, here));
+        Assert.Null(WhyNot(formula, sameAddress: true, here));
+    }
+
+    [Fact]
+    public void NamesAreFollowed_NestedOnesToo()
+    {
+        var outer = ("OUTER", "=LAMBDA(x, INNER(x)+1)", false);
+        Assert.Equal("No value: INDIRECT, used in INNER, depends on the sheet the formula is on.",
+            WhyNot("=OUTER(1)", true, outer, ("INNER", "=LAMBDA(y, SUM(INDIRECT(y)))", false)));
+        Assert.Null(WhyNot("=OUTER(1)", true, outer, ("INNER", "=LAMBDA(y, IF(y>9, y, INNER(y+1)))", false)));
+    }
+
+    [Theory]
+    [InlineData("=MYUDF(1)")] // an add-in's function
+    [InlineData("=Other.xlsx!rate")]
+    [InlineData("=hidden+1")]
+    [InlineData("=broken+1")]
+    [InlineData("=away")]
+    [InlineData("=mine")]
+    public void WhatCantBeLookedInto_GivesNone(string formula) =>
+        Assert.StartsWith("No value: ", WhyNot(formula, true, ("hidden", null, false), ("broken", "=SUM(", false),
+            ("away", "=!$B$2", false), ("mine", "=Sheet1!$B$2", true)));
+
+    [Fact]
+    public void AnUnknownNameThatIsntCalled_IsATable() => Assert.Null(WhyNot("=ROWS(Sales)"));
+}
+
 public class UndoConfirmTests
 {
     private static readonly DateTime T0 = new(2027, 1, 1);

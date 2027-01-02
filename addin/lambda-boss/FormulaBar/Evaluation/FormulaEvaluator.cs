@@ -180,6 +180,9 @@ internal static class FormulaEvaluator
     {
         if (SheetEvaluator.TryEvaluate(wb, formula, sheetName, sourceAddress, out var why) is { } result)
             return result;
+        // Before the question: a yes that clears the undo list must not end in a wrong value.
+        if (HiddenSheetCheck.WhyNot(wb, formula, sheetName, sourceAddress) is { } wrong)
+            return EvalResult.Refused(wrong, formula);
         var option = FormulaBarOptions.Get(FormulaBarOptions.EvalUndo);
         if (mayClearUndo != true && (mayClearUndo == false || option != "always") && !UndoListIsEmpty(app))
         {
