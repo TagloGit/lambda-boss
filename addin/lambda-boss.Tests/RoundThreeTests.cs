@@ -46,7 +46,7 @@ public class RoundThreeTests
     public void Usable_AParagraph_IsNoName()
     {
         Assert.Null(LetNameSanitizer.Usable(string.Join(" ", Enumerable.Repeat("instructions", 40))));
-        Assert.EndsWith("Shorten it before saving.", GatherNameValidator.Problem(new string('a', 300), Array.Empty<string>()));
+        Assert.StartsWith("Name is too long", GatherNameValidator.Problem(new string('a', 300), Array.Empty<string>()));
     }
 
     [Fact]
