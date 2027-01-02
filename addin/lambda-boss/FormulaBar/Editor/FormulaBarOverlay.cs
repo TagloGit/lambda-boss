@@ -384,6 +384,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Esc was pressed in the overlay (an edit discarded, or the read-only view left).</summary>
     public event EventHandler? EscapePressed;
 
+    /// <summary>Asked before Esc ends the edit (true: a repeat of a held key): true when Esc closed something else.</summary>
+    public Func<bool, bool>? EscapeFirst { get; set; }
+
     /// <summary>The message in the strip under the editor, or empty.</summary>
     public string Status { get; private set; } = "";
 
@@ -882,6 +885,8 @@ internal sealed class FormulaBarOverlay : Window
             case ForwardedKey.ShiftEnter:
                 Commit(FinishKey.ShiftEnter);
                 break;
+            case ForwardedKey.Escape when EscapeFirst?.Invoke(false) == true:
+                break;
             case ForwardedKey.Escape:
                 Cancel();
                 EscapePressed?.Invoke(this, EventArgs.Empty);
@@ -1040,6 +1045,8 @@ internal sealed class FormulaBarOverlay : Window
                 break;
             case Key.Escape when mods == ModifierKeys.None:
                 e.Handled = true;
+                if (EscapeFirst?.Invoke(e.IsRepeat) == true)
+                    break;
                 Cancel();
                 EscapePressed?.Invoke(this, EventArgs.Empty);
                 break;
@@ -1104,9 +1111,10 @@ internal sealed class FormulaBarOverlay : Window
         _options.Activate();
     }
 
-    /// <summary>The options window goes and comes back with Excel's.</summary>
-    private void ShowOptionsWith(bool excelShown)
+    /// <summary>The options window goes and comes back with Excel's, whether or not the bar shows there (Protected View).</summary>
+    private void ShowOptionsWithExcel()
     {
+        var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
         if (_options is not { } window || window.IsVisible == excelShown)
             return;
         window.ShowActivated = false;
@@ -1314,7 +1322,7 @@ internal sealed class FormulaBarOverlay : Window
             }
 
             var excelShown = !_stayAway && FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
-            ShowOptionsWith(excelShown);
+            ShowOptionsWithExcel();
             if (IsFloating)
             {
                 _barThere = excelShown;

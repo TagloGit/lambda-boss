@@ -72,6 +72,7 @@ internal sealed class FormulaBarResults
     // F9's ladder, for one state of the editor.
     private TargetLadder? _ladder;
     private EditorAt? _ladderAt;
+    private readonly ResultClosing _closing = new();
     // What F9 does while the card shown asks about the undo list; null when it doesn't.
     private Action? _yes;
     private bool _askedByStep;
@@ -124,7 +125,9 @@ internal sealed class FormulaBarResults
         editor.TextArea.TextEntered += OnTextEntered;
         editor.TextArea.Caret.PositionChanged += (_, _) => OnCaretMoved();
         editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => FollowOverlay();
+        editor.TextArea.SelectionChanged += (_, _) => NoteMove();
         editor.TextChanged += (_, _) => OnTextChanged();
+        overlay.EscapeFirst = CloseByEscape;
         overlay.SourceChanged += (_, _) => OnSourceChanged();
         overlay.EditStarted += (_, _) =>
         {
@@ -178,6 +181,7 @@ internal sealed class FormulaBarResults
         _generation++;
         _pinRun++;
         StepFor = null;
+        _overlay.EscapeFirst = null;
         CloseWindow();
     }
 
@@ -187,11 +191,13 @@ internal sealed class FormulaBarResults
     /// <summary>
     ///     Shows the value of <c>[start, end)</c> of <paramref name="formula" />, a text other than the
     ///     editor's (a chain link's nested form, #25), evaluated in that text's LET scope. Asked for
-    ///     again in the same place, it widens as F9 does.
+    ///     again in the same place, it widens as F9 does. <paramref name="byKey" />: F9 asked, not a click.
     /// </summary>
-    public void EvaluateIn(string formula, int start, int end)
+    public void EvaluateIn(string formula, int start, int end, bool byKey)
     {
         var at = Now();
+        if (byKey)
+            _closing.Asked(at);
         if (_ladder is { } shown && _ladderAt == at && shown.Target.Formula == formula)
             _ladder = shown.Wider();
         else
@@ -226,6 +232,7 @@ internal sealed class FormulaBarResults
     {
         var yes = _yes;
         _yes = null;
+        _closing.Asked(Now());
         yes?.Invoke();
     }
 
@@ -250,9 +257,6 @@ internal sealed class FormulaBarResults
     }
 
     // ------------------------------------------------------------ gestures
-
-    /// <summary>What the editor held when a key was pressed: the same key again means "again" only then.</summary>
-    private sealed record EditorAt(string Text, int SelectionStart, int SelectionLength, int Caret, SourceCell? Source);
 
     private EditorAt Now() => new(_overlay.Text, _overlay.SelectionStart, _overlay.SelectionLength, _overlay.CaretOffset, _overlay.Source);
 
@@ -290,6 +294,8 @@ internal sealed class FormulaBarResults
             if (!e.IsRepeat) // held down, it would start a search per repeat
                 FindErrorOrigin();
         }
+        else if (key == Key.Z && mods == ModifierKeys.Control && _overlay.IsEditing && CloseByUndo(e.IsRepeat))
+            e.Handled = true;
         else if (_place == "near" && _current is not null && !IsModifier(key)
                  && !(mods == ModifierKeys.Alt && key is (Key.Left or Key.Right or Key.Home or Key.End)))
             ClearUnpinned(); // the small card goes at the next key
@@ -298,9 +304,48 @@ internal sealed class FormulaBarResults
     private static bool IsModifier(Key key) => key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
         or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.CapsLock;
 
+    /// <summary>A result that was asked for is shown, or on its way.</summary>
+    public bool IsOpen => _current is { Auto: false } || AwaitsAsked;
+
+    /// <summary>Ctrl+Z straight after F9 only closes the result; false: undo as usual.</summary>
+    public bool CloseByUndo(bool repeat)
+    {
+        var closes = _closing.OnUndo(IsOpen, repeat);
+        if (closes && !repeat)
+            CloseCurrent();
+        return closes;
+    }
+
+    /// <summary>Esc closes the result before it ends the edit.</summary>
+    private bool CloseByEscape(bool repeat)
+    {
+        var closes = _closing.OnEscape(IsOpen, repeat);
+        if (closes && !repeat)
+            CloseCurrent();
+        return closes;
+    }
+
+    /// <summary>The result shown goes, and one on its way is dropped. Pins and the side list's older ones stay.</summary>
+    private void CloseCurrent()
+    {
+        CancelErrorSearch();
+        _generation++;
+        _askedGeneration = -1;
+        _ladder = null;
+        if (_current is { } shown)
+            RemoveCard(shown.Card);
+    }
+
+    private void NoteMove()
+    {
+        if (_closing.IsWatching)
+            _closing.Moved(Now());
+    }
+
     private void OnF9(ModifierKeys mods)
     {
         var at = Now();
+        _closing.Asked(at);
         var replace = mods != ModifierKeys.Shift && F9Replaces != (mods == ModifierKeys.Alt) && _overlay.IsEditing;
         var known = !replace && _ladder is not null && _ladderAt == at && _current is not null;
         if (known)
@@ -354,6 +399,7 @@ internal sealed class FormulaBarResults
 
     private void OnCaretMoved()
     {
+        NoteMove();
         FollowOverlay();
         _caretTimer.Stop();
         if (_overlay.IsEditing && AutoMode == "caret")
@@ -913,6 +959,7 @@ internal sealed class FormulaBarResults
 
     private void OnTextChanged()
     {
+        NoteMove();
         // Typing again before the pause is up: the newest ) decides (OnTextEntered runs after this).
         _autoTimer.Stop();
         _autoTarget = null;
