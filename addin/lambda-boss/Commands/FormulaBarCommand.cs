@@ -97,6 +97,11 @@ internal static class FormulaBarCommand
             FormulaBarMouseHook.Install(OnPointer);
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
+            _namesWarmed = false;
+            Precompile.Start(typeof(FormulaBarCommand), typeof(FormulaBarOverlay), typeof(OverlayGeometry), typeof(KeyGate), typeof(CommitKeys),
+                typeof(FormulaBar.Assist.FormulaBarAssist), typeof(FormulaBar.Assist.WorkbookNames), typeof(FormulaBar.Commands.FormulaBarTextCommands),
+                typeof(FormulaBarResults), typeof(FormulaBarDebugger));
+
             var xlMain = new IntPtr(_app.Hwnd);
             ShowLambdaPopupCommand.InvokeOnWindowThread(d =>
             {
@@ -118,6 +123,7 @@ internal static class FormulaBarCommand
                         overlay.Start(xlMain);
                         var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
                         TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
+                        d.BeginInvoke(new Action(() => WarmUp(overlay, assist)), DispatcherPriority.Background);
                     }
                     catch (Exception ex)
                     {
@@ -133,6 +139,23 @@ internal static class FormulaBarCommand
         {
             Logger.Error("FormulaBar.Start", ex);
             Stop();
+        }
+    }
+
+    /// <summary>The first edit's loading, done while nobody waits. Window thread.</summary>
+    private static void WarmUp(FormulaBarOverlay overlay, FormulaBar.Assist.FormulaBarAssist assist)
+    {
+        try
+        {
+            const string sample = "=LET(total,SUM(B2:B5,1.5),IF(total>3,\"yes\",ROUND(total,2";
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            assist.WarmUp(sample);
+            overlay.WarmUp(sample + ")))");
+            Logger.Info($"FormulaBar: ready for the first edit after {watch.ElapsedMilliseconds} ms of loading");
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/warm-up", ex);
         }
     }
 
@@ -400,8 +423,37 @@ internal static class FormulaBarCommand
             HiddenSheetEvaluator.Release(cellObject);
         }
 
+        if (source is not null && !_namesWarmed)
+        {
+            _namesWarmed = true;
+            WarmUpReads(source);
+        }
+
         Post(o => o.ShowCell(source, text));
     }
+
+    private static bool _namesWarmed;
+
+    /// <summary>
+    ///     What an edit reads from Excel, read once as soon as there's a workbook: the first time takes
+    ///     over 100 ms even with no names, and Excel's thread would hold the first edit's keys meanwhile.
+    /// </summary>
+    private static void WarmUpReads(SourceCell source) =>
+        FormulaBar.Assist.WorkbookNames.Read(source.Workbook, rows =>
+        {
+            try
+            {
+                if (rows is null)
+                    return;
+                FormulaBar.Assist.FormulaBarAssist.ReadNames(source, rows);
+                FormulaBar.Commands.FormulaBarTextCommands.ReadTables(source.Workbook);
+                SelectionAddress();
+            }
+            catch (Exception ex)
+            {
+                Logger.Info($"FormulaBar: reading ahead failed ({ex.Message})");
+            }
+        });
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
     internal static string CellText(dynamic cell)
@@ -442,6 +494,7 @@ internal static class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         FormulaBarOverlay.Opening();
+        FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
         Post(o =>
         {
             try
