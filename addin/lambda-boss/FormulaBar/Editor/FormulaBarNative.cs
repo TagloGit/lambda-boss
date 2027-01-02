@@ -103,7 +103,10 @@ internal static class FormulaBarNative
         var top = TopLevelOf(hwnd);
         for (var i = 0; i < 10 && GetWindow(top, 4) is var owner && owner != IntPtr.Zero; i++) // GW_OWNER
             top = owner;
-        return top;
+        // The overlay has no owner while a workbook may close; it still belongs to the window it follows.
+        return top != IntPtr.Zero && top == FormulaBarOverlay.HandleAnyThread && FormulaBarOverlay.FollowedAnyThread is var followed && followed != IntPtr.Zero
+            ? followed
+            : top;
     }
 
     [DllImport("user32.dll")]

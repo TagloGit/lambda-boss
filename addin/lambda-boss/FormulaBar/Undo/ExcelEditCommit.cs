@@ -492,6 +492,7 @@ internal static class ExcelEditCommit
         Logger.Info($"FormulaBar: a dialog during the commit ({FormulaBarNative.ClassOf(dialog)}, edit mode {mode}"
                     + $"{(_announced ? ", Excel closes or saves" : "")}): left to the user");
         _isLeft = _isAnswered = true;
+        FormulaBarOverlay.LetGoOfOwner(); // the answer can close the workbook
         _clipboard?.Restore();
         KeyGate.NoteTheirDialog();
         KeyGate.Drop("a dialog came up");
