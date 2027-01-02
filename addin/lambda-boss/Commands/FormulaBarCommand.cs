@@ -678,22 +678,29 @@ internal static partial class FormulaBarCommand
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
         if (OtherWorkbookInFront(cell) is { } own)
         {
-            // Selecting the cell would pull the user back.
-            if (request.Fills && _editSelection is { } noted && noted.Source == source)
-                request = request with { Fill = cell.Worksheet.Range[noted.Address] };
-            WriteInstead(request, own, "another workbook is in front");
+            WriteFromElsewhere(cell, request, own); // selecting the cell would pull the user back
             return;
         }
 
         SelectIfMoved(cell, source);
-        if (request.Fills)
-            request = request with { Fill = app.ActiveWindow.RangeSelection };
+        var fill = request.Fills ? app.ActiveWindow.RangeSelection : null;
+        var window = new IntPtr((int)app.Hwnd);
+        // The user can have gone to another workbook since: then these two are that one's.
+        List<IntPtr> ownWindows = WindowsOf(cell);
+        if (!ownWindows.Contains(window) || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
+        {
+            WriteFromElsewhere(cell, request, ownWindows.FirstOrDefault());
+            return;
+        }
+
+        if (fill is not null)
+            request = request with { Fill = fill };
         // Excel answers F2 on a locked cell with a dialog: say it here instead, or just move on.
         if ((bool)cell.Worksheet.ProtectContents && !(bool)cell.AllowEdit)
         {
             if (request.Unchanged)
             {
-                WriteInstead(request, new IntPtr((int)app.Hwnd), "a locked cell, not changed: only moving");
+                WriteInstead(request, window, "a locked cell, not changed: only moving");
                 return;
             }
 
@@ -701,7 +708,6 @@ internal static partial class FormulaBarCommand
             return;
         }
 
-        var window = new IntPtr((int)app.Hwnd);
         string before = CellText(cell);
         var why = CommitRoute.WhyDirect(request.Text, FormulaBarOptions.Get(FormulaBarOptions.Commit), LocaleOf(app),
             cell.NumberFormat as string ?? "");
@@ -741,18 +747,26 @@ internal static partial class FormulaBarCommand
         var front = FormulaBarNative.GetForegroundWindow();
         if (!KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
             return null;
-        dynamic windows = cell.Worksheet.Parent.Windows;
-        var first = IntPtr.Zero;
-        for (var i = 1; i <= (int)windows.Count; i++)
-        {
-            var window = new IntPtr((int)windows[i].Hwnd);
-            if (window == front)
-                return null;
-            if (first == IntPtr.Zero)
-                first = window;
-        }
+        List<IntPtr> own = WindowsOf(cell);
+        return own.Count == 0 || own.Contains(front) ? null : own[0];
+    }
 
-        return first == IntPtr.Zero ? null : first;
+    /// <summary>The windows of the cell's workbook.</summary>
+    private static List<IntPtr> WindowsOf(dynamic cell)
+    {
+        dynamic windows = cell.Worksheet.Parent.Windows;
+        var all = new List<IntPtr>();
+        for (var i = 1; i <= (int)windows.Count; i++)
+            all.Add(new IntPtr((int)windows[i].Hwnd));
+        return all;
+    }
+
+    /// <summary>Writes directly, without selecting anything: the user is in another workbook.</summary>
+    private static void WriteFromElsewhere(dynamic cell, CommitRequest request, IntPtr window)
+    {
+        if (request.Fills && _editSelection is { } noted && noted.Source == request.Source)
+            request = request with { Fill = cell.Worksheet.Range[noted.Address] };
+        WriteInstead(request, window, "another workbook is in front");
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
