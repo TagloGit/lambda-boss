@@ -252,7 +252,7 @@ public partial class LambdaPopup
 
     private static Size PopupSize(LookLayout layout) => layout switch
     {
-        LookLayout.Form => new Size(680, 470),
+        LookLayout.Form or LookLayout.Script => new Size(680, 470),
         LookLayout.Panes => new Size(600, 600),
         LookLayout.Side => new Size(460, 700),
         _ => new Size(640, 480)
@@ -265,7 +265,7 @@ public partial class LambdaPopup
         foreach (var list in _classicRows.Keys)
             list.ItemTemplate = classic
                 ? _classicRows[list]
-                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + layout
+                : (DataTemplate)FindResource(ReferenceEquals(list, CommandsList) ? "Lb.Command." + (layout == LookLayout.Script ? LookLayout.Form : layout)
                     : (ReferenceEquals(list, LibraryList) ? "Lb.Library" : "Lb.Lambda")
                       + (layout is LookLayout.Minimal or LookLayout.Side ? ".Name" : ""));
 
@@ -378,7 +378,7 @@ public partial class LambdaPopup
             return;
         }
 
-        if (RunRow(e))
+        if (RunRow(e) || TogglePin(e))
         {
             e.Handled = true;
             return;
@@ -572,7 +572,12 @@ public partial class LambdaPopup
     {
         if (_mode == PopupMode.Commands)
         {
-            CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            var found = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            if (Theme.Options.On)
+                found = rawQuery.TrimStart('/').Length > 0
+                    ? CommandOrder.MarkPins(found, Settings.Current.PinnedCommands)
+                    : CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, CommandUse.Read());
+            CommandsList.ItemsSource = found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
             ShowDetail();
@@ -751,8 +756,37 @@ public partial class LambdaPopup
 
     private void ExecuteSelectedCommand()
     {
-        if (CommandsList.SelectedItem is SlashCommand cmd)
-            cmd.Invoke();
+        if (CommandsList.SelectedItem is not SlashCommand cmd)
+            return;
+        // Next look is pressed over and over to try them, which says nothing about what is used.
+        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
+            CommandUse.Add(cmd.Name);
+
+        cmd.Invoke();
+    }
+
+    /// <summary>Ctrl+P keeps the chosen command at the top of the list, or lets it go.</summary>
+    private bool TogglePin(KeyEventArgs e)
+    {
+        if (!Theme.Options.On || e.Key != Key.P || Keyboard.Modifiers != ModifierKeys.Control
+            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand chosen)
+            return false;
+        Settings.Current.PinnedCommands = CommandOrder.TogglePin(Settings.Current.PinnedCommands, chosen.Name);
+        Settings.Current.Save();
+        var inList = CommandsList.IsKeyboardFocusWithin;
+        ApplyFilter(SearchBox.Text);
+        CommandsList.SelectedItem = CommandsList.Items.OfType<SlashCommand>().FirstOrDefault(c => c.Name == chosen.Name);
+        CommandsList.ScrollIntoView(CommandsList.SelectedItem);
+        if (inList)
+        {
+            CommandsList.UpdateLayout();
+            (CommandsList.ItemContainerGenerator.ContainerFromItem(CommandsList.SelectedItem) as ListBoxItem)?.Focus();
+        }
+
+        StatusText.Text = Settings.Current.PinnedCommands.Split(';').Contains(chosen.Name)
+            ? $"{chosen.Name} is pinned to the top. Ctrl+P lets it go."
+            : $"{chosen.Name} is no longer pinned.";
+        return true;
     }
 
     private IReadOnlyList<SlashCommand> BuildCommandRegistry() => new[]

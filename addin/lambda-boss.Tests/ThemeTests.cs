@@ -18,7 +18,8 @@ public class ThemeTests
         from look in Looks.All
         from dark in new[] { false, true }
         from values in ThemeValues.For(new LookOptions(look, dark, 1, 1, "Consolas", null, true))
-        select values);
+        select values).Concat(Looks.Extra.SelectMany(e =>
+            ThemeValues.For(new LookOptions(Looks.Excel, false, 1, 1, "Consolas", null, true, Colouring: e.Palette))));
 
     [Fact]
     public void EveryPaletteGivesEveryColour()
@@ -68,13 +69,17 @@ public class ThemeTests
         });
         pairs.AddRange(ThemeKeys.Colours.Where(k => k.Contains("Syntax")).SelectMany(k => new[] { (k, ThemeKeys.Window), (k, ThemeKeys.EditorCurrentLine) }));
 
-        var faint = from look in Looks.All.Where(l => !l.IsClassic)
-            from dark in new[] { false, true }
-            let palette = dark ? look.Dark! : look.Light!
+        var palettes = Looks.All.Where(l => !l.IsClassic)
+            .SelectMany(l => new[] { (Id: l.Id + " light", Palette: l.Light!), (Id: l.Id + " dark", Palette: l.Dark!) })
+            .Concat(Looks.Extra.Select(e => (e.Id, e.Palette)));
+        pairs.AddRange(ThemeKeys.Colours.Where(k => k.Contains("Syntax")).Select(k => (k, ThemeKeys.Surface)));
+        pairs.Add((ThemeKeys.SyntaxLetName, ThemeKeys.MarkRelated));
+        var faint = from p in palettes
+            let palette = p.Palette
             from pair in pairs
             let ratio = Contrast(palette.Brushes[pair.Item1], palette.Brushes[pair.Item2])
             where ratio < 4.5
-            select $"{look.Id} {(dark ? "dark" : "light")}: {pair.Item1} on {pair.Item2} is {ratio:0.0}";
+            select $"{p.Id}: {pair.Item1} on {pair.Item2} is {ratio:0.0}";
         Assert.Empty(faint);
     }
 

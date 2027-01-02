@@ -26,7 +26,7 @@ internal sealed class ThemeValues
     {
         var palettes = options.Look.IsClassic
             ? new[] { ClassicLook.Dialogs, ClassicLook.Notes, ClassicLook.Editor }
-            : Enumerable.Repeat(options.Dark ? options.Look.Dark! : options.Look.Light!, 3).ToArray();
+            : Enumerable.Repeat(options.Colouring ?? (options.Dark ? options.Look.Dark! : options.Look.Light!), 3).ToArray();
         return palettes.Select(p =>
         {
             var values = new ThemeValues(p);
@@ -135,7 +135,7 @@ internal sealed class ThemeValues
         r[GapBlock] = new Thickness(0, D(m.Gap), 0, 0);
         r[GapBlockSmall] = new Thickness(0, D(m.Gap * 0.6), 0, 0);
         // Excel underlines the box you're in; the others ring it.
-        r[FocusLine] = o.Look.Layout == LookLayout.Form ? new Thickness(0, 0, 0, 2) : new Thickness(2);
+        r[FocusLine] = o.Look.Layout is LookLayout.Form or LookLayout.Script ? new Thickness(0, 0, 0, 2) : new Thickness(2);
         r[Radius] = new CornerRadius(m.Radius);
         r[RadiusBadge] = new CornerRadius(Math.Min(4, m.Radius));
         r[RadiusCard] = new CornerRadius(m.CardRadius);

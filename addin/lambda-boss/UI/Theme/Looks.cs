@@ -28,6 +28,7 @@ internal sealed record Look(
     {
         LookLayout.Minimal => LookPlace.Top,
         LookLayout.Side => LookPlace.Side,
+        LookLayout.Script => LookPlace.Cell,
         _ => LookPlace.Centre
     };
 }
@@ -108,7 +109,41 @@ internal static class Looks
             name: "#FFFFFF", hint: "#8FE3FF", selection: "#3A3400", hover: "#1E1E1E", edge: "#FFD60A"),
         new LookMetrics(Fluent, 13, 14, 16, 18, 22, 14, 20, 16, 14, 6, 10, 6, 10, 9, 22, 3, 0, true));
 
-    public static readonly IReadOnlyList<Look> All = new[] { Classic, Excel, Soft, Palette, Arena };
+    public static readonly Look Script = new(
+        "script", "Script", "The formula is the form: you edit its names where they stand, each with what its cell holds. Opens beside the cell.",
+        LookLayout.Script, "light",
+        Make(false, window: "#FBF8F1", surface: "#FFFDF8", field: "#FFFDF8", border: "#E4DCCB", fieldBorder: "#A89B80",
+            text: "#2B2620", muted: "#675D4D", accent: "#A33B1F", onAccent: "#FFFFFF", heading: "#675D4D",
+            name: "#7A3E9D", hint: "#5A6030", selection: "#F3E6D2", hover: "#F7F1E4", edge: "#A89B80"),
+        Make(true, window: "#1D1B18", surface: "#23211D", field: "#23211D", border: "#3B3730", fieldBorder: "#7D7462",
+            text: "#F0EBE1", muted: "#BDB4A3", accent: "#FF9F73", onAccent: "#2A1208", heading: "#BDB4A3",
+            name: "#D9B8FF", hint: "#C3CC94", selection: "#3D362B", hover: "#2B2823", edge: "#7D7462"),
+        new LookMetrics(Fluent, 12, 13, 14, 15, 18, 12, 16, 16, 12, 4, 8, 4, 6, 6, 18, 3, 3, false));
+
+    /// <summary>More sets of colours, for any look but the classic one.</summary>
+    public static readonly IReadOnlyList<(string Id, string Label, Palette Palette)> Extra = new[]
+    {
+        ("paper", "Paper: warm light", Make(false, window: "#F6EFE0", surface: "#FFFAF0", field: "#FFFDF7", border: "#DDD0B5", fieldBorder: "#B9A67E",
+            text: "#3A2F1E", muted: "#6A5B41", accent: "#8A4B12", onAccent: "#FFFFFF", heading: "#6A5B41",
+            name: "#7A3E0A", hint: "#5F5A2E", selection: "#F0E0BC", hover: "#F8F0DE", edge: "#B9A67E")),
+        ("sky", "Sky: cool light", Make(false, window: "#EAF1F8", surface: "#FFFFFF", field: "#FFFFFF", border: "#C7D6E5", fieldBorder: "#8FA9C2",
+            text: "#17293B", muted: "#4B6074", accent: "#0F5EA8", onAccent: "#FFFFFF", heading: "#24598A",
+            name: "#0B4A85", hint: "#3B627F", selection: "#D5E6F6", hover: "#F0F6FB", edge: "#8FA9C2")),
+        ("grey", "Mid-grey", Make(true, window: "#33363B", surface: "#393D42", field: "#2D3034", border: "#5A5F66", fieldBorder: "#7A8089",
+            text: "#F1F2F4", muted: "#CBCFD5", accent: "#F0B45B", onAccent: "#241A08", heading: "#F1F2F4",
+            name: "#FFD79A", hint: "#CBD9E6", selection: "#4A4F57", hover: "#40444A", edge: "#7A8089")),
+        ("excel-dark", "Excel's own dark", Make(true, window: "#0A0A0A", surface: "#141414", field: "#1F1F1F", border: "#333333", fieldBorder: "#666666",
+            text: "#FFFFFF", muted: "#C8C8C8", accent: "#21A366", onAccent: "#00150A", heading: "#FFFFFF",
+            name: "#9FE3BC", hint: "#9CCBB0", selection: "#17402B", hover: "#262626", edge: "#3D3D3D")),
+        ("clear", "High contrast, gentle", Make(true, window: "#11161D", surface: "#11161D", field: "#1B222C", border: "#46525F", fieldBorder: "#7F8FA0",
+            text: "#F7F4EC", muted: "#C9D0D8", accent: "#F2CC8F", onAccent: "#1E1708", heading: "#F2CC8F",
+            name: "#F7F4EC", hint: "#A8D8EA", selection: "#2C3A49", hover: "#1B222C", edge: "#7F8FA0")),
+        ("night", "Night blue", Make(true, window: "#151A2E", surface: "#1B2139", field: "#242B47", border: "#323B5E", fieldBorder: "#4D5A8A",
+            text: "#E8EBFA", muted: "#B4BCDD", accent: "#9DB2FF", onAccent: "#10162B", heading: "#B4BCDD",
+            name: "#FFD9A0", hint: "#A6C8FF", selection: "#313C66", hover: "#242B47", edge: "#4D5A8A"))
+    };
+
+    public static readonly IReadOnlyList<Look> All = new[] { Classic, Excel, Soft, Palette, Arena, Script };
 
     public static Look Find(string? id) =>
         All.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Classic;

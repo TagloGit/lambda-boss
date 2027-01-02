@@ -170,7 +170,17 @@ internal static class Samples
                      ?? throw new InvalidOperationException("nothing to gather");
         if (result.Diagnostic != null)
             throw new InvalidOperationException(result.Diagnostic.Message);
-        return new GatherWindow(result, rows => GatherEngine.Recompute(sink, selection, source, rows, options), next);
+        return new GatherWindow(result, rows => GatherEngine.Recompute(sink, selection, source, rows, options), next,
+            valueOf: cells => GatherValues.Describe(cells, source, (_, r, c) => new CellValues(Numbers(r, c))));
+
+        static object?[,] Numbers(int rows, int columns)
+        {
+            var values = new object?[rows, columns];
+            for (var r = 0; r < rows; r++)
+                for (var c = 0; c < columns; c++)
+                    values[r, c] = 4.0 + 3 * r + c;
+            return values;
+        }
     }
 
     private const string StateStep =

@@ -34,6 +34,7 @@ internal sealed record Shown(string Name, Action Apply, Action? Then = null)
         settings.LookColours = parts.FirstOrDefault(p => LookOptions.Colours.Any(o => o.Id == p)) ?? "own";
         settings.TextSize = parts.FirstOrDefault(p => LookOptions.TextSizes.Any(o => o.Id == p)) ?? "normal";
         settings.Density = parts.FirstOrDefault(p => LookOptions.Densities.Any(o => o.Id == p)) ?? "normal";
+        settings.FormulaPreview = parts.FirstOrDefault(p => LookOptions.Previews.Any(o => o.Id == p && p != "own")) ?? "own";
         Theme.Refresh();
     }
 }

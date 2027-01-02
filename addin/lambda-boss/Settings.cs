@@ -123,7 +123,7 @@ public sealed class Settings
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "LambdaBoss");
 
-    private static readonly string SettingsPath =
+    internal static readonly string SettingsPath =
         Path.Combine(SettingsDir, "settings.json");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -243,9 +243,21 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string Look { get; set; } = "classic";
 
-    /// <summary>"own" (where the look puts it) or "below" (always under the list, in a narrower window).</summary>
+    /// <summary>"own" (where the look puts it), "below" (always under the list, in a narrower window) or "formula" (none: names are edited in the formula).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string FormulaPreview { get; set; } = "own";
+
+    /// <summary>What a gathered input shows beside its name: "value" (what the cell holds) or "reference".</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string InputRows { get; set; } = "value";
+
+    /// <summary>The popup's commands before typing: "listed" (always the same), "recent" or "used" (most used first).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CommandOrder { get; set; } = "listed";
+
+    /// <summary>Commands kept at the top of the popup: see <c>UI/CommandOrder.cs</c>.</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string PinnedCommands { get; set; } = "";
 
     /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
