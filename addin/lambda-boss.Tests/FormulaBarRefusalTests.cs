@@ -42,7 +42,18 @@ public class FormulaBarRefusalTests
                     Assert.False(FormulaBarOverlay.OpeningAnyThread);
                     Assert.True(overlay.IsEditing);
                     Assert.Equal("=1+2", overlay.Editor.Text);
+                    Assert.DoesNotContain(SaveHold.NotSaved, overlay.ShownStatus);
                 }
+
+                // Ctrl+S: the same, and it says that nothing was saved until something else is true.
+                overlay.CommitAndStay(FinishKey.Save);
+                Pump(() => KeyGate.IsIdle);
+                Assert.True(KeyGate.IsIdle, "the keyboard is still held after Ctrl+S");
+                Assert.EndsWith(SaveHold.NotSaved, overlay.ShownStatus);
+                overlay.SetStatus("Another message.");
+                Assert.Equal($"Another message. {SaveHold.NotSaved}", overlay.ShownStatus);
+                overlay.TellSavedWithout();
+                Assert.DoesNotContain(SaveHold.NotSaved, overlay.ShownStatus);
             }
             catch (Exception ex)
             {

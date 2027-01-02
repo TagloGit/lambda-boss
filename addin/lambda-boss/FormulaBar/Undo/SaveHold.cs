@@ -1,9 +1,10 @@
 namespace LambdaBoss.FormulaBar.Undo;
 
 /// <summary>
-///     The user saves while the formula is still in the bar. Excel's own bar enters it first. Ours can't in
-///     the middle of the save, so that save is called off, the formula entered, and the workbook saved then.
-///     Pure.
+///     The user saves while the formula is still in the bar. Excel's own bar enters it first; ours can't in
+///     the middle of a save. So that save is called off once, the formula entered, and the user asked to save
+///     again: what kind of save it was, and under which name, Excel doesn't tell. We save ourselves only for
+///     Ctrl+S in the bar. Pure.
 /// </summary>
 internal sealed class SaveHold
 {
@@ -12,58 +13,59 @@ internal sealed class SaveHold
     /// <summary>Excel saves right after the click or key that asks for it. Without one, something else saves.</summary>
     public const int ActMs = 1000;
 
-    /// <summary>A formula that takes longer to go in doesn't keep the user from saving.</summary>
-    public const int LongestMs = 5000;
-
-    /// <summary>The save to make once the formula is in.</summary>
-    /// <param name="AsUi">It was Save As.</param>
-    public sealed record Pending(string Workbook, bool AsUi);
-
-    private Pending? _pending;
-    private int _since;
+    private int? _told;
     private int? _closingWith;
-    private int? _ownSave;
+    private bool _isHeld;
+    private string? _toSave;
 
-    /// <summary>Whether to call this save off and enter the formula first.</summary>
-    /// <param name="isOpen">A formula of this workbook is in the bar or on its way, and its cell doesn't have it.</param>
-    /// <param name="autoSaves">AutoSave is on: it saves again once the formula is in, and may never be held up.</param>
-    /// <param name="byMacro">What a macro saves has to be saved.</param>
+    /// <summary>Whether to call this save off.</summary>
+    /// <param name="mayHold">False for AutoSave, a macro and the end of the session: those have to save.</param>
+    /// <param name="goingIn">The formula is on its way: a second save waits for it too, up to <see cref="CloseHold.LongestMs" />.</param>
     /// <param name="actedAt">When the user last clicked or pressed a key in Excel.</param>
-    /// <param name="typedAt">When the formula last changed.</param>
-    public bool Holds(bool isOpen, bool autoSaves, bool byMacro, bool endsSession, int actedAt, int typedAt, int now)
+    /// <param name="typedAt">When the formula last changed: the message was about what stood there then.</param>
+    /// <param name="isRepeat">The key is just held down.</param>
+    public bool Holds(bool mayHold, bool goingIn, int actedAt, int typedAt, bool isRepeat, int now)
     {
-        if (!isOpen || autoSaves || byMacro || endsSession || unchecked(now - actedAt) > ActMs || _closingWith == typedAt)
+        if (!mayHold || unchecked(now - actedAt) > ActMs || _closingWith == typedAt)
             return false;
-        return _pending is null || unchecked(now - _since) < LongestMs;
+        if (_told is not { } told || unchecked(typedAt - told) > 0)
+            _told = told = now;
+        if (unchecked(now - told) >= (goingIn || isRepeat ? CloseHold.LongestMs : CloseHold.SeenMs))
+            return false;
+        return _isHeld = true;
     }
 
-    /// <summary>To be saved once the formula is in.</summary>
-    public void Ask(string workbook, bool asUi, int now)
-    {
-        if (_pending is null)
-            _since = now;
-        _pending = new Pending(workbook, asUi || (_pending?.AsUi ?? false));
-    }
+    /// <summary>Ctrl+S in the bar: this workbook is to be saved once the formula is in.</summary>
+    public void Ask(string workbook) => _toSave = workbook;
 
-    /// <summary>The formula is in, or won't go in. What was to be saved for it.</summary>
-    public Pending? End()
+    /// <summary>
+    ///     A commit has ended. What to save now, and whether a save of the user's was called off for it. After
+    ///     a refusal the next one goes through.
+    /// </summary>
+    public (string? ToSave, bool WasHeld) End(bool isIn)
     {
-        var pending = _pending;
-        _pending = null;
-        return pending;
+        var end = (_toSave, _isHeld);
+        _toSave = null;
+        _isHeld = false;
+        if (isIn)
+            _told = null;
+        return end;
     }
 
     /// <summary>The workbook closes with the formula given up: the save Excel offers then is without it.</summary>
     public void NoteClosing(int typedAt) => _closingWith = typedAt;
 
-    /// <summary>The next save is ours.</summary>
-    public void NoteOwnSave(int now) => _ownSave = now;
-
-    /// <summary>This save is the one we asked for. Once only.</summary>
-    public bool TakeOwnSave(int now)
+    /// <summary>Another edit began: what was called off before that was about the last one.</summary>
+    public void NoteNewEdit(int beganAt)
     {
-        var own = _ownSave is { } at && unchecked(now - at) < LongestMs;
-        _ownSave = null;
-        return own;
+        if (_told is not { } told || unchecked(beganAt - told) > 0)
+            Forget();
+    }
+
+    public void Forget()
+    {
+        _told = _closingWith = null;
+        _isHeld = false;
+        _toSave = null;
     }
 }

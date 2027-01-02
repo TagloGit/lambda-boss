@@ -407,13 +407,16 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The message in the strip under the editor, or empty.</summary>
     public string Status { get; private set; } = "";
 
+    /// <summary>A save waits for this formula, and nothing is on its way: said behind every message, whatever keeps it.</summary>
+    private bool _isNotSaved;
+
     /// <summary>A message in the strip under the editor, or null to hide it.</summary>
     public void SetStatus(string? message)
     {
         _statusPasses = false;
         Status = message ?? "";
-        _status.Text = Status;
-        _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+        _status.Text = _isNotSaved && IsEditing ? $"{Status} {SaveHold.NotSaved}".TrimStart() : Status;
+        _status.Visibility = _status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RequestLayout();
     }
 
@@ -435,6 +438,16 @@ internal sealed class FormulaBarOverlay : Window
         else
             SetPassingStatus(message);
     }
+
+    /// <summary>The save went through after all, without the formula.</summary>
+    public void TellSavedWithout()
+    {
+        _isNotSaved = false;
+        Tell("The workbook was saved without this formula: it isn't in its cell yet.");
+    }
+
+    /// <summary>What the strip shows: <see cref="Status" />, and that the workbook isn't saved.</summary>
+    internal string ShownStatus => _status.Text;
 
     /// <summary>The edit goes on, with this message: the keyboard comes back to it.</summary>
     public void GoOnEditing(string message)
@@ -778,9 +791,11 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
-    public void CommitFailed(string message)
+    /// <param name="isNotSaved">A save waited for it.</param>
+    public void CommitFailed(string message, bool isNotSaved = false)
     {
         _committing = false;
+        _isNotSaved = isNotSaved;
         UpdateFlags();
         SetStatus(message);
         Activate();
@@ -896,22 +911,36 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>
-    ///     Enters the formula, and then its workbook is saved: Ctrl+S here, or a save in Excel that was called
-    ///     off for it. False: it isn't on its way.
+    ///     A save in Excel was called off for the edit that began then: enters it. False: that edit has ended.
     /// </summary>
-    internal bool CommitThenSave()
+    internal bool CommitForSave(int began)
     {
-        if (!IsEditing)
+        if (!IsEditing || _beganAt != began)
             return false;
+        CommitAndStay(FinishKey.Stay);
+        if (!_committing && IsEditing)
+        {
+            Activate(); // the save took the keyboard to Excel
+            Keyboard.Focus(Editor.TextArea);
+        }
+
+        return true;
+    }
+
+    internal void CommitAndStay(FinishKey finish)
+    {
         if (_committing)
-            return true;
+            return;
+        _isNotSaved = true; // until the formula is on its way
         if (KeyGate.KeepsMove())
-            return false;
-        Commit(FinishKey.Save);
-        // What keeps it is said already, or it waits for an answer of Excel's.
-        if (!_committing && IsEditing && Status.Length > 0)
-            SetStatus($"{Status} {SaveHold.NotSaved}");
-        return _committing;
+        {
+            SetStatus(null);
+            return;
+        }
+
+        Commit(finish);
+        if (!_committing)
+            SetStatus(Status); // what keeps it is said already, or it waits for an answer of Excel's
     }
 
     /// <summary>
@@ -1012,6 +1041,7 @@ internal sealed class FormulaBarOverlay : Window
         _enteredAt = Environment.TickCount;
         _isInFlag = false;
         _committing = true;
+        _isNotSaved = false;
         _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
         UpdateFlags();
         SetStatus(null);
@@ -1064,7 +1094,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!IsEditing)
             return;
-        IsEditing = false;
+        IsEditing = _isNotSaved = false;
         _settle.Stop();
         _committing = false;
         _pointed = null;
@@ -1160,11 +1190,12 @@ internal sealed class FormulaBarOverlay : Window
             case Key.S when mods == ModifierKeys.Control:
                 e.Handled = true;
                 if (!e.IsRepeat)
-                    CommitThenSave();
+                    CommitAndStay(FinishKey.Save);
                 break;
             case Key.W when mods == ModifierKeys.Control:
                 e.Handled = true;
-                CloseRequested?.Invoke();
+                if (!e.IsRepeat)
+                    CloseRequested?.Invoke();
                 break;
         }
     }

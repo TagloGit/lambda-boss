@@ -344,9 +344,11 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
   as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
 - **A save in Excel with a formula open** (`SaveHold`, in `BeforeSave`): a commit can't finish inside the
-  event, so the save is called off, the formula entered, and Excel's own Save run then. Only within a second of a
-  click or key in Excel. Never with AutoSave on (it saves again after Enter), nor when VBA is on the
-  call stack; a save by another add-in right after a click looks like the user's.
+  event, so the save is called off once, the formula entered, and the user asked to save again. We don't repeat
+  it: Excel doesn't tell its kind, name or format. Only for Ctrl+S in the bar do we save ourselves. A save is
+  called off only within a second of a click or key in Excel, never with AutoSave on, with VBA on the
+  call stack, or in 32-bit Excel, where the stack can't be read for sure. Another add-in's save right
+  after a click looks like the user's.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
   and `.`, R1C1, a number in a percent cell, F2 not opening an edit twice (a macro has the key), or no keyboard to be had; for these two the strip says that
   Excel's earlier undo steps are gone. `DirectUndo`
