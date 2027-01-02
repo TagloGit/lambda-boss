@@ -16,7 +16,13 @@ internal sealed class EvalSafety
     /// <summary>Gives a value that belongs to the sheet it's on: wrong on the hidden sheet, whatever the cell.</summary>
     private static readonly HashSet<string> SheetBound = new(StringComparer.OrdinalIgnoreCase)
     {
-        "INDIRECT", "CELL", "INFO", "SHEET", "SHEETS", "EVALUATE", "PY"
+        "INDIRECT", "CELL", "INFO", "SHEET", "SHEETS", "PY"
+    };
+
+    /// <summary>The same, old macro functions that a name can still call.</summary>
+    private static readonly HashSet<string> SheetBoundMacros = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "EVALUATE", "GET.CELL", "GET.DOCUMENT", "GET.WORKBOOK", "GET.FORMULA", "ACTIVE.CELL", "CALLER", "SELECTION", "TEXTREF", "ABSREF"
     };
 
     private EvalSafety(string? why, bool readsPosition, IReadOnlyCollection<string> calls, IReadOnlyCollection<string> names)
@@ -101,7 +107,8 @@ internal sealed class EvalSafety
         var reads = SubExpressionBuilder.FreeReads(root);
         // By what it reads, so that a LET name or parameter called cell or sheet isn't the function.
         // Without brackets too: MAP(a, INDIRECT).
-        onItsSheet ??= reads.Calls.Concat(reads.Names).Select(Bare).FirstOrDefault(SheetBound.Contains)?.ToUpperInvariant();
+        onItsSheet ??= (reads.Calls.Concat(reads.Names).Select(Bare).FirstOrDefault(SheetBound.Contains)
+                        ?? reads.Calls.FirstOrDefault(SheetBoundMacros.Contains))?.ToUpperInvariant();
         return new EvalSafety(why, position,
             reads.Calls.Where(c => !ExcelFunctions.IsNative(Bare(c))).ToList(),
             reads.Names.Where(IsDefinedName).ToList())

@@ -12,24 +12,37 @@ namespace LambdaBoss.FormulaBar.Evaluation;
 /// <param name="IsLocal">It belongs to one sheet, so the hidden sheet doesn't see it.</param>
 internal sealed record FoundName(string? RefersTo, bool IsLocal);
 
+/// <param name="WhyNot">Why the hidden sheet may not give the cell's value, as a sentence for the user; null when it does.</param>
+/// <param name="FromAddIn">Functions of other add-ins or VBA it uses, which can't be looked into; null for none.</param>
+internal sealed record HiddenSheetVerdict(string? WhyNot, string? FromAddIn = null);
+
 /// <summary>
 ///     Whether the hidden sheet gives the value the cell would: <c>INDIRECT("B2")</c> reads the sheet
 ///     it is on, so there it reads an empty one. What can't be told counts as no: better no value than
-///     a wrong one.
+///     a wrong one. Only for another add-in's function there is a value, with a hint: nearly all of them
+///     use nothing but their arguments.
 /// </summary>
 internal static class HiddenSheetCheck
 {
     /// <summary>Most defined names followed.</summary>
     internal const int MaxNames = 200;
 
-    /// <summary>Why it may not, as a sentence for the user; null when it does. Macro context.</summary>
-    public static string? WhyNot(Excel.Workbook wb, string formula, string? sheetName, string? address) =>
-        WhyNot(formula, !string.IsNullOrWhiteSpace(address), name => Find(wb, sheetName, name));
+    /// <summary>Checks a formula. Macro context.</summary>
+    public static HiddenSheetVerdict Of(Excel.Workbook wb, string formula, string? sheetName, string? address) =>
+        Of(formula, !string.IsNullOrWhiteSpace(address), name => Find(wb, sheetName, name));
 
     /// <param name="formula">What would be written on the hidden sheet.</param>
     /// <param name="sameAddress">It is written at the address of the cell it comes from.</param>
     /// <param name="find">A defined name, or null when the workbook has none called that.</param>
-    internal static string? WhyNot(string formula, bool sameAddress, Func<string, FoundName?> find)
+    internal static HiddenSheetVerdict Of(string formula, bool sameAddress, Func<string, FoundName?> find)
+    {
+        var foreign = new List<string>();
+        return WhyNot(formula, sameAddress, find, foreign) is { } why
+            ? new HiddenSheetVerdict(why)
+            : new HiddenSheetVerdict(null, foreign.Count > 0 ? string.Join(", ", foreign) : null);
+    }
+
+    private static string? WhyNot(string formula, bool sameAddress, Func<string, FoundName?> find, List<string> foreign)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<(string Text, string? Name)>();
@@ -54,10 +67,12 @@ internal static class HiddenSheetCheck
                     return "No value: the formula uses too many names to check.";
                 if (find(name) is not { } found)
                 {
-                    // An add-in's function may look at its cell, another workbook's name at its sheet.
-                    // Anything else unknown is a table, or #NAME? in the cell too.
-                    if (called || name.IndexOf('!') >= 0)
+                    // Another workbook's name may look at its sheet. What is called is an add-in's function,
+                    // and anything else unknown a table, or either is #NAME? in the cell too.
+                    if (name.IndexOf('!') >= 0)
                         return CantLookInto(name);
+                    if (called)
+                        foreign.Add(name);
                     continue;
                 }
 

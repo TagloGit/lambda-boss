@@ -879,6 +879,15 @@ internal sealed class DebuggerPanel : Border
         DockPanel.SetDock(label, Dock.Left);
         row.Children.Add(label);
 
+        if (result.FromAddIn is { } functions)
+        {
+            var hint = Line(muted: true);
+            hint.Text = "from another add-in";
+            hint.ToolTip = ResultCard.AddInHint(functions);
+            DockPanel.SetDock(hint, Dock.Right);
+            row.Children.Add(hint);
+        }
+
         var full = ValueText.Line(result, max: 2000);
         var value = new TextBlock
         {

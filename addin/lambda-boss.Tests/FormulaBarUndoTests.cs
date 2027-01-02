@@ -463,7 +463,10 @@ public class EvalSafetyTests
 public class HiddenSheetCheckTests
 {
     private static string? WhyNot(string formula, bool sameAddress = true, params (string Name, string? RefersTo, bool IsLocal)[] names) =>
-        HiddenSheetCheck.WhyNot(formula, sameAddress, n => names.Where(d => string.Equals(d.Name, n, StringComparison.OrdinalIgnoreCase))
+        Check(formula, sameAddress, names).WhyNot;
+
+    private static HiddenSheetVerdict Check(string formula, bool sameAddress, params (string Name, string? RefersTo, bool IsLocal)[] names) =>
+        HiddenSheetCheck.Of(formula, sameAddress, n => names.Where(d => string.Equals(d.Name, n, StringComparison.OrdinalIgnoreCase))
             .Select(d => new FoundName(d.RefersTo, d.IsLocal)).FirstOrDefault());
 
     [Theory]
@@ -509,15 +512,26 @@ public class HiddenSheetCheckTests
     }
 
     [Theory]
-    [InlineData("=MYUDF(1)")] // an add-in's function
     [InlineData("=Other.xlsx!rate")]
+    [InlineData("=Other.xlam!MYUDF(1)")]
+    [InlineData("=old")]
     [InlineData("=hidden+1")]
     [InlineData("=broken+1")]
     [InlineData("=away")]
     [InlineData("=mine")]
     public void WhatCantBeLookedInto_GivesNone(string formula) =>
-        Assert.StartsWith("No value: ", WhyNot(formula, true, ("hidden", null, false), ("broken", "=SUM(", false),
+        Assert.StartsWith("No value: ", WhyNot(formula, true, ("hidden", null, false), ("broken", "=SUM(", false), ("old", "=GET.CELL(48,A1)", false),
             ("away", "=!$B$2", false), ("mine", "=Sheet1!$B$2", true)));
+
+    [Fact]
+    public void AnotherAddInsFunction_GivesAValueWithAHint()
+    {
+        Assert.Equal(new HiddenSheetVerdict(null, "MYUDF, OTHER"),
+            Check("=MYUDF(1)+FN(2)", true, ("FN", "=LAMBDA(x, OTHER(x))", false)));
+        Assert.Equal(new HiddenSheetVerdict(null), Check("=SUM(1)", true));
+        Assert.Null(Check("=MYUDF(INDIRECT(\"A1\"))", true).FromAddIn);
+        Assert.NotNull(Check("=MYUDF(INDIRECT(\"A1\"))", true).WhyNot);
+    }
 
     [Fact]
     public void AnUnknownNameThatIsntCalled_IsATable() => Assert.Null(WhyNot("=ROWS(Sales)"));

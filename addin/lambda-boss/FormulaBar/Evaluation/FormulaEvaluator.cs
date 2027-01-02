@@ -181,7 +181,8 @@ internal static class FormulaEvaluator
         if (SheetEvaluator.TryEvaluate(wb, formula, sheetName, sourceAddress, out var why) is { } result)
             return result;
         // Before the question: a yes that clears the undo list must not end in a wrong value.
-        if (HiddenSheetCheck.WhyNot(wb, formula, sheetName, sourceAddress) is { } wrong)
+        var check = HiddenSheetCheck.Of(wb, formula, sheetName, sourceAddress);
+        if (check.WhyNot is { } wrong)
             return EvalResult.Refused(wrong, formula);
         var option = FormulaBarOptions.Get(FormulaBarOptions.EvalUndo);
         if (mayClearUndo != true && (mayClearUndo == false || option != "always") && !UndoListIsEmpty(app))
@@ -193,7 +194,7 @@ internal static class FormulaEvaluator
         }
 
         Logger.Info($"FormulaBar: evaluated on the hidden sheet: {why}");
-        return HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress);
+        return HiddenSheetEvaluator.Evaluate(wb, formula, sourceAddress) with { FromAddIn = check.FromAddIn };
     }
 
     /// <summary>Excel has nothing to undo, so a write costs nothing. False when that can't be told.</summary>
