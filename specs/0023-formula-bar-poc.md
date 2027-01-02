@@ -277,6 +277,8 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   than the seven old ones (Excel refuses `=#CALC!` and `=#SPILL!`, also inside an array).
 - A `SCAN` that carries an array makes Excel show its "Nested Arrays" warning bar over the sheet, also
   from the hidden sheet: the Steps table checks with a `REDUCE` first.
+- The editor never takes the keyboard from another window of the add-in (the popup, Gather, or the small one
+  that catches what is typed until they are up). After that it comes back once the cells have it.
 - Outside an edit, a click on the overlay gives the keyboard back to the sheet as the button comes
   up. Only a click in one of the debugger's boxes keeps it, until Enter or Esc.
 - WPF refuses a window `Owner` that was never shown: the results' window gets its owner at first show.
@@ -388,7 +390,16 @@ keys sent with no gap at all (a macro keyboard) can lose some while the overlay 
   While Excel's thread is busy it can't pass on keys it still holds. This makes a changed key order
   rarer; `KeyGate` is what has to rule it out.
 - **Before the first edit** the window types once into itself (`WarmUp`), the names are read once, and
-  the bar's own code is compiled on a background thread (`Precompile.cs`).
+  the bar's own code is compiled on a background thread (`Precompile.cs`). Then the first commit's reads
+  from Excel are done once ahead (`FormulaBarCommand.WarmUp.cs`), one small step per turn, only while
+  Excel is in front with no edit, no dialog, and no key or mouse for 300 ms. Each step makes one or
+  two new calls, then come the commit's own methods. They only read properties, from a plain timer and not
+  a macro, so the copy border, the clipboard, the undo list and the "changed" mark stay as they are.
+  Not warmed, since it would touch something: the clipboard, Excel's own edit, and our undo's offer.
+- **Where the time goes:** one log line per commit from the finishing key on, step by step (`StepTimes.cs`).
+  The same from F2 or `=` until the editor is open, or the first key kept meanwhile is drawn, but only if that
+  took over 500 ms. It counts from when the key was pressed: a busy Excel takes it late.
+  "Excel says changed" is the value going in.
 - **Two screens:** the list and the tip wait out of sight beside the overlay's own screen, so they have
   its scaling before they're shown (`OverlayGeometry.Waiting`), and open wholly on it (`Inside`). Not tried on two real screens.
 - **Protected View:** the bar stays away, and an edit under way waits for its own window.

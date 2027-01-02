@@ -144,6 +144,7 @@ internal sealed class BarLook
         look._values[nameof(FormulaBarTheme.SheetMuted)] = Brushes.Gray;
 
         look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.4; // WPF's own
+        look._values[nameof(FormulaBarTheme.StepperCorner)] = new CornerRadius(3);
         // Windows' blue left numbers at 1.6 to 1. Pale yellow is the tint that costs these colours least:
         // the green of numbers has nothing to spare, even on white. Solid, so that no mark darkens it.
         look.Selection = Frozen(Parse("#FFFFD8"));
@@ -177,10 +178,10 @@ internal sealed class BarLook
         var behind = plain.Concat(from mark in new[] { evaluated, origin, occurrence } from p in plain select Over(mark, p)).ToArray();
         // The editor's text colours stay as they are when selected, so they have to do for that too. The fill
         // is faint to leave them their colour: the edge shows where it ends.
-        var selection = WithAlpha(Of(ThemeKeys.FocusBorder), SelectionStrength);
+        var selection = WithAlpha(Of(ThemeKeys.TextSelection), SelectionStrength);
         behind = behind.Concat(behind.Select(b => Over(selection, b))).ToArray();
         look.Selection = Frozen(selection);
-        look.SelectionEdge = FrozenPen(Of(ThemeKeys.FocusBorder));
+        look.SelectionEdge = FrozenPen(Of(ThemeKeys.TextSelection));
         look.OldCardOpacity = 1;
         var panels = new[] { page, panel, line, status, tip };
         var rows = new[] { page, row };
@@ -263,6 +264,7 @@ internal sealed class BarLook
         Set(nameof(FormulaBarTheme.SheetMuted), Readable(Of(ThemeKeys.Muted), page));
 
         look._values[nameof(FormulaBarTheme.BoxSelection)] = 0.2;
+        look._values[nameof(FormulaBarTheme.StepperCorner)] = theme.Resources[ThemeKeys.RadiusBadge];
         look.Sizes(options.TextScale, (FontFamily)theme.Resources[ThemeKeys.CodeFont], (FontFamily)theme.Resources[ThemeKeys.UiFont]);
 
         // The theme's controls at the bar's own, smaller sizes.
@@ -288,7 +290,8 @@ internal sealed class BarLook
                      (nameof(FormulaBarTheme.CardRowHeight), 17), (nameof(FormulaBarTheme.CardCellMaxWidth), 140),
                      (nameof(FormulaBarTheme.NearMaxWidth), 560), (nameof(FormulaBarTheme.SideWidth), 300),
                      (nameof(FormulaBarTheme.ListWidth), 620), (nameof(FormulaBarTheme.TipWidth), 760),
-                     (nameof(FormulaBarTheme.OptionsWidth), 620), (nameof(FormulaBarTheme.OptionsChoiceWidth), 230)
+                     (nameof(FormulaBarTheme.OptionsWidth), 620), (nameof(FormulaBarTheme.OptionsChoiceWidth), 230),
+                     (nameof(FormulaBarTheme.CardsHeight), 300), (nameof(FormulaBarTheme.SheetTextWidth), 460), (nameof(FormulaBarTheme.SheetHeight), 520)
                  })
             _values[name] = size * scale;
     }

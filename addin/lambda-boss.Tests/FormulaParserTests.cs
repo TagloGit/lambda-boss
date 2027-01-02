@@ -74,6 +74,8 @@ public class FormulaParserTests
     [InlineData("=A1+B1*C1")]
     [InlineData("=2^3^2")]
     [InlineData("=-A1^2")]
+    [InlineData("=2 ^ - A1 ^ +B1 %")]
+    [InlineData("=SUM(A1 .:. B9, 1.:.2, \"A1:.B9\", 1.5, .5, a.b) + B1:@INDEX(B:B, 2)")]
     [InlineData("=A1&B1&C1")]
     [InlineData("=A1<=B1")]
     [InlineData("=A1<>B1")]
@@ -233,12 +235,50 @@ public class FormulaParserTests
     }
 
     [Fact]
-    public void Parse_UnaryMinusIsLooserThanExponent()
+    public void Parse_SignIsTighterThanExponentAndPercent()
     {
-        // -A1^2 == -(A1^2).
-        var unary = Assert.IsType<UnaryNode>(Root("=-A1^2"));
-        Assert.Equal("-", unary.Operator);
-        Assert.IsType<BinaryNode>(unary.Operand);
+        // In Excel -3^2 is 9, so -A1^2 == (-A1)^2 (#620).
+        var power = Assert.IsType<BinaryNode>(Root("=-A1^2"));
+        Assert.Equal("^", power.Operator);
+        Assert.IsType<UnaryNode>(power.Left);
+
+        Assert.IsType<UnaryNode>(Assert.IsType<PostfixNode>(Root("=-A1%")).Operand);
+        Assert.IsType<UnaryNode>(Assert.IsType<BinaryNode>(Root("=-A1*2")).Left);
+    }
+
+    [Theory]
+    [InlineData("=A1:.B9", "A1", ":.", "B9")]
+    [InlineData("=A1.:B9", "A1", ".:", "B9")]
+    [InlineData("=A1.:.B9", "A1", ".:.", "B9")]
+    [InlineData("=$A.:.$B", "$A", ".:.", "$B")]
+    [InlineData("=1.:.5", "1", ".:.", "5")]
+    [InlineData("=Data!A1:.Data!B9", "Data!A1", ":.", "Data!B9")]
+    [InlineData("=t[x].:.t[y]", "t[x]", ".:.", "t[y]")]
+    public void Parse_TrimmedRange(string formula, string left, string op, string right)
+    {
+        var range = Assert.IsType<BinaryNode>(Root(formula));
+        Assert.Equal(":", range.Operator);
+        Assert.Equal(op, range.OperatorToken!.Text);
+        Assert.Equal(left, Assert.IsType<LeafNode>(range.Left).Text);
+        Assert.Equal(right, Assert.IsType<LeafNode>(range.Right).Text);
+    }
+
+    [Fact]
+    public void Parse_RangeEndWithAt()
+    {
+        // B1:@INDEX(B:B,2):C3 == (B1:(@INDEX(B:B,2))):C3.
+        var outer = Assert.IsType<BinaryNode>(Root("=B1:@INDEX(B:B,2):C3"));
+        var at = Assert.IsType<UnaryNode>(Assert.IsType<BinaryNode>(outer.Left).Right);
+        Assert.Equal("@", at.Operator);
+        Assert.IsType<FunctionCallNode>(at.Operand);
+    }
+
+    [Fact]
+    public void Parse_ExponentCanBeSigned()
+    {
+        // 2^-A1^2 == (2^-A1)^2.
+        var outer = Assert.IsType<BinaryNode>(Root("=2^-A1^2"));
+        Assert.IsType<UnaryNode>(Assert.IsType<BinaryNode>(outer.Left).Right);
     }
 
     [Fact]

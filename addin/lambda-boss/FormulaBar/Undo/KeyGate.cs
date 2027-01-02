@@ -174,21 +174,6 @@ internal static class KeyGate
         }
     }
 
-    /// <summary>
-    ///     Excel says another of its windows is active. With no key waiting, what this thread takes from now on was
-    ///     typed there: the timer that says so else comes only every 100 ms. Each of the two threads.
-    /// </summary>
-    public static void NoteArrived()
-    {
-        var since = NoteWindow().Since;
-        if (IsKeyWaiting)
-            return;
-        if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
-            _excelFree = Math.Max(Environment.TickCount, since + 1);
-        else
-            _overlayFree = Math.Max(Environment.TickCount, since + 1);
-    }
-
     /// <summary>See <see cref="GateKeeper.EditWindow" />. Excel's thread.</summary>
     public static void EditIn(IntPtr window)
     {
@@ -288,7 +273,11 @@ internal static class KeyGate
     }
 
     /// <summary>A key waits for this thread to take it.</summary>
-    private static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
+    /// <summary>For this thread.</summary>
+    public static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
+
+    /// <summary>A key or a click waits for this thread to take it.</summary>
+    public static bool IsInputWaiting => GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0;
 
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
@@ -306,6 +295,15 @@ internal static class KeyGate
         FormulaBarNative.GetWindowThreadProcessId(window, out var process);
         return window != IntPtr.Zero && process == OwnProcess;
     }
+
+    /// <summary>
+    ///     A window of the rest of the add-in is in front: the popup, Gather, or the one that catches what is
+    ///     typed until they are up. They have a thread of their own. The overlay's thread.
+    /// </summary>
+    public static bool IsInWindowOfAddIn =>
+        FormulaBarNative.GetForegroundWindow() is var front && IsOurs(front)
+        && FormulaBarNative.GetWindowThreadProcessId(front, out _) is var thread
+        && thread != _excelThread && thread != FormulaBarNative.GetCurrentThreadId();
 
     /// <summary>The overlay or a workbook's window is in front, with no dialog, and a key goes to the cells or the overlay. Any thread.</summary>
     public static bool IsInCells
@@ -669,7 +667,7 @@ internal static class KeyGate
             if (!_beeped)
                 MessageBeep(0xFFFFFFFF);
             _beeped = true;
-            Tell?.Invoke(LostText(keys, afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
+            Tell?.Invoke(LostText(afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
@@ -699,21 +697,19 @@ internal static class KeyGate
         {
             if (typedOn == 0 && !again)
                 MessageBeep(0xFFFFFFFF);
-            Tell?.Invoke($"{(missing == 1 ? "1 key or click was" : $"{missing} keys or clicks were")} lost here. Check it, then press Enter again."
-                         + (typedOn == 0 ? "" : $" ({typedOn} typed after Enter dropped.)"));
+            Tell?.Invoke("Keys or clicks were lost here. Check it, then press Enter again."
+                         + (typedOn == 0 ? "" : " (What you typed after Enter was dropped.)"));
         }
 
         public void Log(string message) => KeyGate.Log(message);
     }
 
     /// <param name="isOpen">There is an entry that the keys can be missing from.</param>
-    internal static string LostText(int keys, bool afterEnter, bool isOpen)
-    {
-        var (what, were) = keys == 1 ? ("1 key or click", "was") : ($"{keys} keys or clicks", "were");
-        return afterEnter ? $"{what} after Enter {were} dropped."
-            : isOpen ? $"{what} {were} lost. Check the formula before you press Enter."
-            : $"{what} {were} lost. If something didn't happen, do it again.";
-    }
+    /// <remarks>Without a number: it can't always be known, and one too low has the user look for too little.</remarks>
+    internal static string LostText(bool afterEnter, bool isOpen) =>
+        afterEnter ? "Keys or clicks after Enter were dropped."
+        : isOpen ? "Keys or clicks were lost. Check the formula before you press Enter."
+        : "Keys or clicks were lost. If something didn't happen, do it again.";
 
     /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
     public static Action<string>? Tell { get; set; }
@@ -764,6 +760,32 @@ internal static class KeyGate
             Keeper.LoseClick();
     }
 
+    /// <summary>A key of the formula's that can't be put in its place.</summary>
+    public static void LoseKey(ushort vk)
+    {
+        using (Gate.Enter())
+            Keeper.LoseKey(new KeyStroke(vk, false));
+    }
+
+    /// <summary>The workbook's window in front, or the last one that was. Any thread.</summary>
+    public static IntPtr LastExcelWindow => NoteWindow().Last;
+
+    private const int CaughtUpMs = 3 * FreeMs;
+
+    /// <summary>
+    ///     The overlay's thread has come round with no key waiting, just now and since this workbook came in
+    ///     front: what was typed before is in the formula. Any thread.
+    /// </summary>
+    public static bool IsOverlayCaughtUp
+    {
+        get
+        {
+            var since = NoteWindow().Since;
+            var free = _overlayFree;
+            return free - since > 0 && Environment.TickCount - free <= CaughtUpMs;
+        }
+    }
+
     private static void NoteFront()
     {
         var front = FormulaBarNative.GetForegroundWindow();
@@ -794,7 +816,8 @@ internal static class KeyGate
         lock (WindowLock)
         {
             var front = FormulaBarNative.GetForegroundWindow();
-            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window)
+            // A window of our own with no workbook behind it (a list, say) is not another workbook.
+            if (IsOurs(front) && FormulaBarNative.RootOwnerOf(front) is var now && now != _window && FormulaBarNative.GetWindowThreadProcessId(now, out _) == _excelThread)
                 (_windowBefore, _window, _windowSince) = (_window, now, Environment.TickCount);
             return (_window, _windowSince, _windowBefore);
         }
@@ -815,7 +838,11 @@ internal static class KeyGate
         if (onExcel)
             NoteLongHold();
         else
+        {
             _overlayRan = Environment.TickCount;
+            SlowWork.NotePause();
+        }
+
         if (IsKeeping)
             using (Gate.Enter())
                 Keeper.LookAway();
@@ -823,7 +850,7 @@ internal static class KeyGate
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
                     hung: Environment.TickCount - _overlayRan > 500);
-        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+        if (IsInputWaiting)
             return;
         if (onExcel)
             _excelFree = Environment.TickCount;

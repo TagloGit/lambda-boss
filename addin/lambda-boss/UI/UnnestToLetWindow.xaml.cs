@@ -54,7 +54,10 @@ public partial class UnnestToLetWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
+        RowKeys.Attach(StepsList);
+        RowKeys.StartIn(this, StepsList);
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
         var layout = new DialogLayout(new DialogParts
@@ -68,9 +71,15 @@ public partial class UnnestToLetWindow
             Footer = Footer,
             Status = StatusText,
             Frames = new[] { EditFrame },
-            Capped = new FrameworkElement[] { EditFrame }
+            Capped = new FrameworkElement[] { EditFrame },
+            CanShowFormula = true,
+            KeepEditLabel = true
         });
-        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), layout.Arrange);
+        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            Arrange();
+        });
         _result = initial;
         _recompute = recompute;
 
@@ -79,6 +88,8 @@ public partial class UnnestToLetWindow
 
         BuildRowsFromSteps(initial.Steps);
         StepsList.ItemsSource = _rows;
+        StepsList.GotKeyboardFocus += (_, e) => ShowFormulaRows((e.NewFocus as FrameworkElement)?.DataContext as UnnestStepRowVm);
+        ShowFormulaRows();
         preview?.Follow(StepsList, row => (row as UnnestStepRowVm)?.Name);
 
         NoStepsText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -102,6 +113,68 @@ public partial class UnnestToLetWindow
     {
         foreach (var row in _rows)
             row.Restyle();
+    }
+
+    private DataTemplate? _tableRow;
+    private UnnestStepRowVm? _at;
+
+    private void Arrange()
+    {
+        _tableRow ??= StepsList.ItemTemplate;
+        var rows = Theme.Options.InFormula ? (DataTemplate)Resources["FormulaRow"] : _tableRow;
+        if (!ReferenceEquals(StepsList.ItemTemplate, rows))
+            StepsList.ItemTemplate = rows;
+        StepsHeading.Text = Theme.Options.InFormula ? "" : "Steps";
+        if (Theme.Options.InFormula)
+            EditHeader.Margin = new Thickness(0, 0, 0, 6);
+        else
+            EditHeader.SetResourceReference(MarginProperty, ThemeKeys.GapHeading);
+        ShowFormulaRows();
+    }
+
+    /// <summary>
+    ///     With names edited in the formula: each step's line in colour, and the formula's start and end
+    ///     round them. <paramref name="at" /> is the row the keyboard came to.
+    /// </summary>
+    private void ShowFormulaRows(UnnestStepRowVm? at = null)
+    {
+        _at = at ?? _at;
+        // The frame asks before the constructor has set the fields, and the constructor asks again.
+        if (_result == null || StepsList.ItemsSource == null)
+            return;
+        var on = Theme.Options.InFormula;
+        FormulaHead.Visibility = FormulaTail.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on)
+            return;
+        var names = _rows.Where(r => r.Include).Select(r => r.Name).ToList();
+        CodeLine Line(string text) => new(text, names,
+            _at is { Include: true } && text.IndexOf(_at.Name, StringComparison.OrdinalIgnoreCase) >= 0 ? _at.Name : null);
+        foreach (var row in _rows)
+            row.Code = Line(row.Rhs + ",");
+        // With every step put back there is no LET.
+        var bare = names.Count == 0;
+        if (_result.Body == null)
+        {
+            // Some of it has no row: the whole formula goes under the rows that there are.
+            FormulaHead.Visibility = Visibility.Collapsed;
+            CodeLine.SetOf(FormulaTail, Line("\n" + _result.SynthesisedLet));
+            return;
+        }
+
+        CodeLine.SetOf(FormulaHead, Line(bare ? "=" : "=LET("));
+        CodeLine.SetOf(FormulaTail, Line("    " + _result.Body!.Replace("\n", "\n    ") + (bare ? "" : "\n)")));
+    }
+
+    // Colouring every line again at each letter holds up typing once the formula is long.
+    private DebouncedAction? _rowsLater;
+
+    private void ShowFormulaRowsSoon()
+    {
+        _rowsLater ??= new DebouncedAction(TimeSpan.FromMilliseconds(120), () => ShowFormulaRows());
+        if (_result.SynthesisedLet.Length > 400)
+            _rowsLater.Trigger();
+        else
+            ShowFormulaRows();
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -249,15 +322,20 @@ public partial class UnnestToLetWindow
             // the existing VMs (matched by Key) so the row list stays stable.
             var rhsByKey = newResult.Steps.ToDictionary(s => s.Key, s => s.Rhs, StringComparer.Ordinal);
             foreach (var vm in _rows)
+            {
                 if (rhsByKey.TryGetValue(vm.Key, out var rhs))
                     vm.Rhs = rhs;
+                if (newResult.Kept.ContainsKey(vm.Key))
+                    vm.Include = true;
+            }
         }
         finally
         {
             _suppressRecompute = false;
         }
 
-        RefreshStatusText();
+        ShowFormulaRowsSoon();
+        UpdateSaveButtonEnabled(RevalidateNames());
         UpdateSelectAllState();
     }
 
@@ -286,14 +364,14 @@ public partial class UnnestToLetWindow
             else
             {
                 var shapeOk = ExcelNameValidator.Validate(vm.Name).IsValid;
-                valid = shapeOk && !dupes.Contains(vm);
+                valid = shapeOk && !dupes.Contains(vm) && !_result.NameClashes.ContainsKey(vm.Key);
                 if (!valid) allValid = false;
             }
 
             vm.IsNameValid = valid;
         }
 
-        return allValid;
+        return allValid && _result.NameClashes.Count == 0;
     }
 
     private void UpdateSaveButtonEnabled(bool allValid)
@@ -310,7 +388,13 @@ public partial class UnnestToLetWindow
     {
         if (!_namesValid)
         {
-            StatusText.Text = InvalidNameStatusText;
+            StatusText.Text = _result.NameClashes.Values.FirstOrDefault() ?? InvalidNameStatusText;
+            return;
+        }
+
+        if (_result.Kept.Count > 0)
+        {
+            StatusText.Text = NameMarks.KeptSummary(_result.Kept);
             return;
         }
 
@@ -368,6 +452,29 @@ public class UnnestStepRowVm : INotifyPropertyChanged
 
     public string Key { get; }
     public string BadgeText { get; }
+
+    /// <summary>Beside its line of formula, which already shows the function or operator.</summary>
+    public string LineNote => BadgeText == "input" ? BadgeText : "";
+
+    /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
+    public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+
+    public double WrapHeight => Wrap == TextWrapping.Wrap ? 64 : double.PositiveInfinity;
+
+    private CodeLine? _code;
+
+    /// <summary>Its formula in colour, when names are edited in the formula.</summary>
+    public CodeLine? Code
+    {
+        get => _code;
+        internal set
+        {
+            if (_code is { } was && value is { } now && was.Text == now.Text && was.Marked == now.Marked && was.Names.SequenceEqual(now.Names))
+                return;
+            _code = value;
+            OnPropertyChanged();
+        }
+    }
 
     public string Name
     {

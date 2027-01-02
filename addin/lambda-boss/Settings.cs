@@ -262,6 +262,25 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string InputRows { get; set; } = "value";
 
+    /// <summary>Enter after a variable's name in State: "save" or "next" (to the next one; Enter on the empty row saves).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string StateEnter { get; set; } = "save";
+
+    /// <summary>Enter in Check Formula when it offers one fix: "close" or "fix" (use it). Tab, Enter uses it either way.</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CheckEnter { get; set; } = "close";
+
+    /// <summary>The prefix offered when loading a library: "own" (the library's), "none" or "last" (none if the last one was loaded without).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string LoadPrefix { get; set; } = "own";
+
+    /// <summary>The last library was loaded without a prefix.</summary>
+    public bool LastLoadBare { get; set; }
+
+    /// <summary>The Settings window: "tabs" or "page" (everything on one page).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string SettingsShows { get; set; } = "tabs";
+
     /// <summary>The popup's commands before typing: "listed" (always the same), "recent" or "used" (most used first).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string CommandOrder { get; set; } = "listed";

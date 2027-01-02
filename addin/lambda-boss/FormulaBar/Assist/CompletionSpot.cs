@@ -109,7 +109,7 @@ internal static class CompletionSpots
         }
 
         var start = caret;
-        while (start > 0 && FormulaScan.IsNameChar(text[start - 1]))
+        while (start > 0 && FormulaScan.IsNameChar(text[start - 1]) && !FormulaScan.IsAfterColon(text, start - 1))
             start--;
         var wholeStart = start;
         var run = text.Substring(start, caret - start);
@@ -199,11 +199,13 @@ internal static class CompletionSpots
         var before = text[start - 1];
         if (before is '!' or '$' or '#' or '"' or ']' or ')' or '}' or '\'')
             return false;
-        if (before != ':')
+        var end = FormulaScan.IsAfterColon(text, start - 1) ? start - 2 : start - 1;
+        if (text[end] != ':')
             return true;
 
         // After a range's colon: a column for A:A, and one letter more often starts a column than a function.
-        var end = start - 1;
+        if (end > 0 && text[end - 1] == '.')
+            end--; // A.:A
         var from = end;
         while (from > 0 && (FormulaScan.IsNameChar(text[from - 1]) || text[from - 1] == '$'))
             from--;

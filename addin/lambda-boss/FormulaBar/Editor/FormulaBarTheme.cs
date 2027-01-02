@@ -81,6 +81,7 @@ internal static class FormulaBarTheme
     public static Brush StepperBorder => Get<Brush>();
     public static Brush StepperForeground => Get<Brush>();
     public static Brush StepperOff => Get<Brush>();
+    public static CornerRadius StepperCorner => Get<CornerRadius>();
     public static Brush RenameBorder => Get<Brush>();
 
     /// <summary>A text box draws its selection over the text, this strongly.</summary>
@@ -94,6 +95,9 @@ internal static class FormulaBarTheme
     public static double CardCellMaxWidth => Get<double>();
     public static double NearMaxWidth => Get<double>();
     public static double SideWidth => Get<double>();
+
+    /// <summary>The results under the formula scroll from this height on.</summary>
+    public static double CardsHeight => Get<double>();
     public const double PanelHeight = 190;
     public static Brush CardBackground => Get<Brush>();
     public static Brush CardBorder => Get<Brush>();
@@ -117,6 +121,8 @@ internal static class FormulaBarTheme
     // ---- the key sheet
     public static Brush SheetBorder => Get<Brush>();
     public static Brush SheetMuted => Get<Brush>();
+    public static double SheetTextWidth => Get<double>();
+    public static double SheetHeight => Get<double>();
 
     // ---- the options window
     public static double OptionsWidth => Get<double>();
