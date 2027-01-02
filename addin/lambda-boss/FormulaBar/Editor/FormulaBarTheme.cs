@@ -29,6 +29,23 @@ internal static class FormulaBarTheme
     public static readonly Brush BracketLone = Frozen(0xF8, 0xC4, 0xC4);
     public static readonly Brush ButtonForeground = Frozen(0x80, 0x80, 0x80);
 
+    // Results and the debugger
+    public const double SmallFontSize = 11;
+    public const double CardRowHeight = 17;
+    public const double CardCellMaxWidth = 140;
+    public const double NearMaxWidth = 560;
+    public const double SideWidth = 300;
+    public const double PanelHeight = 190;
+    public static readonly Brush CardBackground = Frozen(0xFA, 0xFA, 0xFA);
+    public static readonly Brush CardBorder = Frozen(0xC8, 0xC8, 0xC8);
+    public static readonly Brush CardPinned = EditingBorder;
+    public static readonly Brush CardHeader = Frozen(0x40, 0x40, 0x40);
+    public static readonly Brush CardMuted = Frozen(0x70, 0x70, 0x70);
+    public static readonly Brush CardError = Frozen(0xC0, 0x00, 0x00);
+    public static readonly Brush CardBoolean = Frozen(0x00, 0x33, 0xB3);
+    public static readonly Brush CardGridLine = Frozen(0xE6, 0xE6, 0xE6);
+    public static readonly Brush CardLink = Frozen(0x0B, 0x5C, 0xAD);
+
     private static readonly Brush Function = Frozen(0x00, 0x33, 0xB3);
     private static readonly Brush Reference = Frozen(0xB3, 0x5C, 0x00);
     private static readonly Brush DefinedName = Frozen(0x00, 0x7A, 0x7A);

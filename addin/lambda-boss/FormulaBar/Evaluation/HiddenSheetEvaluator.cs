@@ -62,6 +62,8 @@ internal static class HiddenSheetEvaluator
             var clock = Stopwatch.StartNew();
             try
             {
+                // A text format left here (=A2:A5 takes its cells' formats) would store the formula as text.
+                Set(cell, "NumberFormat", "General");
                 Set(cell, "Formula2", formula);
             }
             catch (Exception ex) when (ex is COMException or TargetInvocationException)
@@ -95,7 +97,8 @@ internal static class HiddenSheetEvaluator
         {
             try
             {
-                cell?.ClearContents();
+                // The formats too: =A2 takes A2's text format, and the next formula would be stored as text.
+                cell?.Clear();
             }
             catch (Exception ex)
             {

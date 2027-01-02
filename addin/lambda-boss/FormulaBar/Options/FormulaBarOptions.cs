@@ -180,7 +180,7 @@ internal static class FormulaBarOptions
 
     public static readonly BarOption EvalUndo = Pick("eval-undo", "Results", "When a value would cost Excel's undo list",
         "Most values don't touch undo. A long formula has to be written to a hidden sheet, which clears it.", "ask", "ask", "always",
-        ("ask", "Ask: press F9 again"), ("always", "Go ahead"), ("never", "Don't"));
+        ("ask", "Ask: F9 goes ahead"), ("always", "Go ahead"), ("never", "Don't"));
 
     public static readonly BarOption Steppers = Switch("steppers", "Results", "Step controls on REDUCE, SCAN, MAP",
         "Alt+Left and Alt+Right step. Ctrl+Shift+G opens the debugger in every setting.", false, false, true);

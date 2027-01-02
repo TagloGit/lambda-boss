@@ -6,7 +6,9 @@ using System.Windows.Threading;
 
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Folds;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Results;
 
 namespace LambdaBoss.FormulaBar.Debugger;
@@ -15,26 +17,24 @@ namespace LambdaBoss.FormulaBar.Debugger;
 ///     Fold steppers in the editor and the debugger panel (spec 0023, #7–#10, #15–#17, #26).
 ///     <list type="bullet">
 ///         <item>
-///             Every fold <see cref="FoldFinder" /> finds gets a <c>‹ k / n ›</c> after its LAMBDA's
-///             parameters (inline UI, never in the text). n is counted at the outer folds' steps; a
-///             fold that can't be counted shows <c>–</c> with the reason on hover.
+///             With option <c>steppers</c> on, every fold <see cref="FoldFinder" /> finds gets a
+///             <c>‹ k / n ›</c> after its LAMBDA's parameters (inline UI, never in the text). n is
+///             counted at the outer folds' steps; a fold that can't be counted shows <c>–</c> with the
+///             reason on hover. With it off, nothing is drawn or counted until asked.
 ///         </item>
 ///         <item>
-///             Click ‹ ›, or with the caret in the LAMBDA's body Alt+Left/Right (Alt+Home/End for the
-///             first/last step). Stepping an outer fold re-counts the inner ones (their k clamped).
-///             Evaluation after a step waits for 120 ms of quiet (a held Alt+Right).
+///             Alt+Left/Right (Alt+Home/End for the first/last step) with the caret in the LAMBDA steps
+///             it, in every setting. Stepping an outer fold counts the inner ones again (their k
+///             clamped). Evaluation after a step waits for 120 ms of quiet (a held Alt+Right).
 ///         </item>
 ///         <item>
-///             While steppers exist, F9 / Ctrl+Click / auto-on-<c>)</c> / pins on a span in a stepped
-///             body evaluate at the current steps (<see cref="FormulaBarResults.StepContext" />), pins
-///             re-evaluate on a step, and a step card shows the stepped fold's body at step k.
+///             F9, Ctrl+Click and pins on a span in a LAMBDA's body evaluate at the folds' steps
+///             (<see cref="FormulaBarResults.StepFor" />); after a step the value shown is read again.
 ///         </item>
 ///         <item>Ctrl+Shift+G toggles the <see cref="DebuggerPanel" /> under the editor.</item>
 ///     </list>
-///     Steppers are live while the overlay edits, or while the panel is open on the cell it was
-///     opened on (Ctrl+Shift+G, or "Debug this cell" in it). Counting and the panel's evaluations
-///     are COM writes, which clear Excel's undo, so a move of Excel's selection never starts them.
-///     Window thread only.
+///     Evaluations go through the results' <see cref="EvalGate" />: what follows by itself never clears
+///     Excel's undo list unless the user agreed. Window thread only.
 /// </summary>
 internal sealed class FormulaBarDebugger
 {
@@ -46,15 +46,17 @@ internal sealed class FormulaBarDebugger
     private readonly StepperGenerator _generator = new();
     private readonly DispatcherTimer _countTimer;
     private readonly DispatcherTimer _stepTimer;
-    private readonly StackPanel _stepCardHost = new() { Visibility = Visibility.Collapsed };
-    private readonly ResultCard _stepCard = new(pinnable: false);
 
     private SourceCell? _source;
     private int _countGeneration;
-    private int _cardGeneration;
     private string? _activeKey;
-    private bool _stepCardClosed;
+    private bool _stepped;
+    private bool _recountAsked;
+    private SourceCell? _askedSource;
     private SourceCell? _panelSource;
+
+    /// <summary>The step key whose count asks about the undo list, in the status line: F9 goes ahead with it.</summary>
+    private StepMove? _askedCount;
     private bool _shutdown;
 
     /// <summary>The docked panel was closed by the end of an edit: the next edit opens it again.</summary>
@@ -67,35 +69,30 @@ internal sealed class FormulaBarDebugger
         var editor = overlay.Editor;
         editor.TextArea.TextView.ElementGenerators.Add(_generator);
 
-        _stepCard.CloseClicked += (_, _) =>
-        {
-            _stepCardClosed = true;
-            HideStepCard();
-            _overlay.ReturnFocusToExcel();
-        };
-        _stepCardHost.Children.Add(_stepCard);
         Panel = new DebuggerPanel(this);
-        overlay.ExtrasPanel.Children.Add(_stepCardHost);
         overlay.ExtrasPanel.Children.Add(Panel);
 
-        results.StepContext = (text, start, end) =>
-            IsLive && _overlay.Source is { } src
-                ? State.ContextForSpan(text, start, end, src.Sheet, src.Address, src.Workbook)
-                : null;
+        results.StepFor = StepForAsync;
 
         _countTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CountDelayMs) };
         _countTimer.Tick += (_, _) => Recount();
         _stepTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(StepDelayMs) };
         _stepTimer.Tick += (_, _) => AfterStep();
 
-        editor.TextChanged += (_, _) => ScheduleCount();
+        editor.TextChanged += (_, _) =>
+        {
+            ForgetCountQuestion();
+            ScheduleCount();
+        };
         editor.TextArea.PreviewKeyDown += OnEditorKeyDown;
         editor.TextArea.Caret.PositionChanged += (_, _) => Panel.CaretMoved();
         overlay.SourceChanged += (_, _) => OnSourceChanged();
+        FormulaBarOptions.Changed += OnOptionsChanged;
         overlay.EditStarted += (_, _) =>
         {
             // The sheet's data may have changed since the counts: count again, using them meanwhile.
             State.MarkStale();
+            ForgetCountQuestion(); // it said to click; in the edit F9 is the yes
             if (_reopenOnEdit)
             {
                 // Closed when the last edit ended (docked): back on the cell now being edited.
@@ -108,6 +105,8 @@ internal sealed class FormulaBarDebugger
         };
         overlay.EditEnded += (_, _) =>
         {
+            _askedSource = null;
+            ForgetCountQuestion();
             // Docked, the panel hangs under the bar over the grid's top rows, where clicks would land
             // on it: it closes with the edit and comes back on the next one. Floating, it stays.
             if (Panel.IsOpen && !_overlay.IsFloating && !_shutdown)
@@ -129,17 +128,23 @@ internal sealed class FormulaBarDebugger
 
     public StepperState State { get; } = new();
 
-    public FoldStepper Stepper { get; } = new();
+    /// <summary>The folds' evaluations, as something that follows by itself (see <see cref="EvalGate" />).</summary>
+    /// <param name="wanted">False once a newer run took over: it then isn't evaluated.</param>
+    public FoldStepper Stepper(Func<bool>? wanted = null) => Gate.Stepper(EvalAsk.Automatic, wanted);
+
+    public EvalGate Gate => _results.Gate;
 
     public DebuggerPanel Panel { get; }
 
+    private static bool InlineOn => FormulaBarOptions.IsOn(FormulaBarOptions.Steppers);
+
     /// <summary>
-    ///     Steppers are drawn and used, and the panel evaluates: the overlay edits, or the panel is
-    ///     open on the cell it was opened on.
+    ///     The folds are counted and stepped: the panel is open on this cell, the user stepped or asked
+    ///     for a value in a LAMBDA, or the overlay edits with the inline steppers on.
     /// </summary>
     public bool IsLive =>
-        !_shutdown && (_overlay.IsEditing
-                       || (Panel.IsOpen && _panelSource is not null && _panelSource == _overlay.Source));
+        !_shutdown && _overlay.Source is { } source
+                   && ((_overlay.IsEditing && InlineOn) || (Panel.IsOpen && _panelSource == source) || _askedSource == source);
 
     /// <summary>The fold last stepped (still in the text), or null.</summary>
     public Fold? ActiveFold => _activeKey is null ? null : State.Folds.FirstOrDefault(f => State.KeyOf(f) == _activeKey);
@@ -153,6 +158,9 @@ internal sealed class FormulaBarDebugger
         _overlay.Source is { } src
             ? new FoldContext(State.Formula, src.Sheet, Array.Empty<FoldStep>(), src.Address, src.Workbook)
             : null;
+
+    /// <summary>Every fold is counted for the text shown: nothing is waiting because the formula is slow.</summary>
+    public bool IsSettled => IsCurrent && State.Folds.All(f => !State.NeedsCount(f));
 
     /// <summary>True when the folds were found in the text the editor shows now.</summary>
     public bool IsCurrent => State.Formula == _overlay.Text;
@@ -174,6 +182,9 @@ internal sealed class FormulaBarDebugger
             return;
         _reopenOnEdit = false; // an explicit open or close stands
         _panelSource = open ? _overlay.Source : null;
+        _recountAsked = open;
+        NeedsConfirm = null;
+        Panel.Forget();
         Panel.SetOpen(open);
         _overlay.RequestLayout();
         ScheduleCount(immediately: true);
@@ -183,11 +194,11 @@ internal sealed class FormulaBarDebugger
     public void Shutdown()
     {
         _shutdown = true;
+        FormulaBarOptions.Changed -= OnOptionsChanged;
         _countTimer.Stop();
         _stepTimer.Stop();
         _countGeneration++;
-        _cardGeneration++;
-        _results.StepContext = null;
+        _results.StepFor = null;
         Panel.Shutdown();
     }
 
@@ -203,7 +214,7 @@ internal sealed class FormulaBarDebugger
         // A count in flight was made at the old step: it mustn't be stored (AfterStep counts again).
         _countGeneration++;
         _activeKey = State.KeyOf(fold);
-        _stepCardClosed = false;
+        _stepped = true;
         Redraw();
         Panel.StepChanged();
         _stepTimer.Stop();
@@ -229,10 +240,10 @@ internal sealed class FormulaBarDebugger
         if (_overlay.Source != _source)
         {
             _source = _overlay.Source;
+            ForgetCountQuestion();
             State.Clear();
             _activeKey = null;
-            _stepCardClosed = false;
-            HideStepCard();
+            _askedSource = null;
             Panel.SourceChanged();
         }
 
@@ -254,13 +265,20 @@ internal sealed class FormulaBarDebugger
                 // Mid-typing the text doesn't parse: the steppers go until it does. Their steps are
                 // kept (also while not live), so they come back where they were.
                 ClearMarks();
-                HideStepCard();
                 Panel.Refresh();
                 return;
             }
 
             var changed = State.Update(text);
             Redraw();
+            if (Gate.IsSlow && !_recountAsked)
+            {
+                // Typing on with a slow formula: count again only when asked, and say so.
+                Panel.Refresh();
+                return;
+            }
+
+            _recountAsked = false;
             if (await CountMissing(generation) is not { } counted)
                 return;
             if (changed || counted > 0)
@@ -283,7 +301,8 @@ internal sealed class FormulaBarDebugger
         {
             if (_shutdown || !IsLive || !IsCurrent)
                 return;
-            if (await CountMissing(generation) is null)
+            // Inner folds that can't be counted without asking stay uncounted: the step itself still shows.
+            if (await CountMissing(generation) is null && (generation != _countGeneration || NeedsConfirm is null))
                 return;
             Settled();
         }
@@ -298,7 +317,7 @@ internal sealed class FormulaBarDebugger
     ///     when a newer count or a step took over. A count is stored only at the outer steps it was
     ///     made at.
     /// </summary>
-    private async Task<int?> CountMissing(int generation)
+    private async Task<int?> CountMissing(int generation, EvalAsk ask = EvalAsk.Automatic)
     {
         var text = State.Formula;
         var counted = 0;
@@ -321,10 +340,21 @@ internal sealed class FormulaBarDebugger
             if (ContextFor(fold) is not { } ctx)
                 return null;
             var at = State.OuterSteps(fold);
-            var n = await Stepper.CountAsync(fold, ctx);
+            var result = await Gate.Stepper(ask, () => generation == _countGeneration).CountResultAsync(fold, ctx);
+            var n = FoldStepper.AsInt(result);
             if (generation != _countGeneration || State.Formula != text || !IsLive)
                 return null;
-            if (!State.SetCount(fold, n, n is null ? WhyNoCount(fold) : null, at))
+            if (result.NeedsConfirm)
+            {
+                // Left uncounted, so it is counted once the user agrees.
+                NeedsConfirm = result;
+                Redraw();
+                Panel.Refresh(); // its banner asks
+                return null;
+            }
+
+            NeedsConfirm = null;
+            if (!State.SetCount(fold, n, n is null ? WhyNoCount(fold, result) : null, at))
                 return null;
             counted++;
             Redraw();
@@ -333,16 +363,22 @@ internal sealed class FormulaBarDebugger
         return generation == _countGeneration ? counted : null;
     }
 
-    private static string WhyNoCount(Fold fold) =>
-        fold.Kind == FoldKind.Map && fold.Arrays.Count > 1
-            ? FoldStepper.ShapesDiffer
-            : "The steps couldn't be counted: the fold's array is an error, or Excel didn't answer.";
+    /// <summary>The folds can't be counted until the user agrees to lose the undo list: what to say.</summary>
+    public EvalResult? NeedsConfirm { get; private set; }
 
-    /// <summary>Counts are in: the step card, the pins and the panel follow the steps.</summary>
+    private static string WhyNoCount(Fold fold, EvalResult result) =>
+        result.Refusal ?? (fold.Kind == FoldKind.Map && fold.Arrays.Count > 1
+            ? FoldStepper.ShapesDiffer
+            : "The steps couldn't be counted: the fold's array is " + (result.ErrorText ?? "not one") + ".");
+
+    /// <summary>Counts are in: the value shown, the pins and the panel follow the steps.</summary>
     private void Settled()
     {
         Redraw();
-        ShowStepCard();
+        if (_stepped && ActiveFold is { } fold && State.IsSteppable(fold))
+            // The panel's table shows the body's value at the step already.
+            _results.StepChanged(State.Formula, fold.Body, showBody: !Panel.IsOpen);
+        _stepped = false;
         _results.RefreshPinsNow();
         Panel.Refresh();
     }
@@ -351,7 +387,7 @@ internal sealed class FormulaBarDebugger
 
     private void Redraw()
     {
-        if (!IsLive || !IsCurrent)
+        if (!IsLive || !IsCurrent || !InlineOn)
         {
             ClearMarks();
             return;
@@ -375,7 +411,9 @@ internal sealed class FormulaBarDebugger
     private string ToolTipFor(Fold fold)
     {
         if (!State.IsCounted(fold))
-            return "Counting the steps…";
+            return NeedsConfirm is not null ? "Counting the steps would clear Excel's undo list: press Alt+Right, then F9."
+                : Gate.IsSlow ? "Not counted again: the last evaluation was slow. Alt+Right counts."
+                : "Counting the steps…";
         if (!State.IsSteppable(fold))
             return State.Refusal(fold) ?? fold.StepRefusal ?? "Its outer fold can't be stepped.";
         var name = fold.Kind.ToString().ToUpperInvariant();
@@ -387,52 +425,149 @@ internal sealed class FormulaBarDebugger
                + "Caret in the body: Alt+Left/Right, Alt+Home/End. Ctrl+Shift+G: debugger.";
     }
 
-    // ------------------------------------------------------------ the step card
+    // ------------------------------------------------------------ values in a LAMBDA's body
 
-    /// <summary>The body of the fold last stepped, at its step (as the competitor shows under the stepper).</summary>
-    private async void ShowStepCard()
+    /// <summary>
+    ///     Where a span is evaluated: the innermost fold whose body holds it, at the chosen steps. When
+    ///     the user asks (F9, Ctrl+Click) and the folds aren't counted yet, they are now. Null for a span
+    ///     in no fold's body.
+    /// </summary>
+    private async Task<StepAt?> StepForAsync(EvalTarget target, EvalAsk ask)
     {
-        var generation = ++_cardGeneration;
+        if (_shutdown || _overlay.Source is not { } source)
+            return null;
+        var asked = ask is EvalAsk.Asked or EvalAsk.Confirmed;
+        var span = new TextSpan(target.Start, target.End);
+        if (target.Formula != _overlay.Text)
+            return null;
+        if (State.Formula != target.Formula)
+        {
+            if (!asked && !IsLive)
+                return null;
+            State.Update(target.Formula);
+        }
+
+        var holder = State.Folds.Where(f => f.Body.Contains(span)).OrderByDescending(f => f.Depth).FirstOrDefault();
+        if (holder is null)
+            return null;
+        if (!State.IsSteppable(holder) && asked)
+        {
+            _askedSource = source;
+            await CountMissing(++_countGeneration, ask);
+            if (NeedsConfirm is { } sentence && !State.IsSteppable(holder))
+                return new StepAt(null, null, sentence with { NodeStart = target.Start, NodeEnd = target.End });
+            if (_overlay.Source != source || State.Formula != target.Formula)
+                return null;
+        }
+
+        if (!State.IsSteppable(holder))
+            return asked
+                ? new StepAt(null, null, EvalResult.Refused("It is in a LAMBDA that can't be stepped: "
+                    + (holder.StepRefusal ?? State.Refusal(holder) ?? "its outer fold can't be stepped."), null, target.Start, target.End))
+                : null;
+        return new StepAt(State.ContextFor(holder, source.Sheet, source.Address, source.Workbook), StepLabel(holder));
+    }
+
+    /// <summary>Where the folds are, outermost first: <c>BYROW 1/2, SCAN 3/3</c>.</summary>
+    private string StepLabel(Fold fold) =>
+        "at " + string.Join(", ", fold.Chain().Select(f => f.Kind.ToString().ToUpperInvariant() + " step " + State.Label(f).Replace(" ", "")));
+
+    /// <summary>
+    ///     Steps the fold at the caret, counting the folds first when they aren't (the first press of
+    ///     Alt+Right with the inline steppers off). When counting, or the step's value, would clear the
+    ///     undo list it asks, and only F9 is the yes: Alt+Right is tapped faster than a question is read.
+    /// </summary>
+    private async void StepAtCaret(StepMove move, EvalAsk ask = EvalAsk.Asked)
+    {
         try
         {
-            if (_stepCardClosed || !IsLive || ActiveFold is not { } fold || !State.IsSteppable(fold)
-                || ContextFor(fold) is not { } ctx)
+            if (IsAskingToCount || (move == StepMove.Next && _results.IsAskingAboutStep))
+                return; // the question stays
+            if (SteppableAt(_overlay.CaretOffset) is not { } fold)
             {
-                HideStepCard();
+                _askedSource = _overlay.Source;
+                State.Update(_overlay.Text);
+                await CountMissing(++_countGeneration, ask);
+                if (NeedsConfirm is not null)
+                {
+                    _askedCount = move;
+                    if (_overlay.IsEditing)
+                        _overlay.SetStatus(FormulaEvaluator.AskSentence);
+                    else
+                        _overlay.SetStatus(FormulaEvaluator.AskQuestion, ResultCard.GoAheadLink(() => AnswerQuestion(held: false)));
+                    return;
+                }
+
+                _overlay.SetStatus(null);
+                if (SteppableAt(_overlay.CaretOffset) is not { } counted)
+                    return;
+                // The first press shows where it is; Alt+End goes there at once.
+                _activeKey = State.KeyOf(counted);
+                _stepped = true;
+                if (move is StepMove.Last)
+                    Step(counted, move);
+                if (_stepped && !_stepTimer.IsEnabled)
+                    Settled();
                 return;
             }
 
-            var text = State.Formula;
-            var body = text.Substring(fold.Body.Start, fold.Body.Length);
-            var title = $"step {State.K(fold).ToString(CultureInfo.InvariantCulture)}/"
-                        + $"{State.Count(fold)!.Value.ToString(CultureInfo.InvariantCulture)}: {body}";
-            if (_stepCardHost.Visibility != Visibility.Visible)
-            {
-                _stepCard.ShowPending(title);
-                _stepCardHost.Visibility = Visibility.Visible;
-                _overlay.RequestLayout();
-            }
-
-            var result = await Stepper.EvaluateAtStepAsync(text, fold.Body.Start, fold.Body.End, ctx);
-            if (generation != _cardGeneration)
-                return;
-            _stepCard.ShowResult(title, result);
-            _overlay.RequestLayout();
+            Step(fold, move);
         }
         catch (Exception ex)
         {
-            Logger.Error("FormulaBar/step card", ex);
+            Logger.Error("FormulaBar/step", ex);
         }
     }
 
-    private void HideStepCard()
+    /// <summary>The status line shows the question about counting.</summary>
+    private bool IsAskingToCount =>
+        _askedCount is not null && NeedsConfirm is not null && _overlay.Status.StartsWith(FormulaEvaluator.AskQuestion, StringComparison.Ordinal);
+
+    private void ForgetCountQuestion()
     {
-        _cardGeneration++;
-        if (_stepCardHost.Visibility == Visibility.Collapsed)
-            return;
-        _stepCardHost.Visibility = Visibility.Collapsed;
-        _overlay.RequestLayout();
+        if (IsAskingToCount)
+            _overlay.SetStatus(null);
+        _askedCount = null;
     }
+
+    /// <summary>The user agreed to lose the undo list, or asked to count a slow formula again.</summary>
+    public void GoAhead()
+    {
+        ForgetCountQuestion();
+        Gate.Agree();
+        NeedsConfirm = null;
+        _recountAsked = true;
+        Panel.Forget();
+        ScheduleCount(immediately: true);
+        _results.GoAhead();
+    }
+
+    /// <summary>F9 while a question shows, in the panel, the status line or a card. False when none does.</summary>
+    private bool AnswerQuestion(bool held)
+    {
+        var (panel, count) = (Panel.ShowsQuestion, IsAskingToCount);
+        if (!panel && !count && !_results.IsAsking)
+            return false;
+        if (held)
+            return true;
+        if (panel)
+            GoAhead();
+        else if (count)
+        {
+            var move = _askedCount!.Value;
+            ForgetCountQuestion();
+            StepAtCaret(move, EvalAsk.Confirmed);
+        }
+        else
+            _results.GoAhead();
+        return true;
+    }
+
+    private void OnOptionsChanged() => _overlay.Dispatcher.BeginInvoke(new Action(() =>
+    {
+        ClearMarks();
+        ScheduleCount();
+    }));
 
     // ------------------------------------------------------------ keys and clicks
 
@@ -442,10 +577,14 @@ internal sealed class FormulaBarDebugger
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (Keyboard.Modifiers != ModifierKeys.Alt || key is not (Key.Left or Key.Right or Key.Home or Key.End))
             return;
-        if (!IsLive || !IsCurrent || SteppableAt(_overlay.CaretOffset) is not { } fold)
+        if (!_overlay.IsEditing && !IsLive)
+            return;
+        // Not in a fold's LAMBDA: the key isn't ours.
+        if (FoldFinder.Find(_overlay.Text) is var folds && FoldFinder.InnermostAt(folds, _overlay.CaretOffset) is null
+                                                        && FoldFinder.ByParameterAt(folds, _overlay.CaretOffset) is null)
             return;
         e.Handled = true;
-        Step(fold, key switch
+        StepAtCaret(key switch
         {
             Key.Left => StepMove.Previous,
             Key.Right => StepMove.Next,
@@ -472,6 +611,8 @@ internal sealed class FormulaBarDebugger
             if (!e.IsRepeat)
                 TogglePanel();
         }
+        else if (key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && AnswerQuestion(e.IsRepeat))
+            e.Handled = true; // here, on the window: before the editor's own F9
     }
 
     /// <summary>

@@ -420,7 +420,6 @@ internal static class FormulaBarCommand
         SourceCell? source = null;
         var view = CellView.Excels;
         var text = "";
-        string? error = null;
         // Released here: read on every selection change, they'd pile up for the finalizer.
         object? cellObject = null;
         object? wsObject = null;
@@ -442,8 +441,6 @@ internal static class FormulaBarCommand
                 view = CellViews.Of(hasFormula, spilled, !spills && cell.HasArray is true,
                     FormulaBarOptions.Is(FormulaBarOptions.ShowFor, "all"));
                 text = spilled ? AnchorText(cell) : CellText(cell);
-                if (hasFormula)
-                    error = ErrorOf((object?)cell.Value2);
             }
         }
         catch (Exception ex)
@@ -459,11 +456,7 @@ internal static class FormulaBarCommand
         }
 
         _view = view;
-        Post(o =>
-        {
-            o.ShowCell(source, text, view);
-            Results?.SetCellError(source, error);
-        });
+        Post(o => o.ShowCell(source, text, view));
     }
 
     /// <summary>The formula whose spill fills this cell.</summary>
@@ -480,9 +473,6 @@ internal static class FormulaBarCommand
             HiddenSheetEvaluator.Release(anchor);
         }
     }
-
-    /// <summary>A cell's <c>Value2</c> as an error's text (<c>#DIV/0!</c>), or null when it isn't one.</summary>
-    internal static string? ErrorOf(object? value2) => value2 is int code ? EvalResult.ErrorTextFor(code) : null;
 
     /// <summary>The cell as Excel's bar shows it: Formula2, with a constant's <c>'</c> prefix kept. Macro context.</summary>
     internal static string CellText(dynamic cell)

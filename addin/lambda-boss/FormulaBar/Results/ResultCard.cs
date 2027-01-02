@@ -18,33 +18,20 @@ namespace LambdaBoss.FormulaBar.Results;
 internal sealed class ResultCard : Border
 {
     /// <summary>Rows and columns built into the grid; the header still gives the true size.</summary>
-    private const int BuildRows = 200;
+    private const int BuildRows = 60;
 
-    private const int BuildCols = 40;
+    private const int BuildCols = 15;
     private const int VisibleRows = 12;
     private const int VisibleCols = 8;
-    private const double CellMaxWidth = 140;
-    private const double RowHeight = 17;
-
-    private static readonly Brush CardBackground = Frozen(0xFA, 0xFA, 0xFA);
-    private static readonly Brush CardBorder = Frozen(0xDD, 0xDD, 0xDD);
-    private static readonly Brush PinnedBorder = Frozen(0x21, 0x73, 0x46);
-    private static readonly Brush HeaderForeground = Frozen(0x40, 0x40, 0x40);
-    private static readonly Brush Muted = Frozen(0x80, 0x80, 0x80);
-    private static readonly Brush ErrorForeground = Frozen(0xD0, 0x00, 0x00);
-    private static readonly Brush BooleanForeground = Frozen(0x00, 0x33, 0xB3);
-    private static readonly Brush GridLine = Frozen(0xE6, 0xE6, 0xE6);
-    private static readonly Brush LinkForeground = Frozen(0x0B, 0x5C, 0xAD);
-
     private readonly TextBlock _title;
     private readonly TextBlock _meta;
     private readonly Button _pin;
     private readonly ContentControl _body;
 
-    public ResultCard(bool pinnable)
+    public ResultCard()
     {
-        Background = CardBackground;
-        BorderBrush = CardBorder;
+        Background = FormulaBarTheme.CardBackground;
+        BorderBrush = FormulaBarTheme.CardBorder;
         BorderThickness = new Thickness(1);
         Margin = new Thickness(2, 1, 2, 1);
         Padding = new Thickness(4, 1, 4, 2);
@@ -52,20 +39,20 @@ internal sealed class ResultCard : Border
         _title = new TextBlock
         {
             FontFamily = FormulaBarTheme.Font,
-            FontSize = 11,
-            Foreground = HeaderForeground,
+            FontSize = FormulaBarTheme.SmallFontSize,
+            Foreground = FormulaBarTheme.CardHeader,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
         _meta = new TextBlock
         {
             FontSize = 10.5,
-            Foreground = Muted,
+            Foreground = FormulaBarTheme.CardMuted,
             Margin = new Thickness(8, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         _pin = HeaderButton("📌", "Pin: keep this result and re-evaluate it as you edit", "Pin");
-        _pin.Visibility = pinnable ? Visibility.Visible : Visibility.Collapsed;
+        _pin.Visibility = Visibility.Collapsed;
         _pin.Click += (_, _) => (IsPinned ? UnpinClicked : PinClicked)?.Invoke(this, EventArgs.Empty);
         var close = HeaderButton("✕", "Close", "Close");
         close.Click += (_, _) => CloseClicked?.Invoke(this, EventArgs.Empty);
@@ -80,6 +67,12 @@ internal sealed class ResultCard : Border
         header.Children.Add(_title);
 
         _body = new ContentControl { Focusable = false, Margin = new Thickness(0, 1, 0, 0) };
+        _body.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject d && IsScrollBar(d))
+                return;
+            Copy();
+        };
         var panel = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(header, Dock.Top);
         panel.Children.Add(header);
@@ -91,14 +84,29 @@ internal sealed class ResultCard : Border
     public event EventHandler? UnpinClicked;
     public event EventHandler? CloseClicked;
 
+    /// <summary>The value was clicked: it was copied.</summary>
+    public event EventHandler? Copied;
+
+    /// <summary>The result shown, or null (lines, or nothing yet).</summary>
+    public EvalResult? Shown { get; private set; }
+
     public bool IsPinned { get; private set; }
+
+    /// <summary>The pin button shows.</summary>
+    public bool CanPin
+    {
+        set => _pin.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>More muted words after the size.</summary>
+    public void AddMeta(string text) => _meta.Text = _meta.Text.Length > 0 ? _meta.Text + " · " + text : text;
 
     /// <summary>Shows the card as pinned (green edge; the pin button unpins).</summary>
     public void MarkPinned()
     {
         IsPinned = true;
-        BorderBrush = PinnedBorder;
-        _pin.Foreground = PinnedBorder;
+        BorderBrush = FormulaBarTheme.CardPinned;
+        _pin.Foreground = FormulaBarTheme.CardPinned;
         _pin.ToolTip = "Unpin";
         AutomationProperties.SetName(_pin, "Unpin");
     }
@@ -107,50 +115,109 @@ internal sealed class ResultCard : Border
     public void MarkUnpinned()
     {
         IsPinned = false;
-        BorderBrush = CardBorder;
-        _pin.Foreground = Muted;
+        BorderBrush = FormulaBarTheme.CardBorder;
+        _pin.Foreground = FormulaBarTheme.CardMuted;
         _pin.ToolTip = "Pin: keep this result and re-evaluate it as you edit";
         AutomationProperties.SetName(_pin, "Pin");
     }
 
-    /// <summary>"Evaluating…" while a result is on its way.</summary>
-    public void ShowPending(string expression)
+    /// <summary>
+    ///     Shows an evaluation: the grid, "function", or the refusal. <paramref name="dates" /> says
+    ///     which columns are dates; <paramref name="step" /> where a fold was ("step 2 / 5 of SCAN").
+    /// </summary>
+    public void ShowResult(string expression, EvalResult result, IReadOnlyList<DateKind>? dates = null, string? step = null)
     {
+        Opacity = 1;
+        Shown = result;
         _title.Text = ResultTargets.Shorten(expression);
         _title.ToolTip = expression;
-        _meta.Text = "…";
-        Opacity = 1;
+        _meta.Text = Meta(expression, result, step);
+        _body.ToolTip = null;
+        if (result.IsRefused)
+            _body.Content = Note(result.Refusal!);
+        else if (result.IsFunction)
+            _body.Content = new TextBlock { Text = "function", FontStyle = FontStyles.Italic, Foreground = FormulaBarTheme.CardBoolean };
+        else
+        {
+            _body.Content = BuildGrid(result, dates);
+            _body.ToolTip = "Click to copy";
+        }
     }
 
-    /// <summary>Shows an evaluation: the grid, "function", or the refusal.</summary>
-    public void ShowResult(string expression, EvalResult result)
+    /// <summary>The muted words after the expression: step, size, time when slow, and what to watch for.</summary>
+    internal static string Meta(string expression, EvalResult result, string? step)
     {
-        Opacity = 1;
-        _title.Text = ResultTargets.Shorten(expression);
-        _title.ToolTip = expression;
-        var ms = result.ElapsedMs.ToString("0", CultureInfo.InvariantCulture) + " ms";
-        if (result.IsRefused)
+        var parts = new List<string>();
+        if (step is not null)
+            parts.Add(step);
+        if (!result.IsRefused && !result.IsFunction)
         {
-            _meta.Text = "";
-            _body.Content = Note(result.Refusal!);
-            return;
+            if (result.Rows != 1 || result.Cols != 1)
+                parts.Add($"{result.Rows.ToString(CultureInfo.InvariantCulture)} × {result.Cols.ToString(CultureInfo.InvariantCulture)}");
+            if (ValueText.HoldsNumberText(result))
+                parts.Add(result.Rows == 1 && result.Cols == 1 ? "text" : "some numbers are text");
+            if (result.ElapsedMs > SlowToShowMs)
+                parts.Add((result.ElapsedMs / 1000).ToString("0.0#", CultureInfo.InvariantCulture) + " s");
+            if (DrawsAgain.IsMatch(expression))
+                parts.Add("a new random draw");
         }
 
-        if (result.IsFunction)
-        {
-            _meta.Text = "";
-            _body.Content = new TextBlock { Text = "function", FontStyle = FontStyles.Italic, Foreground = BooleanForeground };
-            return;
-        }
+        return string.Join(" · ", parts);
+    }
 
-        _meta.Text = $"{result.Rows.ToString(CultureInfo.InvariantCulture)} × {result.Cols.ToString(CultureInfo.InvariantCulture)} · {ms}";
-        _body.Content = BuildGrid(result);
+    private const double SlowToShowMs = 200;
+
+    private static readonly System.Text.RegularExpressions.Regex DrawsAgain =
+        new(@"\b(RAND|RANDBETWEEN|RANDARRAY)\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Copies the value (tab-separated) and says so.</summary>
+    public void Copy()
+    {
+        if (Shown is not { IsRefused: false, IsFunction: false } result || !CopyText(ValueText.Tabbed(result)))
+            return;
+        _meta.Text = result.IsTruncated
+            ? $"copied the first {ValueText.Size(result with { Rows = result.Values.GetLength(0), Cols = result.Values.GetLength(1) })}"
+            : "copied";
+        Copied?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Puts text on the clipboard; false when another program holds it.</summary>
+    internal static bool CopyText(string text)
+    {
+        try
+        {
+            Clipboard.SetDataObject(text, true);
+            return true;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsScrollBar(DependencyObject d)
+    {
+        for (DependencyObject? p = d; p is not null; p = p is Visual ? VisualTreeHelper.GetParent(p) : null)
+            if (p is System.Windows.Controls.Primitives.ScrollBar)
+                return true;
+        return false;
+    }
+
+    /// <summary>
+    ///     The value is from before the last change and wasn't read again: greyed, with
+    ///     <paramref name="why" /> in place of the size.
+    /// </summary>
+    public void MarkOld(string why)
+    {
+        Opacity = 0.55;
+        _meta.Text = why;
     }
 
     /// <summary>Greys the card with a message (a pinned expression that's gone from the formula).</summary>
     public void ShowStale(string message)
     {
         Opacity = 0.55;
+        Shown = null;
         _meta.Text = "";
         _body.Content = Note(message);
     }
@@ -159,6 +226,7 @@ internal sealed class ResultCard : Border
     public void ShowLines(string title, string meta, IEnumerable<(string Text, bool Muted)> lines)
     {
         Opacity = 1;
+        Shown = null;
         _title.Text = title;
         _title.ToolTip = null;
         _meta.Text = meta;
@@ -166,31 +234,48 @@ internal sealed class ResultCard : Border
         foreach (var (text, muted) in lines)
             stack.Children.Add(muted
                 ? Note(text)
-                : new TextBlock { Text = text, FontFamily = FormulaBarTheme.Font, FontSize = 11, TextWrapping = TextWrapping.Wrap });
+                : new TextBlock { Text = text, FontFamily = FormulaBarTheme.Font, FontSize = FormulaBarTheme.SmallFontSize, TextWrapping = TextWrapping.Wrap });
         _body.Content = stack;
     }
 
     /// <summary>A clickable "⚠ find error" style link.</summary>
     public static TextBlock Link(string text, string tip, string automationName, Action onClick)
     {
-        var link = new Hyperlink(new Run(text)) { Foreground = LinkForeground, ToolTip = tip };
-        AutomationProperties.SetName(link, automationName);
-        link.Click += (_, _) => onClick();
-        var block = new TextBlock(link) { FontSize = 11, Margin = new Thickness(6, 1, 6, 1) };
+        var block = new TextBlock(LinkText(text, tip, automationName, onClick)) { FontSize = FormulaBarTheme.SmallFontSize, Margin = new Thickness(6, 1, 6, 1) };
         AutomationProperties.SetName(block, automationName);
         return block;
+    }
+
+    /// <summary>The link alone, to go in a line of text. It never takes the keyboard.</summary>
+    public static Hyperlink LinkText(string text, string? tip, string automationName, Action onClick)
+    {
+        var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink, ToolTip = tip, Focusable = false };
+        AutomationProperties.SetName(link, automationName);
+        link.Click += (_, _) => onClick();
+        return link;
+    }
+
+    /// <summary>The link that says yes to the undo question outside an edit, where F9 is Excel's.</summary>
+    public static Hyperlink GoAheadLink(Action goAhead) => LinkText("Click to go ahead.", null, "Go ahead", goAhead);
+
+    /// <summary>Shows the undo question with that link, in place of the value.</summary>
+    public void ShowQuestion(Action goAhead)
+    {
+        var note = Note(FormulaEvaluator.AskQuestion);
+        note.Inlines.Add(GoAheadLink(goAhead));
+        _body.Content = note;
     }
 
     private static TextBlock Note(string text) => new()
     {
         Text = text,
         FontStyle = FontStyles.Italic,
-        Foreground = Muted,
-        FontSize = 11,
+        Foreground = FormulaBarTheme.CardMuted,
+        FontSize = FormulaBarTheme.SmallFontSize,
         TextWrapping = TextWrapping.Wrap
     };
 
-    private static FrameworkElement BuildGrid(EvalResult result)
+    private static FrameworkElement BuildGrid(EvalResult result, IReadOnlyList<DateKind>? dates)
     {
         var rows = Math.Min(result.Values.GetLength(0), BuildRows);
         var cols = Math.Min(result.Values.GetLength(1), BuildCols);
@@ -198,12 +283,12 @@ internal sealed class ResultCard : Border
         for (var c = 0; c < cols; c++)
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         for (var r = 0; r < rows; r++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(RowHeight) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(FormulaBarTheme.CardRowHeight) });
 
         for (var r = 0; r < rows; r++)
             for (var c = 0; c < cols; c++)
             {
-                var cell = Cell(result.Values[r, c]);
+                var cell = Cell(result.Values[r, c], ValueText.KindAt(dates, c));
                 Grid.SetRow(cell, r);
                 Grid.SetColumn(cell, c);
                 grid.Children.Add(cell);
@@ -215,8 +300,8 @@ internal sealed class ResultCard : Border
             Focusable = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            MaxHeight = VisibleRows * RowHeight + 18,
-            MaxWidth = VisibleCols * CellMaxWidth + 18,
+            MaxHeight = VisibleRows * FormulaBarTheme.CardRowHeight + 18,
+            MaxWidth = VisibleCols * FormulaBarTheme.CardCellMaxWidth + 18,
             HorizontalAlignment = HorizontalAlignment.Left
         };
 
@@ -226,45 +311,57 @@ internal sealed class ResultCard : Border
         var panel = new StackPanel();
         panel.Children.Add(scroll);
         panel.Children.Add(Note(
-            $"Showing {rows.ToString(CultureInfo.InvariantCulture)} × {cols.ToString(CultureInfo.InvariantCulture)} of {result.Rows.ToString(CultureInfo.InvariantCulture)} × {result.Cols.ToString(CultureInfo.InvariantCulture)}."));
+            "The first " + string.Join(" and ", new[]
+            {
+                rows < result.Rows ? $"{rows:N0} of {result.Rows:N0} rows" : null,
+                cols < result.Cols ? $"{cols:N0} of {result.Cols:N0} columns" : null
+            }.Where(p => p is not null)) + "."));
         return panel;
     }
 
-    private static FrameworkElement Cell(object? value)
+    private static FrameworkElement Cell(object? value, DateKind kind)
     {
         var text = new TextBlock
         {
-            Text = EvalResult.Display(value),
+            Text = value is "" ? "\"\"" : OneLine(ValueText.Show(value, kind)),
             FontFamily = FormulaBarTheme.Font,
-            FontSize = 11,
-            MaxWidth = CellMaxWidth,
+            FontSize = FormulaBarTheme.SmallFontSize,
+            MaxWidth = FormulaBarTheme.CardCellMaxWidth,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = value is double ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            HorizontalAlignment = value is double or null ? HorizontalAlignment.Right : HorizontalAlignment.Left
         };
         switch (value)
         {
             case EvalError:
-                text.Foreground = ErrorForeground;
+                text.Foreground = FormulaBarTheme.CardError;
                 break;
             case bool:
-                text.Foreground = BooleanForeground;
+                text.Foreground = FormulaBarTheme.CardBoolean;
                 text.HorizontalAlignment = HorizontalAlignment.Center;
                 break;
             case string s:
+                if (s.Length == 0)
+                    text.Foreground = FormulaBarTheme.CardMuted;
                 text.ToolTip = s.Length > 20 ? s : null;
+                break;
+            case double d:
+                // What the cell holds, when it shows less of it.
+                text.ToolTip = ValueText.Full(d) is var full && full != text.Text ? full : null;
                 break;
         }
 
         return new Border
         {
-            BorderBrush = GridLine,
+            BorderBrush = FormulaBarTheme.CardGridLine,
             BorderThickness = new Thickness(0, 0, 1, 1),
             Padding = new Thickness(4, 0, 4, 0),
             MinWidth = 28,
             Child = text
         };
     }
+
+    private static string OneLine(string s) => s.Replace("\r", "").Replace('\n', '↵');
 
     private static Button HeaderButton(string content, string tip, string automationName)
     {
@@ -284,15 +381,8 @@ internal sealed class ResultCard : Border
         Focusable = false,
         BorderThickness = new Thickness(0),
         Background = Brushes.Transparent,
-        Foreground = Muted,
+        Foreground = FormulaBarTheme.CardMuted,
         ToolTip = tip,
         VerticalAlignment = VerticalAlignment.Center
     };
-
-    private static SolidColorBrush Frozen(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
 }

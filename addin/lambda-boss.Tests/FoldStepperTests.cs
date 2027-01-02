@@ -298,10 +298,10 @@ public class FoldStepperTests
         // {0,1,1; 1,2,3; 3,3,6}
         Assert.StartsWith("LET(_fbCell," + FoldStepper.CellFn + ",_fbFn,LAMBDA(acc,x,acc+x),_fbArr,A1:A3,", table);
         // SCAN over the argument itself (cells stay references), not over TOCOL of it.
-        Assert.Contains("_fbScan,TAKE(TOCOL(SCAN(0,_fbArr,_fbFn)),_fbN)", table);
+        Assert.Contains("_fbScan,IF(_fbOne,TAKE(TOCOL(SCAN(0,_fbArr,_fbFn)),_fbN),0)", table);
         Assert.Contains("_fbRun,LAMBDA(_fbJ,REDUCE(0,SEQUENCE(_fbJ),LAMBDA(_fbAcc,_fbI,_fbFn(_fbAcc,_fbAt(_fbI)))))", table);
-        // Any SCAN element that's an array or an error sends the table down the replay path (B1).
-        Assert.Contains("AND(ROWS(_fbW)=1,COLUMNS(_fbW)=1,NOT(ISERROR(INDEX(_fbW,1,1))))", table);
+        // Any step's value that's an array or an error sends the table down the replay path (B1).
+        Assert.Contains("_fbOne,IF(ROWS(_fbFirst)*COLUMNS(_fbFirst)=1,NOT(ISERROR(REDUCE(0,SEQUENCE(_fbN)", table);
         Assert.Equal(new[] { "acc", "x", "result" }, FoldStepper.StepsHeaders(fold));
 
         // Shape: the LET ends in IF(fast?, HSTACK(…), MAKEARRAY(…)).
