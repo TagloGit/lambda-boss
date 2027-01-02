@@ -11,8 +11,8 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
 {
     private readonly List<KeyStroke> _keys = new();
 
-    /// <summary>For each, when the user made it and whether Excel's thread took it; null: it has its place, whatever came when.</summary>
-    private readonly List<(int At, bool OnExcel)?> _made = new();
+    /// <summary>For each, when the user made it and whether it may have overtaken a click made at the same time; null: it has its place, whatever came when.</summary>
+    private readonly List<(int At, bool MayOvertake)?> _made = new();
     private int _fromFirst;
 
     public int Count => _keys.Count;
@@ -23,7 +23,7 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
     public void HandOver() => _fromFirst = _keys.Count;
 
     /// <param name="made">See <see cref="AddClick" />.</param>
-    public void Add(KeyStroke key, bool onFirstThread, (int At, bool OnExcel)? made = null)
+    public void Add(KeyStroke key, bool onFirstThread, (int At, bool MayOvertake)? made = null)
     {
         var at = onFirstThread ? _fromFirst++ : _keys.Count;
         _keys.Insert(at, key);
@@ -33,13 +33,13 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
     /// <summary>
     ///     A click Excel's thread took, in its place by the time it was made. Right after Enter the keyboard is
     ///     still the overlay's, whose thread takes the keys typed after the click while that waits for Excel's.
-    ///     Windows' times are some 15 ms apart: at the same one, a key of the other thread counts as later.
+    ///     Windows' times are some 15 ms apart: at the same one, only such a key counts as later.
     /// </summary>
     /// <param name="madeAt">Null: not known, so after every key so far.</param>
     public void AddClick(int? madeAt)
     {
         var at = _keys.Count;
-        while (madeAt is { } click && at > 0 && _made[at - 1] is { } key && (key.At - click > 0 || (key.At == click && !key.OnExcel)))
+        while (madeAt is { } click && at > 0 && _made[at - 1] is { } key && (key.At - click > 0 || (key.At == click && key.MayOvertake)))
             at--;
         _keys.Insert(at, CommitKeys.Click);
         _made.Insert(at, null);
