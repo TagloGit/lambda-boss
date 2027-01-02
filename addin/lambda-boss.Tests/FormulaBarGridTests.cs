@@ -159,6 +159,23 @@ public class HeaderStripTests
         Assert.Equal(outline, HeaderStrip.IsOutline(before, from, lastRow, unit));
 }
 
+public class SelectionEdgeTests
+{
+    // Two cells by three, from (100,200) to (292,260).
+    [Theory]
+    [InlineData(292, 260, 1, true)] // the handle
+    [InlineData(297, 265, 1, true)]
+    [InlineData(300, 268, 1, false)]
+    [InlineData(300, 268, 1.5, true)]
+    [InlineData(196, 261, 1, true)] // the border
+    [InlineData(99, 230, 1, true)]
+    [InlineData(196, 230, 1, false)]
+    [InlineData(196, 265, 1, false)]
+    [InlineData(324, 270, 1, false)]
+    public void Tells_the_handle_and_the_border_from_a_cell(int x, int y, double scale, bool edge) =>
+        Assert.Equal(edge, SelectionEdge.IsOn(new PixelRect(100, 200, 192, 60), x, y, scale));
+}
+
 public class TableReferenceTests
 {
     // Tbl is G2:I8: Item, Qty, Unit Price.
