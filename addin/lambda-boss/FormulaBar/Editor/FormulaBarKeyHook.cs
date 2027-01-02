@@ -205,7 +205,7 @@ internal static class FormulaBarKeyHook
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).
             if (code == 0 && (lParam.ToInt64() & 0x80000000L) == 0 && FormulaBarOverlay.EditingAnyThread
-                && _forward is { } forward && IsOnGridOrNowhere())
+                && _forward is { } forward && OwnerNow() is var owner and not KeyOwner.Excel)
             {
                 // Mid-edit, the grid has the keyboard: editing keys belong to the overlay.
                 var vk = (int)wParam.ToInt64();
@@ -213,6 +213,12 @@ internal static class FormulaBarKeyHook
                 var kind = EditingKeys.Classify(vk, IsDown(VkControl), IsDown(VkMenu), typed);
                 if (kind == ForwardedKey.Enter && IsDown(VkShift))
                     kind = ForwardedKey.ShiftEnter;
+                if (kind != ForwardedKey.None && owner == KeyOwner.Nobody)
+                {
+                    KeyGate.LoseKey((ushort)vk);
+                    return KeyGate.Swallow();
+                }
+
                 if (kind != ForwardedKey.None)
                 {
                     forward(kind, kind == ForwardedKey.Text ? typed : null, vk);
@@ -252,22 +258,36 @@ internal static class FormulaBarKeyHook
 
     private static string? _leftTo;
 
-    /// <summary>
-    ///     A key taken now is for the cells: the grid has the focus, or the window itself or nothing, for a moment
-    ///     after a click on its title bar. Not a dialog, the Name Box, the ribbon or a pane: the user can be typing there.
-    /// </summary>
-    private static bool IsOnGridOrNowhere()
+    /// <summary>Whose a key taken now is.</summary>
+    private static KeyOwner OwnerNow()
     {
-        var focus = FormulaBarNative.ClassOf(FormulaBarNative.GetFocus());
-        if (focus == FormulaBarNative.SheetGridClass)
-            return true;
+        var focus = FormulaBarNative.GetFocus();
         var front = FormulaBarNative.GetForegroundWindow();
-        if (focus is "" or FormulaBarNative.ExcelMainClass && FormulaBarNative.ClassOf(front) == FormulaBarNative.ExcelMainClass
-                                                           && KeyGate.IsOurs(front) && !Undo.ExcelEditCommit.HasDialog(front))
-            return true;
-        if (_leftTo != focus && !FormulaBarOverlay.CommittingAnyThread)
-            KeyGate.Log($"FormulaBar: a key during an edit left to Excel: '{_leftTo = focus}' has the focus");
-        return false;
+        var (focusKind, frontKind) = (KindOf(focus), KindOf(front));
+        var workbook = frontKind == WindowKind.ExcelMain ? front : focusKind == WindowKind.ExcelMain ? focus : KeyGate.LastExcelWindow;
+        var owner = KeyOwners.Of(focusKind, frontKind, workbook != IntPtr.Zero && Undo.ExcelEditCommit.HasDialog(workbook), KeyGate.IsOverlayCaughtUp);
+        if (owner == KeyOwner.Excel && FormulaBarNative.ClassOf(focus) is var name && _leftTo != name && !FormulaBarOverlay.CommittingAnyThread)
+            KeyGate.Log($"FormulaBar: a key during an edit left to Excel: '{_leftTo = name}' has the focus");
+        return owner;
+    }
+
+    private static WindowKind KindOf(IntPtr window)
+    {
+        if (window == IntPtr.Zero)
+            return WindowKind.None;
+        var editor = FormulaBarOverlay.HandleAnyThread;
+        if (window == editor)
+            return WindowKind.Editor;
+        if (!KeyGate.IsOurs(window))
+            return WindowKind.OtherProgram;
+        if (editor != IntPtr.Zero && FormulaBarNative.GetWindowThreadProcessId(window, out _) == FormulaBarNative.GetWindowThreadProcessId(editor, out _))
+            return WindowKind.EditorThread;
+        return FormulaBarNative.ClassOf(window) switch
+        {
+            FormulaBarNative.SheetGridClass => WindowKind.Sheet,
+            FormulaBarNative.ExcelMainClass => WindowKind.ExcelMain,
+            _ => WindowKind.Other
+        };
     }
 
     /// <summary>Excel is in Ready mode (not editing a cell) and the sheet grid has the focus.</summary>
