@@ -1,8 +1,10 @@
+using System.Reflection;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Results;
 using LambdaBoss.FormulaBar.Undo;
 
@@ -78,7 +80,88 @@ public class FormulaBarResultClosingTests
     }
 
     [Fact]
-    public void InTheEditor_TheFirstKeyOnlyClosesTheResult()
+    public void HeldDown_AnEscThatClosedTheList_StopsAtTheResult()
+    {
+        Assert.True(new ResultClosing().OnEscape(open: true, repeat: true));
+    }
+
+    [Fact]
+    public void InTheEditor_TheFirstKeyOnlyClosesTheResult() => InEditor((overlay, results, press) =>
+    {
+        // Nothing to evaluate: F9 says so on a card, without Excel.
+        overlay.ShowCell(Cell, "=", CellView.Covered);
+        Assert.True(overlay.BeginEdit("=", caretAtEnd: true));
+        overlay.Editor.Document.Insert(1, " ");
+        press(Key.F9);
+        Assert.True(results.IsOpen);
+        Assert.True(results.CloseByUndo(repeat: false));
+        Assert.False(results.IsOpen);
+        Assert.Equal("= ", overlay.Editor.Text);
+        Assert.False(results.CloseByUndo(repeat: false));
+
+        press(Key.F9);
+        overlay.Editor.CaretOffset = 0;
+        Assert.False(results.CloseByUndo(repeat: false));
+
+        press(Key.F9);
+        Assert.True(results.IsOpen);
+        press(Key.Escape);
+        Assert.False(results.IsOpen);
+        Assert.True(overlay.IsEditing);
+        Assert.Equal("= ", overlay.Editor.Text);
+        press(Key.Escape);
+        Assert.False(overlay.IsEditing);
+    });
+
+    [Fact]
+    public void F9_StopsTheValueThatWouldComeByItself() => InEditor((overlay, results, press) =>
+    {
+        var before = Settings.Current;
+        try
+        {
+            Settings.SetCurrent(new Settings { FormulaBar = new FormulaBarSettings { Changed = new() { ["auto-results"] = "paren" } } });
+            overlay.ShowCell(Cell, "=SUM(1)", CellView.Covered);
+            Assert.True(overlay.BeginEdit("=SUM(1)", caretAtEnd: true));
+            var timer = (DispatcherTimer)Private("_autoTimer").GetValue(results)!;
+
+            results.ClosingBracketTyped();
+            Assert.True(timer.IsEnabled);
+            press(Key.F9);
+            Assert.False(timer.IsEnabled);
+
+            results.ClosingBracketTyped();
+            Assert.True(timer.IsEnabled);
+            results.EvaluateIn("=SUM(1)", 1, 7, byKey: true);
+            Assert.False(timer.IsEnabled);
+        }
+        finally
+        {
+            Settings.SetCurrent(before);
+        }
+    });
+
+    [Fact]
+    public void AValueOnItsWay_SaysSo_AndEscOnlyDropsIt() => InEditor((overlay, results, press) =>
+    {
+        overlay.ShowCell(Cell, "=SUM(1)", CellView.Covered);
+        Assert.True(overlay.BeginEdit("=SUM(1)", caretAtEnd: true));
+        Private("_askedGeneration").SetValue(results, Private("_generation").GetValue(results)); // asked, not answered
+        typeof(FormulaBarResults).GetMethod("SayWorking", Privates)!.Invoke(results, null);
+        Assert.StartsWith("Working", overlay.Status);
+        press(Key.Escape);
+        Assert.Equal("", overlay.Status);
+        Assert.True(overlay.IsEditing);
+        Assert.False(results.IsOpen);
+    });
+
+    private const BindingFlags Privates = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    private static FieldInfo Private(string name) => typeof(FormulaBarResults).GetField(name, Privates)!;
+
+    private static readonly SourceCell Cell = new("Book1", "Sheet1", "A1");
+
+    /// <summary>Runs <paramref name="test" /> with an editor of its own and real key events.</summary>
+    private static void InEditor(Action<FormulaBarOverlay, FormulaBarResults, Action<Key>> test)
     {
         Exception? failed = null;
         var thread = new Thread(() =>
@@ -90,32 +173,8 @@ public class FormulaBarResultClosingTests
                 overlay = new FormulaBarOverlay();
                 results = new FormulaBarResults(overlay);
                 using var keys = new HwndSource(0, 0, 0, 0, 0, "keys", IntPtr.Zero);
-                void Press(Key key) => overlay.Editor.TextArea.RaiseEvent(
-                    new KeyEventArgs(Keyboard.PrimaryDevice, keys, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-
-                // Nothing to evaluate: F9 says so on a card, without Excel.
-                overlay.ShowCell(new SourceCell("Book1", "Sheet1", "A1"), "=", CellView.Covered);
-                Assert.True(overlay.BeginEdit("=", caretAtEnd: true));
-                overlay.Editor.Document.Insert(1, " ");
-                Press(Key.F9);
-                Assert.True(results.IsOpen);
-                Assert.True(results.CloseByUndo(repeat: false));
-                Assert.False(results.IsOpen);
-                Assert.Equal("= ", overlay.Editor.Text);
-                Assert.False(results.CloseByUndo(repeat: false));
-
-                Press(Key.F9);
-                overlay.Editor.CaretOffset = 0;
-                Assert.False(results.CloseByUndo(repeat: false));
-
-                Press(Key.F9);
-                Assert.True(results.IsOpen);
-                Press(Key.Escape);
-                Assert.False(results.IsOpen);
-                Assert.True(overlay.IsEditing);
-                Assert.Equal("= ", overlay.Editor.Text);
-                Press(Key.Escape);
-                Assert.False(overlay.IsEditing);
+                test(overlay, results, key => overlay.Editor.TextArea.RaiseEvent(
+                    new KeyEventArgs(Keyboard.PrimaryDevice, keys, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent }));
             }
             catch (Exception ex)
             {

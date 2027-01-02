@@ -55,6 +55,7 @@ internal sealed class FormulaBarResults
     private readonly DispatcherTimer _autoTimer;
     private readonly DispatcherTimer _caretTimer;
     private readonly DispatcherTimer _pinTimer;
+    private readonly DispatcherTimer _workingTimer;
     private readonly Dictionary<SourceCell, List<Pin>> _pins = new();
 
     private ResultWindow? _window;
@@ -119,6 +120,8 @@ internal sealed class FormulaBarResults
         _caretTimer.Tick += (_, _) => EvaluateAtCaret();
         _pinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         _pinTimer.Tick += (_, _) => RefreshPins();
+        _workingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _workingTimer.Tick += (_, _) => SayWorking();
 
         editor.PreviewMouseLeftButtonDown += OnMouseDown;
         editor.TextArea.PreviewKeyDown += OnKeyDown;
@@ -177,6 +180,7 @@ internal sealed class FormulaBarResults
         _autoTimer.Stop();
         _caretTimer.Stop();
         _pinTimer.Stop();
+        _workingTimer.Stop();
         CancelErrorSearch();
         _generation++;
         _pinRun++;
@@ -195,6 +199,7 @@ internal sealed class FormulaBarResults
     /// </summary>
     public void EvaluateIn(string formula, int start, int end, bool byKey)
     {
+        StopAutoTimer();
         var at = Now();
         if (byKey)
             _closing.Asked(at);
@@ -332,8 +337,30 @@ internal sealed class FormulaBarResults
         _generation++;
         _askedGeneration = -1;
         _ladder = null;
+        EndWorking();
         if (_current is { } shown)
             RemoveCard(shown.Card);
+    }
+
+    private const string Working = "Working out the value…";
+
+    /// <summary>The value asked for takes a while: says so, unless another message is there.</summary>
+    private void SayWorking()
+    {
+        _workingTimer.Stop();
+        if (!AwaitsAsked || (_overlay.Status.Length > 0 && !_saidPaused))
+            return;
+        _saidPaused = false;
+        _overlay.SetStatus(_overlay.IsEditing ? Working + " Esc drops it." : Working);
+    }
+
+    private void EndWorking()
+    {
+        if (AwaitsAsked)
+            return;
+        _workingTimer.Stop();
+        if (_overlay.Status.StartsWith(Working, StringComparison.Ordinal))
+            _overlay.SetStatus(null);
     }
 
     private void NoteMove()
@@ -344,6 +371,7 @@ internal sealed class FormulaBarResults
 
     private void OnF9(ModifierKeys mods)
     {
+        StopAutoTimer();
         var at = Now();
         _closing.Asked(at);
         var replace = mods != ModifierKeys.Shift && F9Replaces != (mods == ModifierKeys.Alt) && _overlay.IsEditing;
@@ -386,6 +414,13 @@ internal sealed class FormulaBarResults
         _autoTarget = target;
         _autoTimer.Stop();
         _autoTimer.Start();
+    }
+
+    /// <summary>A <c>)</c> typed just before: its value would take the place of the one asked for.</summary>
+    private void StopAutoTimer()
+    {
+        _autoTimer.Stop();
+        _autoTarget = null;
     }
 
     private void AutoEvaluate()
@@ -504,7 +539,12 @@ internal sealed class FormulaBarResults
             return;
         var generation = ++_generation;
         if (ask >= EvalAsk.Asked)
+        {
             _askedGeneration = generation;
+            _workingTimer.Stop();
+            _workingTimer.Start();
+        }
+
         try
         {
             var (result, dates, step) = await EvaluateAsync(target, source, ask,
@@ -542,6 +582,10 @@ internal sealed class FormulaBarResults
         {
             _askedGeneration = -1;
             Logger.Error("FormulaBar/results", ex);
+        }
+        finally
+        {
+            EndWorking();
         }
     }
 
@@ -587,6 +631,8 @@ internal sealed class FormulaBarResults
         }
 
         var generation = _askedGeneration = ++_generation;
+        _workingTimer.Stop();
+        _workingTimer.Start();
         try
         {
             var (result, _, _) = await EvaluateAsync(target, source, ask, () => true);
@@ -622,6 +668,10 @@ internal sealed class FormulaBarResults
         {
             _askedGeneration = -1;
             Logger.Error("FormulaBar/replace", ex);
+        }
+        finally
+        {
+            EndWorking();
         }
     }
 
@@ -972,6 +1022,7 @@ internal sealed class FormulaBarResults
             // What is shown, or on its way, is about the text before.
             _generation++;
             CancelErrorSearch();
+            EndWorking();
             if (_place == "side")
             {
                 // The list stays, greyed.
@@ -1007,6 +1058,7 @@ internal sealed class FormulaBarResults
         Gate.Forget();
         CancelErrorSearch();
         _generation++;
+        EndWorking();
         _pinRun++;
         ClearUnpinned();
         ShowPins();

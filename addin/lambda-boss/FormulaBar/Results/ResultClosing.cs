@@ -36,11 +36,11 @@ internal sealed class ResultClosing
     /// <summary>Esc: true when it closes the result instead of ending the edit.</summary>
     public bool OnEscape(bool open, bool repeat) => Press(open, repeat);
 
-    // Held down, the key that closed the result does nothing more.
+    // Held down, the key that closed the result does nothing more, and one that closed something else stops at it.
     private bool Press(bool closes, bool repeat)
     {
         if (repeat)
-            return _closed;
+            return _closed || closes;
         _closed = closes;
         if (closes)
             _askedAt = null;
