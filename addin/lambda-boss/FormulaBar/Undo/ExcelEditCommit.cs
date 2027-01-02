@@ -15,7 +15,7 @@ internal sealed record EditCommit(
     bool Unchanged,
     FinishKey Finish,
     string Before,
-    Func<string> Now,
+    Func<string?> Now,
     Action Succeeded,
     Action<string?> Failed,
     Action<string> NotIn,
@@ -62,11 +62,14 @@ internal static class ExcelEditCommit
     /// <summary>How long another program may keep the clipboard.</summary>
     private const int FillMs = 2000;
 
-    private static int _fillSince;
+    private static int _fillAge; // but for the time Excel was busy
+    private static int _fillLook;
     private static string? _editBefore;
     private static bool _wasInEdit;
     private static CommitCheck.Verdict _verdict; // of the last look at the edit
     private static bool _f2Again;
+    private static bool _f2Back;
+    private const int ModeEdit = 2; // xlModeEdit
 
     /// <summary>Another program came in front meanwhile: no more keys until the user is back.</summary>
     private static bool _away;
@@ -128,7 +131,7 @@ internal static class ExcelEditCommit
         _changed = _refused = _away = _filling = _fillWaits = _wasInEdit = false;
         _editBefore = null;
         _verdict = CommitCheck.Verdict.Done;
-        _f2Again = false;
+        _f2Again = _f2Back = false;
         _switchingSince = null;
         _reason = _notIn = null;
         _timerProc = OnTimer;
@@ -268,6 +271,14 @@ internal static class ExcelEditCommit
         {
             if (editing)
             {
+                // The first F2 had opened it after all, and the second switched its mode: there Ctrl+End moves.
+                if (_f2Again && !_f2Back && ReadEdit().Mode != ModeEdit)
+                {
+                    _f2Back = true;
+                    Send(job, CommitKeys.OpenEdit);
+                    return;
+                }
+
                 _opening = false;
                 _notDelivered = 0;
                 KeyGate.HoldOn(); // after a long wait for Alt it may have opened
@@ -278,8 +289,9 @@ internal static class ExcelEditCommit
                 }
 
                 _filling = true;
-                _fillSince = Environment.TickCount;
-                _editBefore = EditText();
+                _fillAge = 0;
+                _fillLook = Environment.TickCount;
+                _editBefore = ReadEdit().Text;
                 Fill(job);
                 return;
             }
@@ -334,11 +346,14 @@ internal static class ExcelEditCommit
     /// <summary>Pastes the text, or waits for the clipboard; too long, and the commit is refused.</summary>
     private static void Fill(EditCommit job)
     {
-        if (unchecked(Environment.TickCount - _fillSince) > FillMs)
+        var now = Environment.TickCount;
+        _fillAge += Math.Min(unchecked(now - _fillLook), 50);
+        _fillLook = now;
+        if (_fillAge > FillMs)
         {
-            Logger.Info("FormulaBar: the text didn't get into Excel's edit: another program keeps the clipboard");
             _refused = true;
-            _notIn = "another program is using the clipboard";
+            _notIn = _fillWaits ? "another program is using the clipboard" : "pasting it into Excel's edit didn't work";
+            Logger.Info($"FormulaBar: the text didn't get into Excel's edit: {_notIn}");
             return;
         }
 
@@ -351,7 +366,7 @@ internal static class ExcelEditCommit
     {
         if (_content == CommitKeys.Content.Empty)
             return true;
-        var edit = EditText();
+        var edit = ReadEdit().Text;
         var verdict = CommitCheck.InEdit(job.Text, edit, _editBefore, _clipboard!.IsOurs);
         if (verdict != CommitCheck.Verdict.Done && verdict != _verdict)
             Logger.Info($"FormulaBar: after the paste Excel's edit has {edit?.Length.ToString() ?? "unknown"} characters, not {job.Text.Length} ({verdict})");
@@ -390,14 +405,12 @@ internal static class ExcelEditCommit
     }
 
     /// <summary>What Excel's edit has in it; null when it doesn't say.</summary>
-    private static string? EditText()
+    private static (int Mode, string? Text) ReadEdit()
     {
         var info = new XlCall.FmlaInfo();
         if (XlCall.PenHelper(XlCall.xlGetFmlaInfo, ref info) != 0 || info.wPointMode == 0)
-            return null;
-        if (info.cch <= 0)
-            return "";
-        return info.lpch == IntPtr.Zero ? null : Marshal.PtrToStringUni(info.lpch, info.cch);
+            return (0, null);
+        return (info.wPointMode, info.lpch == IntPtr.Zero ? null : Marshal.PtrToStringUni(info.lpch, Math.Max(0, info.cch)));
     }
 
     /// <summary>

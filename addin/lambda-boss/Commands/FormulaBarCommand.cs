@@ -763,7 +763,17 @@ internal static class FormulaBarCommand
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
                 Before: before,
-                Now: () => CellText((dynamic)cellObject),
+                Now: () =>
+                {
+                    try
+                    {
+                        return CellText((dynamic)cellObject);
+                    }
+                    catch (COMException ex) when (ex.HResult == unchecked((int)0x800A01A8))
+                    {
+                        return null; // the cell is gone
+                    }
+                },
                 Succeeded: () => AfterCommit(window),
                 Failed: dialog =>
                 {

@@ -131,6 +131,11 @@ public class CommitCheckTests
     [InlineData("=C6+1", "=B1*9", "=B1*9", true, CommitCheck.Verdict.Missing)]
     [InlineData("46000", "02/01/2027", "02/01/2027", true, CommitCheck.Verdict.Missing)]
     [InlineData("=C6+1", "shopping", "", false, CommitCheck.Verdict.Missing)] // another program's text
+    [InlineData("=IF(A1,\"Yes\")", "=IF(A1,\"yes\")", "=IF(A1,\"yes\")", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=\"ab\"", "=\"a b\"", "=\"a b\"", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=SUM(A1,\n B1)", "=SUM(A1,B1)", "=SUM(A1,B1)", true, CommitCheck.Verdict.Missing)]
+    [InlineData("=sum(a1)", "=sum(a1)", "=SUM(A1)", true, CommitCheck.Verdict.Done)]
+    [InlineData("=C6+1", "=C6+1", "=C6+1", true, CommitCheck.Verdict.Done)]
     [InlineData("=C6+1", null, null, false, CommitCheck.Verdict.Missing)]
     [InlineData("=C6+1", null, null, true, CommitCheck.Verdict.Unsure)]
     [InlineData("=C6+1", "=C6+1;", "", true, CommitCheck.Verdict.Unsure)]
@@ -141,10 +146,14 @@ public class CommitCheckTests
     [InlineData("=sum(a1, b1)", "", "=SUM(A1,B1)", true, CommitCheck.Verdict.Done)]
     [InlineData("=C6+1", "", "", true, CommitCheck.Verdict.Missing)]
     [InlineData("=C6+1", "=B1*9", "=B1*9", false, CommitCheck.Verdict.Missing)]
+    [InlineData("=IF(A1,\"Yes\")", "=IF(A1,\"yes\")", "=IF(A1,\"yes\")", false, CommitCheck.Verdict.Missing)]
+    [InlineData("=sum(a1)", "=SUM(A1)", "=SUM(A1)", true, CommitCheck.Verdict.Unsure)]
+    [InlineData("=C6+1", "", null, true, CommitCheck.Verdict.Unsure)] // its row was deleted
+    [InlineData("=C6+1", "", null, false, CommitCheck.Verdict.Missing)]
     [InlineData("5.0", "5", "5", true, CommitCheck.Verdict.Unsure)]
     [InlineData("02/01/2027", "", "46389", true, CommitCheck.Verdict.Unsure)]
     [InlineData("=SUM(A1", "", "=SUM(A1)", true, CommitCheck.Verdict.Unsure)]
-    public void InCell(string text, string before, string now, bool wasInEdit, object verdict) =>
+    public void InCell(string text, string before, string? now, bool wasInEdit, object verdict) =>
         Assert.Equal(verdict, CommitCheck.InCell(text, before, now, wasInEdit));
 }
 

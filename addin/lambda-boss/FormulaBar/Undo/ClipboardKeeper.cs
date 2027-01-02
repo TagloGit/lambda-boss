@@ -68,17 +68,44 @@ internal sealed class ClipboardKeeper
     /// </summary>
     public bool Ready(string text)
     {
-        if (!IsOurs)
-        {
-            _kept.Clear();
-            _borrowed = false;
+        if (!_borrowed)
             return Borrow(text, 1);
-        }
-
         if (!Open(1))
             return false;
-        CloseClipboard();
-        return true;
+        try
+        {
+            // By what is on it, not by its number: a program may have been quicker than our reading that,
+            // or a clipboard tool has put our own text back. With it open, nobody can get in between.
+            if (TextOnIt() == text)
+            {
+                _ours = GetClipboardSequenceNumber();
+                return true;
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+
+        _kept.Clear();
+        _borrowed = false;
+        return Borrow(text, 1);
+    }
+
+    private static string? TextOnIt()
+    {
+        var handle = IsClipboardFormatAvailable(CfUnicodeText) ? GetClipboardData(CfUnicodeText) : IntPtr.Zero;
+        var from = handle == IntPtr.Zero ? IntPtr.Zero : GlobalLock(handle);
+        if (from == IntPtr.Zero)
+            return null;
+        try
+        {
+            return Marshal.PtrToStringUni(from);
+        }
+        finally
+        {
+            GlobalUnlock(handle);
+        }
     }
 
     /// <summary>Nothing else has been copied since.</summary>
