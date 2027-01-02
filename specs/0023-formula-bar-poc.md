@@ -245,6 +245,12 @@ taste decides, both ways exist behind an option.
   for it, a key it takes late goes before the others', and they bring their own Shift and Ctrl. If Alt
   or Win seems down for 10 s, its release was lost: what was kept is dropped, the commit ends as
   refused and the keyboard is the user's again.
+  What to keep and what to play back is decided in `GateKeeper`, which makes no Windows calls:
+  `KeyGateRandomTests` runs it through 6,000 random typings on a model of Windows, and checks that
+  every key arrives once and in order, and that no modifier stays down. A new rule goes in there first.
+  The one exception: keys still on their way when another program comes in front may lose their Shift
+  or Ctrl. After a refused formula the keys typed since Enter are given up only once both threads have
+  taken theirs, so that a late one can't end in the formula that is still open.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown

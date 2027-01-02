@@ -568,14 +568,13 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The write worked: leave edit mode. Excel has the keyboard, and the cell to show comes next.</summary>
     public void CommitSucceeded() => EndEdit();
 
-    /// <summary>Excel refused the formula: keep the text and the caret, and say why under it.</summary>
+    /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
     public void CommitFailed(string message)
     {
         _committing = false;
         SetStatus(message);
         Activate();
         Keyboard.Focus(Editor.TextArea);
-        KeyGate.Drop();
     }
 
     /// <summary>

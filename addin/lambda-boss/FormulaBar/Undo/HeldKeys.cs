@@ -27,6 +27,20 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
             _keys.Add(key);
     }
 
+    /// <summary>A key typed before all of these.</summary>
+    public void PutFirst(KeyStroke key)
+    {
+        _keys.Insert(0, key);
+        _fromFirst++;
+    }
+
+    /// <summary>Only what Shift, Ctrl, Alt and Win did stays.</summary>
+    public void RemoveLetters()
+    {
+        _keys.RemoveAll(k => !CommitKeys.IsModifier(k.Vk));
+        _fromFirst = _keys.Count;
+    }
+
     public void Clear()
     {
         _keys.Clear();

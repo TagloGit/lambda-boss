@@ -42,17 +42,11 @@ public class CommitKeysTests
     }
 
     [Fact]
-    public void LeftDown_IsAModifierLetGoInAnotherProgram()
+    public void PlayBack_AltLetGoInAnotherProgram_ComesUp()
     {
-        var keys = new[] { Down(Ctrl), Down(A), Up(A), Down(Alt), Down(Shift) };
-        Assert.Equal(new[] { Alt }, CommitKeys.LeftDown(keys, new[] { Ctrl }, vk => vk == Shift));
-    }
-
-    [Fact]
-    public void GivingUp_LetsGoOnlyWhatWePressed_AndTheUserReleased()
-    {
-        Assert.Equal(new[] { Shift }, CommitKeys.StillDownByUs(new[] { Shift, Ctrl }, new[] { Down(A), Up(Shift), Up(Alt) }));
-        Assert.Empty(CommitKeys.StillDownByUs(new[] { Shift }, new[] { Up(Shift), Down(Shift) }));
+        var none = Array.Empty<ushort>();
+        Assert.Equal(new[] { Down(Alt), Down(A), Up(Alt) }, CommitKeys.PlayBack(none, new[] { Down(Alt), Down(A) }, _ => false, none));
+        Assert.Empty(CommitKeys.PlayBack(none, new[] { Down(Alt) }, _ => false, none));
     }
 
     [Fact]
@@ -66,7 +60,7 @@ public class CommitKeysTests
     public void PlayBack_ShiftStillDownAfterShiftEnter_StillShifts()
     {
         var held = new[] { Down(A), Up(A), Up(Shift), Down(B) };
-        Assert.Equal(new[] { Down(Shift), Down(A), Up(A), Up(Shift), Down(B) }, CommitKeys.PlayBack(new HashSet<ushort> { Shift }, held, _ => false, new[] { Shift }));
+        Assert.Equal(new[] { Down(Shift), Down(A), Up(A), Up(Shift), Down(B) }, CommitKeys.PlayBack(new[] { Shift }, held, _ => false, new[] { Shift }));
     }
 
     [Fact]
@@ -78,15 +72,14 @@ public class CommitKeysTests
     }
 
     [Fact]
-    public void PlayBack_ShiftAlreadyLetGo_TheHeldCapitalIsStillOne()
+    public void PlayBack_ShiftAlreadyLetGo_TheHeldCapitalIsStillOne_AndItsReleaseIsPassedOn()
     {
         // =SUM typed fast: U was pressed with Shift, which is up again by the time U is played back.
-        var down = new HashSet<ushort> { Shift };
+        var down = new[] { Shift };
         Assert.Equal(new[] { Down(Shift), Down(A), Up(A) },
             CommitKeys.PlayBack(down, new[] { Down(A), Up(A) }, _ => false, Array.Empty<ushort>()));
-        Assert.Equal(new[] { Shift }, down);
-        // Its release comes next, and then only that is left to play.
-        Assert.Equal(new[] { Up(Shift) }, CommitKeys.PlayBack(down, new[] { Up(Shift) }, _ => true, Array.Empty<ushort>()));
+        // The program never saw the release, though Windows did.
+        Assert.Equal(new[] { Up(Shift) }, CommitKeys.PlayBack(down, new[] { Up(Shift) }, _ => false, Array.Empty<ushort>()));
     }
 
     [Fact]
@@ -94,16 +87,16 @@ public class CommitKeysTests
     {
         // =A1+5 and Ctrl+Enter typed fast: the + must not be Ctrl++, which inserts cells.
         Assert.Equal(new[] { Up(Ctrl), Down(A) },
-            CommitKeys.PlayBack(new HashSet<ushort>(), new[] { Down(A) }, vk => vk == Ctrl, Array.Empty<ushort>()));
+            CommitKeys.PlayBack(Array.Empty<ushort>(), new[] { Down(A) }, vk => vk == Ctrl, Array.Empty<ushort>()));
     }
 
     private static List<KeyStroke> PlayBack(KeyStroke[] held, params ushort[] down) =>
-        CommitKeys.PlayBack(new HashSet<ushort>(down), held, down.Contains, Array.Empty<ushort>());
+        CommitKeys.PlayBack(down, held, down.Contains, Array.Empty<ushort>());
 
     [Fact]
-    public void PlayBack_AModifierLetGoUnused_DoesNothing()
+    public void PlayBack_AModifierLetGoUnused_IsOnlyLetGo()
     {
-        Assert.Empty(CommitKeys.PlayBack(new HashSet<ushort> { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }, _ => false, new[] { Ctrl }));
+        Assert.Equal(new[] { Up(Ctrl) }, CommitKeys.PlayBack(new[] { Ctrl }, new[] { Up(CommitKeys.VkReturn), Up(Ctrl) }, _ => false, new[] { Ctrl }));
         Assert.Empty(PlayBack(new[] { Down(Alt), Down(Alt), Up(Alt) }));
     }
 

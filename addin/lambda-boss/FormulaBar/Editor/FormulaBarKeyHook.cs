@@ -161,6 +161,7 @@ internal static class FormulaBarKeyHook
 
     private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
     {
+        KeyGate.NoteExcelRuns();
         try
         {
             var info = new XlCall.FmlaInfo();
@@ -196,12 +197,23 @@ internal static class FormulaBarKeyHook
                     return new IntPtr(1);
                 }
             }
-            else if (code == 0 && (lParam.ToInt64() & 0xC0000000L) == 0 && _handler is { } handler)
+            // Played back, it seems a repeat when the user is at that key again (the + of =A1+B2).
+            else if (code == 0 && (lParam.ToInt64() & (KeyGate.IsPlayedBack(lParam) ? 0x80000000L : 0xC0000000L)) == 0 && _handler is { } handler)
             {
                 var key = OverlayKeys.Classify((int)wParam.ToInt64(), IsDown(VkControl), IsDown(VkShift), IsDown(VkMenu),
                     FormulaBarNative.VkKeyScan('='), Options.FormulaBarOptions.Is(Options.FormulaBarOptions.OpenWith, "f2-equals"));
-                if (key != OverlayKey.None && IsReadyOnGrid() && handler(key))
-                    return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                if (key != OverlayKey.None)
+                {
+                    if (IsReadyOnGrid() && handler(key))
+                        return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                    if (KeyGate.IsPlayedBack(lParam))
+                    {
+                        // The keys after it were typed for the overlay: worth knowing why it didn't open.
+                        var why = $"FormulaBar: {key} played back, but left to Excel (focus {FormulaBarNative.ClassOf(FormulaBarNative.GetFocus())}, "
+                                  + $"ready {IsExcelReady()}, overlay {FormulaBarOverlay.CanTakeKeysAnyThread})";
+                        ThreadPool.QueueUserWorkItem(_ => Logger.Info(why));
+                    }
+                }
             }
         }
         catch (Exception ex)
