@@ -36,7 +36,10 @@ internal static class TableRefs
         {
             var cell = HiddenSheetEvaluator.CellAddress(address);
             var row = int.Parse(new string(cell.SkipWhile(char.IsLetter).ToArray()), System.Globalization.CultureInfo.InvariantCulture);
-            return Rewrite(formula, row, () => TableAt(wb, sheetName!, cell), name => TableNamed(wb, name));
+            var own = new Lazy<TableShape?>(() => TableAt(wb, sheetName!, cell));
+            var named = new Dictionary<string, TableShape?>(StringComparer.OrdinalIgnoreCase); // each table is read once
+            return Rewrite(formula, row, () => own.Value,
+                name => named.TryGetValue(name, out var known) ? known : named[name] = TableNamed(wb, name));
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException)
         {
