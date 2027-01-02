@@ -154,7 +154,7 @@ internal static class FormulaBarOptions
         ("instant", "At once"), ("pause", "After a short pause"), ("key", "Only on Ctrl+Space"), ("off", "Off"));
 
     public static readonly BarOption Accept = Pick("accept", "Help while typing", "What accepts from the list",
-        "With Tab and Enter, Enter accepts only when the word isn't finished.", "tab", "tab", "tab-enter",
+        "With Tab and Enter, Enter accepts when the word isn't finished, or after you pick with the arrows.", "tab", "tab", "tab-enter",
         ("tab", "Tab"), ("tab-enter", "Tab and Enter"));
 
     public static readonly BarOption Hints = Pick("hints", "Help while typing", "Argument hints", "", "tip", "tip", "both",

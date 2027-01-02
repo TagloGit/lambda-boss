@@ -192,7 +192,7 @@ public class FormulaBarTypingTests
         Assert.True(Enter("=XLOOKUP(a,b,c,,|", "-1", moved: true));
     }
 
-    [Theory] // whatever is selected, also picked with the arrows
+    [Theory]
     [InlineData("=XLOOKUP(a,b,c)*x|", "XLOOKUP")]
     [InlineData("=SUM(xt|", "xt")]
     [InlineData("=LET(x1y, 5, t, 2, t|", "TEXT")]
@@ -201,7 +201,14 @@ public class FormulaBarTypingTests
     public void Enter_NeverChangesAWordThatMeansSomething(string marked, string selected)
     {
         Assert.False(Enter(marked, selected, moved: false, WithName("x")));
-        Assert.False(Enter(marked, selected, moved: true, WithName("x")));
+    }
+
+    [Fact]
+    public void Enter_TakesAnArrowPick_AlsoOverAFinishedWord()
+    {
+        Assert.True(Enter("=WEEKDAY(A1,1|", "11", moved: true));
+        Assert.False(Enter("=WEEKDAY(A1,1|", "1"));
+        Assert.True(Enter("=LET(a1, 5, a12, 2, a1|", "a12", moved: true));
     }
 
     [Fact]
@@ -234,6 +241,7 @@ public class FormulaBarTypingTests
     [InlineData("=CEILING.M|ATH(1)", "CEILING.MATH", "=CEILING.MATH(|1)")]
     [InlineData("=BYROW(r,LEN|", "LEN", "=BYROW(r,LEN|")]
     [InlineData("=BYROW(r,LAM|", "LAMBDA", "=BYROW(r,LAMBDA(|)")]
+    [InlineData("=EXPON.DIST(1,RAN|", "RAND", "=EXPON.DIST(1,RAND(|)")]
     [InlineData("=REDUCE(0,r,SU|)", "SUM", "=REDUCE(0,r,SUM|)")]
     public void Accept_LeavesTheNextLinkAndAFunctionGivenByName(string marked, string item, string expected)
     {

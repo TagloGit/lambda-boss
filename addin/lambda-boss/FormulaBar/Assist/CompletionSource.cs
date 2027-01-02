@@ -343,17 +343,20 @@ internal sealed class CompletionSource
 
     /// <summary>
     ///     Whether Enter accepts rather than writes the cell (option <c>accept</c> with Enter): the word
-    ///     typed is the unfinished start of the item, or the item was picked with the arrows. A word that
-    ///     means something already (a name, a table, a cell reference) is never changed, whatever's
-    ///     selected: Tab does that.
+    ///     typed is the unfinished start of the item, or the item was picked with the arrows, which is
+    ///     asking for it. Otherwise a word that means something already (a name, a table, a cell
+    ///     reference) is never changed.
     /// </summary>
     public static bool EnterAccepts(CompletionSpot spot, IReadOnlyList<CompletionItem> items, CompletionItem selected, bool moved)
     {
         var typed = spot.Typed;
         bool IsTyped(CompletionItem i) => string.Equals(i.Text, typed, StringComparison.OrdinalIgnoreCase);
-        if (IsTyped(selected) || spot.LooksLikeCell || items.Any(i => IsOwnWord(i) && IsTyped(i)))
+        if (IsTyped(selected))
             return false;
-        return moved || (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
+        if (moved)
+            return true;
+        return !spot.LooksLikeCell && !items.Any(i => IsOwnWord(i) && IsTyped(i))
+                                   && (typed.Length > 0 && selected.Text.StartsWith(typed, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
