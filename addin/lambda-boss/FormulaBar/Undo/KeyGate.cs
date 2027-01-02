@@ -735,6 +735,9 @@ internal static class KeyGate
             Keeper.LoseKey(new KeyStroke(vk, false));
     }
 
+    /// <summary>The workbook's window in front, or the last one that was. Any thread.</summary>
+    public static IntPtr LastExcelWindow => NoteWindow().Last;
+
     private const int CaughtUpMs = 3 * FreeMs;
 
     /// <summary>
@@ -747,7 +750,7 @@ internal static class KeyGate
         {
             var since = NoteWindow().Since;
             var free = _overlayFree;
-            return free - since >= 0 && Environment.TickCount - free <= CaughtUpMs;
+            return free - since > 0 && Environment.TickCount - free <= CaughtUpMs;
         }
     }
 

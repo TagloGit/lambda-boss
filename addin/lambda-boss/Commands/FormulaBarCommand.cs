@@ -763,7 +763,7 @@ internal static partial class FormulaBarCommand
         if (key == ForwardedKey.Press)
             o.ForwardPress(vk);
         else
-            o.ForwardKey(key, text);
+            o.ForwardKey(key, text, vk);
     });
 
     /// <summary>

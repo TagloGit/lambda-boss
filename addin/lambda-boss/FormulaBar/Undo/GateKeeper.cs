@@ -488,11 +488,15 @@ internal sealed class GateKeeper
 
     public const string KeyLate = "it came to Excel as the overlay took the keyboard";
 
+    /// <summary>The same of Enter, Tab or Esc: nothing is missing from the entry.</summary>
+    public const string EnterLate = "an Enter, Tab or Esc " + KeyLate;
+
     /// <summary>A key of an open entry that can't be put in its place: lost, and what is typed on with it.</summary>
     public void LoseKey(KeyStroke key)
     {
-        _world.Dropped(new[] { key }, KeyLate);
-        Lose(1, KeyLate);
+        var why = Enters(key) ? EnterLate : KeyLate;
+        _world.Dropped(new[] { key }, why);
+        Lose(1, why);
     }
 
     /// <summary>Was the click now taken made before the user left for another program, by coming back, or after that?</summary>
@@ -1068,7 +1072,7 @@ internal sealed class GateKeeper
             StartDropping();
         }
 
-        _lostAfterEnter &= why is Refused or TypedOn;
+        _lostAfterEnter &= why is Refused or TypedOn or EnterLate;
         _lost += letters;
         if (!_lostAfterEnter)
         {
