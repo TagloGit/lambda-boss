@@ -213,6 +213,9 @@ taste decides, both ways exist behind an option.
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
   order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
   switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
+  They are played back only once the window giving the keyboard away has taken every key still waiting
+  for it, and a key it takes late goes before the others'. If Alt or Win seems down for 10 s, its
+  release was lost: what was kept is dropped and the keyboard is the user's again.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
@@ -236,7 +239,8 @@ within 5 s goes ahead; with nothing to undo it doesn't ask.
 With `formulas`, the overlay is there for formula cells and on `=`. A number, text or empty cell
 shows Excel's own bar, and F2 is Excel's. A cell filled by a spill shows its anchor's formula in grey
 and can't be edited; a legacy array formula is Excel's. The active cell is read by a timer message,
-which Windows delivers last, so a held arrow key doesn't wait for it.
+which Windows delivers last, so a held arrow key doesn't wait for it. Known limit: arrow
+keys sent with no gap at all (a macro keyboard) can lose some while the overlay is there.
 
 ### Typing
 
