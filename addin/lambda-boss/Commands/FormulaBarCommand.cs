@@ -959,7 +959,7 @@ internal static class FormulaBarCommand
         {
             string before = CellText(cell);
             var format = cell.NumberFormat as string;
-            cell.Formula2 = request.Text;
+            SetText(cell, request.Text);
             return new[] { new CellEdit(book, sheet, request.Source.Address, before, CellText(cell), format) };
         }
 
@@ -983,14 +983,22 @@ internal static class FormulaBarCommand
             }
         }
 
-        cell.Formula2 = request.Text;
+        SetText(cell, request.Text);
         // Relative to the active cell, as Ctrl+Enter is; A1 text would be read from the first cell.
         if ((bool)cell.HasFormula)
             selection.Formula2R1C1 = cell.Formula2R1C1;
         else
-            selection.Formula2 = request.Text;
+            SetText(selection, request.Text);
         dynamic ws = cell.Worksheet;
         return edits?.Select(e => e with { After = CellText(ws.Range[e.Address]) }).ToList();
+    }
+
+    private static void SetText(dynamic range, string text)
+    {
+        if (CommitRoute.IsLocal(text))
+            range.Formula2Local = text;
+        else
+            range.Formula2 = text;
     }
 
     /// <summary>How this Excel reads typed text.</summary>
