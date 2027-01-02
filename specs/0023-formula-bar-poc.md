@@ -383,3 +383,14 @@ window (Ctrl+, the gear, or right-click) is built from that list. `settings.json
 only what differs from it. A change applies at once, in an open edit too, except the few the window
 marks as counting from the next edit. An option marked `NotYet` is declared but nothing reads it: the
 window shows it greyed.
+
+### Look
+
+With the look-and-feel switch on, the bar takes Lambda Boss's look (option `look`; `excel` keeps the
+white). `Editor/BarLook.cs` turns the theme's values into the bar's, once per look: an immutable set of
+frozen brushes, fonts and sizes. Any text that isn't 4.5 to 1 against everything that can lie behind it is
+moved towards white or black until it is. With the switch off, or in the classic look, the set is
+`BarLook.Excel`, the values from before. A change reaches the overlay's thread by `BeginInvoke`:
+controls follow by resource reference (`FormulaBarTheme.Paint` and `Attach`), and the editor is painted
+again in place, so the text, the caret and the undo steps aren't touched. The editor's window never gets
+the theme's control templates: a new template there would take the keyboard from an open edit.
