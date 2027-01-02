@@ -494,7 +494,6 @@ internal static partial class FormulaBarCommand
             if (stay)
                 return;
             var hwnd = new IntPtr(_app.Hwnd);
-            KeyGate.NoteArrived();
             if (FormulaBarOverlay.EditingAnyThread)
             {
                 Post(o => o.FollowMidEdit(hwnd));
@@ -1426,7 +1425,7 @@ internal static partial class FormulaBarCommand
             CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
-                if (ActiveSource() is var active && active != source)
+                if (ActiveSource(source) is var active && active != source)
                 {
                     Logger.Info($"FormulaBar: the edit opened on {source}, but the active cell is {active}: left");
                     _wrongCell = source;
@@ -1520,13 +1519,16 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The active cell; null when there is none.</summary>
-    private static SourceCell? ActiveSource()
+    /// <param name="of">With another workbook in front by now, the active cell in this one's.</param>
+    private static SourceCell? ActiveSource(SourceCell? of = null)
     {
-        object? cell = null, sheet = null, book = null;
+        object? cell = null, sheet = null, book = null, window = null;
         try
         {
             dynamic app = _app!;
-            cell = (object?)app.ActiveCell;
+            if (of is not null && (string?)app.ActiveWorkbook?.Name != of.Workbook)
+                window = (object)app.Workbooks[of.Workbook].Windows[1];
+            cell = window is null ? (object?)app.ActiveCell : (object?)((dynamic)window).ActiveCell;
             if (cell is null)
                 return null;
             sheet = (object)((dynamic)cell).Worksheet;
@@ -1535,6 +1537,7 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
+            HiddenSheetEvaluator.Release(window);
             HiddenSheetEvaluator.Release(book);
             HiddenSheetEvaluator.Release(sheet);
             HiddenSheetEvaluator.Release(cell);
