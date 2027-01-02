@@ -32,7 +32,7 @@ internal static class CommandOrder
         }
 
         return commands
-            .Select((c, i) => (Command: c with { IsPinned = pins.Contains(c.Name) }, Index: i))
+            .Select((c, i) => (Command: c with { IsPinned = pins.Contains(c.Name), AltKey = Theming.Ui.AltKey(i) }, Index: i))
             .OrderBy(x => x.Command.IsPinned ? pins.IndexOf(x.Command.Name) : int.MaxValue)
             .ThenBy(x => order is Recent or MostUsed ? Place(x.Command.Name) : 0)
             .ThenBy(x => x.Index)
@@ -43,7 +43,7 @@ internal static class CommandOrder
     public static IReadOnlyList<SlashCommand> MarkPins(IReadOnlyList<SlashCommand> commands, string pinned)
     {
         var pins = Names(pinned);
-        return commands.Select(c => c with { IsPinned = pins.Contains(c.Name) }).ToList();
+        return commands.Select((c, i) => c with { IsPinned = pins.Contains(c.Name), AltKey = Theming.Ui.AltKey(i) }).ToList();
     }
 
     /// <summary>The pins with <paramref name="name" /> added last, or taken off.</summary>

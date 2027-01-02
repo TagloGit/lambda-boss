@@ -64,18 +64,18 @@ internal static class EditorText
         if (FormulaColoringTokens(text) is { } tokens)
         {
             var at = tokens.FindIndex(t => t.Start <= offset && offset < t.End);
-            if (at >= 0 && tokens[at].Type == FormulaTokenType.Operator && tokens[at].Text is ":" or "#" && at > 0
+            if (at >= 0 && (tokens[at].IsRange || IsSpill(tokens[at])) && at > 0
                 && tokens[at - 1].Type == FormulaTokenType.Name && tokens[at - 1].End == tokens[at].Start)
                 at--;
             if (at >= 0 && tokens[at].Type is FormulaTokenType.Name or FormulaTokenType.Number or FormulaTokenType.Error)
             {
                 var (first, last) = (at, at);
-                while (first >= 2 && Joined(tokens, first - 1, ":") && IsOperand(tokens[first - 2]))
+                while (first >= 2 && JoinsRange(tokens, first - 1) && IsOperand(tokens[first - 2]))
                     first -= 2;
-                while (last + 2 < tokens.Count && Joined(tokens, last + 1, ":") && IsOperand(tokens[last + 2])
+                while (last + 2 < tokens.Count && JoinsRange(tokens, last + 1) && IsOperand(tokens[last + 2])
                        && !IsCall(tokens, last + 2))
                     last += 2;
-                if (last + 1 < tokens.Count && Joined(tokens, last + 1, "#"))
+                if (last + 1 < tokens.Count && IsSpill(tokens[last + 1]) && tokens[last + 1].Lead.Length == 0)
                     last++;
                 var end = Math.Min(tokens[last].End, text.Length);
                 return (tokens[first].Start, end - tokens[first].Start);
@@ -103,10 +103,11 @@ internal static class EditorText
     private static bool IsCall(List<FormulaToken> tokens, int i) =>
         i + 1 < tokens.Count && tokens[i + 1].Type == FormulaTokenType.LParen && tokens[i + 1].Start == tokens[i].End;
 
-    /// <summary>Token <paramref name="i" /> is <paramref name="op" />, with no space before it (or after it, for a range).</summary>
-    private static bool Joined(List<FormulaToken> tokens, int i, string op) =>
-        tokens[i].Type == FormulaTokenType.Operator && tokens[i].Text == op && tokens[i].Lead.Length == 0
-        && (op != ":" || (i + 1 < tokens.Count && tokens[i + 1].Lead.Length == 0));
+    private static bool IsSpill(FormulaToken t) => t.Type == FormulaTokenType.Operator && t.Text == "#";
+
+    /// <summary>Token <paramref name="i" /> is a range's colon (<c>:</c>, or a trimmed range's), without spaces around it.</summary>
+    private static bool JoinsRange(List<FormulaToken> tokens, int i) =>
+        tokens[i].IsRange && tokens[i].Lead.Length == 0 && i + 1 < tokens.Count && tokens[i + 1].Lead.Length == 0;
 
     /// <summary>
     ///     A clipboard text as it goes into the formula: one kind of line break, tabs as spaces, and

@@ -74,7 +74,7 @@ public static class RenameCommand
             var cell = app.ActiveCell;
             if (namesWindow || ws is null || cell is null)
             {
-                candidates = all.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                candidates = NameRenaming.InOrder(all, UI.Theming.Theme.Options.On);
             }
             else
             {
@@ -104,7 +104,7 @@ public static class RenameCommand
                 var covering = Covering(all, ws, cell);
                 candidates = NameRenaming.Candidates(covering, lets, read);
                 if (candidates.Count == 0)
-                    candidates = all.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    candidates = NameRenaming.InOrder(all, UI.Theming.Theme.Options.On);
             }
 
             // Every formula and name RefersTo, read once, when the first defined name is picked.

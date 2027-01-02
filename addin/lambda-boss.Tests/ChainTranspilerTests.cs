@@ -33,6 +33,9 @@ public class ChainTranspilerTests
     // Operators bind looser than a chain.
     [InlineData("=-A1:A3.SUM", "=-SUM(A1:A3)")]
     [InlineData("=1+A1.ABS*2", "=1+ABS(A1)*2")]
+    [InlineData("=2^-A1.ABS", "=2^-ABS(A1)")]
+    [InlineData("=A1:.A9.SUM", "=SUM(A1:.A9)")] // a trimmed range
+    [InlineData("=A1.:.A9.SUM", "=SUM(A1.:.A9)")]
     // Chains inside arguments and LET values; whitespace outside chains kept.
     [InlineData("=A1:A9.FILTER(B1:B9.ISNUMBER).SUM", "=SUM(FILTER(A1:A9,ISNUMBER(B1:B9)))")]
     [InlineData("=LET(d,A1:A9.UNIQUE,d.COUNTA)", "=LET(d,UNIQUE(A1:A9),COUNTA(d))")]

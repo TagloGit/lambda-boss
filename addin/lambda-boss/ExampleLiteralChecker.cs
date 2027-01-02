@@ -709,7 +709,7 @@ internal static class ExampleLiteralChecker
     {
         var t = tokens[i];
         // The second half of A1:B5 was handled with the first.
-        if (i >= 2 && tokens[i - 1] is { Type: FormulaTokenType.Operator, Text: ":" } && tokens[i - 2].Type == FormulaTokenType.Name
+        if (i >= 2 && tokens[i - 1].IsRange && tokens[i - 2].Type == FormulaTokenType.Name
             && TryCell(tokens[i - 2].Text, out _, out _))
             return;
         var text = t.Text;
@@ -722,7 +722,7 @@ internal static class ExampleLiteralChecker
             second = text[(colon + 1)..];
             text = text[..colon];
         }
-        else if (i + 2 < tokens.Count && tokens[i + 1] is { Type: FormulaTokenType.Operator, Text: ":" }
+        else if (i + 2 < tokens.Count && tokens[i + 1].IsRange
                                       && tokens[i + 2].Type == FormulaTokenType.Name)
             second = tokens[i + 2].Text;
 

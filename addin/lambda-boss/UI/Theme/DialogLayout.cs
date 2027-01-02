@@ -33,13 +33,19 @@ internal sealed class DialogParts
     /// <summary>It opens almost empty and fills as you work: room for that from the start, as it never resizes itself.</summary>
     public bool Grows { get; init; }
 
-    /// <summary>The least height of the list and of the result.</summary>
-    public double EditRoom(double usual) => Grows ? Math.Max(usual, 190 * Theme.Options.TextScale) : usual;
+    /// <summary>Too little to show for two panes: one column in every look.</summary>
+    public bool OneColumn { get; init; }
 
-    public double ResultRoom(double usual) => Grows ? Math.Max(usual, 210 * Theme.Options.TextScale) : usual;
+    /// <summary>The least height of the list and of the result.</summary>
+    public double EditRoom(double usual) => Grows ? Math.Max(usual, 120 * Theme.Options.TextScale) : usual;
+
+    public double ResultRoom(double usual) => Grows ? Math.Max(usual, 280 * Theme.Options.TextScale) : usual;
 
     /// <summary>The list can show the formula itself, which leaves nothing for the result or the original to add.</summary>
     public bool CanShowFormula { get; init; }
+
+    /// <summary>The heading over the list holds something to use, so it stays when the list is the formula.</summary>
+    public bool KeepEditLabel { get; init; }
 
     public bool InFormula => CanShowFormula && Theme.Options.InFormula;
 
@@ -68,6 +74,9 @@ internal sealed class DialogLayout
     private readonly List<(FrameworkElement Element, double Max)> _contextCaps;
     private readonly List<Grid> _made = new();
     private LookLayout _layout;
+
+    /// <summary>It has opened at its height, and its parts may now share that out.</summary>
+    private bool _relaxed;
 
     /// <summary>Holds the list and the result one above the other. Null in panes and in the classic look.</summary>
     private Grid? _stack;
@@ -99,7 +108,7 @@ internal sealed class DialogLayout
     ///     Shares the height between the list and the result by what each has to show, so that when
     ///     there is room for both, neither scrolls.
     /// </summary>
-    private void Balance()
+    public void Balance()
     {
         if (_stack == null || _parts.Result == null || _parts.InFormula)
             return;
@@ -110,11 +119,23 @@ internal sealed class DialogLayout
             return Math.Max(40, e.DesiredSize.Height);
         }
 
+        var rows = _stack.RowDefinitions;
+        if (_parts.Grows && _relaxed)
+        {
+            // The list has what it needs and the result the rest, so the window keeps its height.
+            var both = rows[Grid.GetRow(_parts.Edit)].ActualHeight + rows[Grid.GetRow(_parts.Result)].ActualHeight;
+            var list = Math.Min(Needs(_parts.Edit), both * 0.6);
+            rows[Grid.GetRow(_parts.Edit)].Height = Star(list);
+            rows[Grid.GetRow(_parts.Result)].Height = Star(both - list);
+            _parts.Edit.InvalidateMeasure();
+            _parts.Result.InvalidateMeasure();
+            return;
+        }
+
         double edit = _parts.EditRoom(Needs(_parts.Edit)), result = _parts.ResultRoom(Needs(_parts.Result));
         // A very long one doesn't starve the other.
         edit = Math.Min(edit, result * 3);
         result = Math.Min(result, edit * 2);
-        var rows = _stack.RowDefinitions;
         rows[Grid.GetRow(_parts.Edit)].Height = Star(edit);
         rows[Grid.GetRow(_parts.Result)].Height = Star(result);
         _parts.Edit.InvalidateMeasure();
@@ -128,11 +149,14 @@ internal sealed class DialogLayout
         holder.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = _stack == null ? 120 : 56;
         if (_stack != null && _parts.Result != null && !_parts.InFormula)
             _stack.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
+        _relaxed = true;
+        Balance();
     }
 
     public void Arrange(LookLayout layout)
     {
         _layout = layout;
+        _relaxed = false;
         foreach (var frame in _parts.Frames)
             frame.BorderThickness = new Thickness(layout == LookLayout.Minimal ? 0 : 1);
         if (_parts.Status != null)
@@ -173,7 +197,7 @@ internal sealed class DialogLayout
             case LookLayout.Form or LookLayout.Side or LookLayout.Minimal or LookLayout.Script:
                 Form(root, minimal: layout == LookLayout.Minimal);
                 break;
-            case LookLayout.Panes when _parts.Result != null:
+            case LookLayout.Panes when _parts is { Result: not null, OneColumn: false }:
                 Panes(root);
                 break;
             default:
@@ -222,7 +246,8 @@ internal sealed class DialogLayout
             Add(root, e, GridLength.Auto, 3);
         foreach (var (label, value, keep) in _parts.Context)
         {
-            if ((minimal || _parts.InFormula) && !keep)
+            // Excel's own formula bar shows the original; a narrow panel needs the room for the result.
+            if ((minimal || _layout == LookLayout.Side || _parts.InFormula) && !keep)
                 continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
@@ -235,7 +260,7 @@ internal sealed class DialogLayout
             root.Children.Add(value);
         }
 
-        if (!_parts.InFormula)
+        if (!_parts.InFormula || _parts.KeepEditLabel)
             Add(root, _parts.EditLabel, GridLength.Auto, 3);
         Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)

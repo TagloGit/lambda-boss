@@ -27,7 +27,7 @@ internal sealed class FormulaView
     private string? _marked;
 
     // A longer formula takes long enough to colour that it waits for a pause in the typing.
-    private const int QuickToColour = 1500;
+    private const int QuickToColour = 400;
 
     // A second formula, or a note and one, after a blank line: "Written to D5: =FARE(B5)", "STEP =\nLAMBDA(…)".
     private static readonly Regex NextFormula = new(@"\n\n(?=\S+ =\n|[^\n=""(]+: =)", RegexOptions.CultureInvariant);
@@ -44,7 +44,7 @@ internal sealed class FormulaView
             IsUndoEnabled = false,
             Padding = box.Padding,
             VerticalScrollBarVisibility = box.VerticalScrollBarVisibility,
-            HorizontalScrollBarVisibility = box.HorizontalScrollBarVisibility
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         AutomationProperties.SetAutomationId(_view, box.Name);
         _view.SetResourceReference(Control.FontFamilyProperty, ThemeKeys.CodeFont);
@@ -94,8 +94,23 @@ internal sealed class FormulaView
         parent.Children.Insert(at, place);
 
         Theme.Attach(view._view, onChanged: view.Restyle);
+        // Out of sight, where the formula itself is the form, it isn't kept up to date.
+        var window = Window.GetWindow(parent);
+        var missed = false;
+        view._view.Loaded += (_, _) =>
+        {
+            if (missed)
+                view.Write();
+            missed = false;
+        };
         box.TextChanged += (_, _) =>
         {
+            if (window is { IsLoaded: true } && !view._view.IsLoaded)
+            {
+                missed = true;
+                return;
+            }
+
             // The first is never put off: the window takes its size from it.
             if (!view._view.IsLoaded || box.Text.Length <= QuickToColour)
                 view.Write();
@@ -135,27 +150,40 @@ internal sealed class FormulaView
         _soon.Cancel();
         if (!Coloured)
             return;
-        double down = _view.VerticalOffset, along = _view.HorizontalOffset;
+        var down = _view.VerticalOffset;
         _names.Clear();
         _marked = null;
         var text = _box.Text.Replace("\r\n", "\n");
-        var lines = new Paragraph { Margin = default };
+        // A paragraph for each line, so that what wraps goes on further in than its line began.
+        var document = new FlowDocument { PagePadding = default, TextAlignment = TextAlignment.Left };
+        var line = new Paragraph { Margin = default };
+        document.Blocks.Add(line);
         foreach (var run in Runs(text))
         {
-            lines.Inlines.Add(run);
+            if (run is LineBreak)
+            {
+                document.Blocks.Add(line = new Paragraph { Margin = default });
+                continue;
+            }
+
+            if (line.Inlines.Count == 0 && run is Run start)
+            {
+                var letter = _view.FontSize * 0.55;
+                var wrapped = Math.Min(24, start.Text.Length - start.Text.TrimStart(' ').Length + 4) * letter;
+                line.Margin = new Thickness(wrapped, 0, 0, 0);
+                line.TextIndent = -wrapped;
+            }
+
+            line.Inlines.Add(run);
             if (run is Run { Tag: InkKind.LetName } name)
                 _names.Add(name);
         }
 
-        var document = new FlowDocument(lines) { PagePadding = default, TextAlignment = TextAlignment.Left };
         document.SetResourceReference(FlowDocument.FontFamilyProperty, ThemeKeys.CodeFont);
         document.FontSize = _view.FontSize;
-        // A rich text box always wraps at its page, so text that shouldn't gets a page as wide as it is.
-        if (_box.TextWrapping == TextWrapping.NoWrap)
-            document.PageWidth = Math.Ceiling(WidthOf(text)) + 16;
+        // A long line wraps, so none of it is off to the side.
         _view.Document = document;
         _view.ScrollToVerticalOffset(down);
-        _view.ScrollToHorizontalOffset(along);
         Mark(show: false);
     }
 
@@ -239,13 +267,5 @@ internal sealed class FormulaView
             if (!at.IsEmpty && (at.Top < 0 || at.Bottom > _view.ViewportHeight))
                 _view.ScrollToVerticalOffset(_view.VerticalOffset + at.Top - _view.ViewportHeight / 2);
         }
-    }
-
-    private double WidthOf(string text)
-    {
-        var longest = text.Split('\n').OrderByDescending(l => l.Length).First();
-        return new FormattedText(longest, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(Theme.CodeFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-            _view.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(_view), 1).WidthIncludingTrailingWhitespace;
     }
 }

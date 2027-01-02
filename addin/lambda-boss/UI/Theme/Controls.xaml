@@ -377,7 +377,8 @@
                         </ToggleButton>
                         <ContentPresenter Margin="{TemplateBinding Padding}" IsHitTestVisible="False" VerticalAlignment="Center"
                                           Content="{TemplateBinding SelectionBoxItem}"
-                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" />
                         <Border x:Name="Focus" BorderBrush="{DynamicResource Lb.FocusBorder}" BorderThickness="{DynamicResource Lb.FocusLine}"
                                 CornerRadius="{DynamicResource Lb.Radius}" IsHitTestVisible="False" Visibility="Collapsed" />
                         <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
@@ -497,15 +498,20 @@
                 <ColumnDefinition Width="{DynamicResource Lb.Column.Command}" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0" />
             <TextBlock Grid.Column="1" Text="{Binding Description}" Foreground="{DynamicResource Lb.Muted}"
                        FontSize="{DynamicResource Lb.Size.Note}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <ContentPresenter Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource Lb.KeyCaps}" />
+            <TextBlock Grid.Column="3" MinWidth="34" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center" Margin="10,0,0,0" Text="{Binding AltKey}" />
         </Grid>
     </DataTemplate>
     <DataTemplate x:Key="Lb.Command.Panes">
         <DockPanel Margin="{DynamicResource Lb.Pad.Row}" ToolTip="{Binding Description}">
+            <TextBlock DockPanel.Dock="Right" MinWidth="34" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center" Margin="10,0,0,0" Text="{Binding AltKey}" />
             <ContentPresenter DockPanel.Dock="Right" Content="{Binding}" ContentTemplate="{StaticResource Lb.KeyCaps}" />
             <StackPanel>
                 <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}" FontSize="{DynamicResource Lb.Size.Input}" />
@@ -516,18 +522,18 @@
     </DataTemplate>
     <DataTemplate x:Key="Lb.Command.Minimal">
         <DockPanel Margin="{DynamicResource Lb.Pad.RowLine}">
-            <TextBlock DockPanel.Dock="Right" Width="14" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
+            <TextBlock DockPanel.Dock="Right" MinWidth="34" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
                        FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center" Margin="10,0,0,0"
-                       Text="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={x:Static t:Ui.RowDigit}}" />
+                       Text="{Binding AltKey}" />
             <ContentPresenter DockPanel.Dock="Right" Content="{Binding}" ContentTemplate="{StaticResource Lb.KeyCaps}" />
             <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
         </DockPanel>
     </DataTemplate>
     <DataTemplate x:Key="Lb.Command.Side">
         <DockPanel Margin="{DynamicResource Lb.Pad.RowLine}">
-            <Border x:Name="Digit" Style="{StaticResource Lb.KeyCapStyle}" Width="28" Padding="0" Margin="0,0,12,0">
+            <Border x:Name="Digit" Style="{StaticResource Lb.KeyCapStyle}" Width="54" Padding="0" Margin="0,0,12,0">
                 <TextBlock x:Name="DigitText" TextAlignment="Center" FontWeight="Bold" Foreground="{DynamicResource Lb.Accent}"
-                           Text="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={x:Static t:Ui.RowDigit}}" />
+                           Text="{Binding AltKey}" />
             </Border>
             <ContentPresenter DockPanel.Dock="Right" Content="{Binding}" ContentTemplate="{StaticResource Lb.KeyCaps}" />
             <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource Lb.Weight.Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -541,7 +547,7 @@
 
     <!-- Names only: the chosen row's description is under the list -->
     <DataTemplate x:Key="Lb.Digit">
-        <TextBlock Width="14" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
+        <TextBlock MinWidth="34" TextAlignment="Right" Foreground="{DynamicResource Lb.Muted}"
                    FontSize="{DynamicResource Lb.Size.Small}" VerticalAlignment="Center" Margin="10,0,0,0"
                    Text="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={x:Static t:Ui.RowDigit}}" />
     </DataTemplate>

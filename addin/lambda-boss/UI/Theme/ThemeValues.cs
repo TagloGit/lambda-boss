@@ -50,7 +50,7 @@ internal sealed class ThemeValues
         _resources[ColumnAddress] = new GridLength((o.Look.IsClassic ? 70 : o.Look.Layout == LookLayout.Side ? 98 : 84) * t);
         _resources[ColumnRole] = new GridLength(60 * t);
         _resources[ColumnName] = new GridLength(160 * t);
-        _resources[ColumnCommand] = new GridLength(190 * t);
+        _resources[ColumnCommand] = new GridLength(214 * t);
         _resources[WidthName] = 140 * t;
         _resources[WidthDefault] = 170 * t;
     }
@@ -108,7 +108,7 @@ internal sealed class ThemeValues
         Shared(o);
         r[UiFont] = new FontFamily(m.UiFont);
         r[ListFont] = r[UiFont];
-        r[ShowKeys] = o.Look.ShowsRowKeys ? Visibility.Visible : Visibility.Collapsed;
+        r[ShowKeys] = o.Look.IsClassic ? Visibility.Collapsed : Visibility.Visible;
         r[WeightHeading] = m.BoldHeadings ? FontWeights.Bold : FontWeights.SemiBold;
         r[WeightName] = FontWeights.SemiBold;
         r[SizeTiny] = S(m.Small - 1);

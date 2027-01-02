@@ -36,10 +36,24 @@ public static class LetToLambdaBuilder
 {
     private static readonly Regex CellAddress = new(@"^\$?([A-Za-z]{1,3})\$?([0-9]+)$");
 
+    /// <summary>
+    ///     Why this LET can't become a LAMBDA, or null. Text after the LET isn't in its bindings or
+    ///     its result, so converting would lose it (#605).
+    /// </summary>
+    public static string? Refusal(ParsedLet parsed)
+    {
+        if (parsed is null) throw new ArgumentNullException(nameof(parsed));
+        if (parsed.Trailing.Length == 0) return null;
+        var shown = parsed.Trailing.Length > 40 ? parsed.Trailing[..40] + "…" : parsed.Trailing;
+        return "LET to LAMBDA needs the LET to be the whole formula, and this one is followed by "
+            + $"{shown}\n\nMove that inside the LET, into its last argument, and try again. Nothing was changed.";
+    }
+
     public static string Build(LambdaGenerationRequest request)
     {
         if (request is null) throw new ArgumentNullException(nameof(request));
         var parsed = request.ParsedLet;
+        if (Refusal(parsed) is { } refusal) throw new InvalidOperationException(refusal);
 
         var choicesByName = request.Inputs.ToDictionary(
             c => c.OriginalBindingName, c => c, StringComparer.OrdinalIgnoreCase);
@@ -111,26 +125,38 @@ public static class LetToLambdaBuilder
             .ToDictionary(k => k.Binding.Name, k => k.Choice.ParamName,
                 StringComparer.OrdinalIgnoreCase);
 
-        var letNames = parsed.Bindings.Select(b => b.Name).Concat(paramNames).ToList();
-
         // Internal bindings preserve source order; their RHS text has renames
-        // applied. For excluded inputs (value bindings the user chose not to
-        // keep) the RHS is hardcoded into the LAMBDA body, so cell refs are
-        // forced absolute for the same reason as optional defaults — see the
-        // note on AbsolutizeCellRefs. Calculation bindings are left untouched
-        // to preserve the author's original expression verbatim, unless they are
-        // a state step's role binding the user chose not to keep: those are
-        // excluded inputs too.
+        // applied. Every reference left in the LAMBDA, in an excluded input, a
+        // step or the result, is forced absolute for the same reason as in
+        // optional defaults: a relative one reads other cells when the LAMBDA
+        // is called from another cell (#609). That comes before the renames and
+        // sees only the names bound by then: in LET(t, A1+1, a1, 5, t+a1) the
+        // first A1 is the cell, whatever a1 becomes.
+        var inValue = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var bound = new List<string>();
+        foreach (var b in parsed.Bindings)
+        {
+            inValue[b.Name] = Renamed(b.RhsText);
+            bound.Add(b.Name);
+        }
+
+        // Only the names bound so far, and by scope: an inner LAMBDA's k keeps its name.
+        string Renamed(string text) => LetRenamer.RenameUses(
+            AbsolutizeCellRefs(text, bound),
+            renames.Where(r => bound.Contains(r.Key, StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(r => r.Key, r => r.Value));
+
+        var taken = TakenParameter(parsed.Bindings
+                .Where(b => !dropped.Contains(b.Name) && (!keptNames.Contains(b.Name) || kept.Any(k =>
+                    k.Choice.IsOptional && string.IsNullOrWhiteSpace(k.Choice.DefaultExpression)
+                    && FormulaScopes.NameEquals(k.Binding.Name, b.Name))))
+                .Select(b => b.Name).ToList(), parsed, kept.Select(k => k.Choice).ToList());
+        if (taken != null) throw new InvalidOperationException(NameMarks.ClashReason(taken));
+
         var internalBindings = parsed.Bindings
             .Where(b => !keptNames.Contains(b.Name) && !dropped.Contains(b.Name))
-            .Select(b =>
-            {
-                var renamed = ApplyRenames(b.RhsText, renames);
-                var rhs = b.IsCalculation && !roleNames.Contains(b.Name)
-                    ? renamed
-                    : AbsolutizeCellRefs(renamed, letNames);
-                return new LetBinding(b.Name, rhs, b.IsCalculation);
-            })
+            .Select(b => new LetBinding(
+                b.Name, inValue[b.Name], b.IsCalculation))
             .ToList();
 
         // Optional bindings wrap each optional kept param with an
@@ -148,18 +174,20 @@ public static class LetToLambdaBuilder
             .Select(k =>
             {
                 // A blank custom default falls back to the original RHS so the
-                // builder behaves exactly as before when no edit was made.
+                // builder behaves exactly as before when no edit was made. One that
+                // was typed may use any name, the parameters' new ones included.
                 var defaultExpr = string.IsNullOrWhiteSpace(k.Choice.DefaultExpression)
-                    ? k.Binding.RhsText
-                    : k.Choice.DefaultExpression!;
+                    ? inValue[k.Binding.Name]
+                    : ApplyRenames(
+                        AbsolutizeCellRefs(k.Choice.DefaultExpression!, bound.Concat(paramNames).ToList()), renames);
                 return new LetBinding(
                     k.Choice.ParamName,
-                    $"IF(ISOMITTED({k.Choice.ParamName}), {AbsolutizeCellRefs(ApplyRenames(defaultExpr, renames), letNames)}, {k.Choice.ParamName})",
+                    $"IF(ISOMITTED({k.Choice.ParamName}), {defaultExpr}, {k.Choice.ParamName})",
                     IsCalculation: false);
             })
             .ToList();
 
-        var body = ApplyRenames(parsed.Body, renames);
+        var body = Renamed(parsed.Body);
 
         // Optional params wrap their name in [] per Excel's IntelliSense
         // convention; the bare name is still used for inner-LET bindings and
@@ -195,6 +223,51 @@ public static class LetToLambdaBuilder
         sb.Append('=');
         FormulaFormatter.AppendLambda(sb, indent: 0, paramSignatures, lambdaBody);
         return sb.ToString();
+    }
+
+    /// <summary>
+    ///     The first parameter whose name means something else where the LAMBDA would read it (#629),
+    ///     or null. <c>x</c> in place of <c>k</c> in <c>MAP(r, LAMBDA(x, x*k))</c> would be the inner
+    ///     <c>x</c>; <c>rate</c> would hide a defined name <c>rate</c> that a step reads.
+    /// </summary>
+    /// <param name="written">The bindings whose text goes into the LAMBDA; the body always does.</param>
+    private static string? TakenParameter(
+        IReadOnlyCollection<string> written, ParsedLet parsed, IReadOnlyList<InputChoice> kept)
+    {
+        var before = new List<string>();
+        foreach (var (name, text) in parsed.Bindings.Select(b => (b.Name, b.RhsText)).Append(("", parsed.Body)))
+        {
+            if (name.Length == 0 || written.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                var head = before.Count == 0 ? "" : "LET(" + string.Concat(before.Select(n => n + ",0,"));
+                var scopes = FormulaScopes.TryAnalyze(head + text + (head.Length == 0 ? "" : ")"));
+                foreach (var choice in kept)
+                {
+                    var own = FormulaScopes.NameEquals(choice.OriginalBindingName, choice.ParamName);
+                    if (scopes == null)
+                    {
+                        // It can't be read, so a new name that is anywhere in it is refused.
+                        if (!own && NameMarks.Words(text).Contains(choice.ParamName, StringComparer.OrdinalIgnoreCase))
+                            return choice.ParamName;
+                        continue;
+                    }
+
+                    bool IsNew(string other) => FormulaScopes.NameEquals(other, choice.ParamName);
+                    // A parameter named sum would win over the SUM in BYROW(r, SUM).
+                    if (scopes.BareFunctions.Any(IsNew)) return choice.ParamName;
+                    if (scopes.Uses.Any(u => u.Binding == null
+                            ? u.Qualifier == null && IsNew(u.Name)
+                            : !own && u.Binding.NameStart < head.Length
+                              && FormulaScopes.NameEquals(u.Name, choice.OriginalBindingName)
+                              && u.Visible.Any(v => v.NameStart >= head.Length && IsNew(v.Name))))
+                        return choice.ParamName;
+                }
+            }
+
+            before.Add(name);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -285,36 +358,132 @@ public static class LetToLambdaBuilder
     ///     Forces any A1-style cell reference in <paramref name="text" /> to
     ///     fully absolute form (e.g. <c>A1</c>, <c>$A1</c>, <c>A$1</c> all
     ///     become <c>$A$1</c>). Ranges like <c>A1:B5</c> and sheet-qualified
-    ///     refs like <c>Sheet1!A1</c> are handled, and it works on whole tokens, so
+    ///     refs like <c>Sheet1!A1</c> are handled, and so are whole columns and rows
+    ///     (<c>A:B</c>, <c>1:2</c>), which shift too. It works on whole tokens, so
     ///     strings, function names (<c>LOG10(</c>), table columns and sheet names are left
-    ///     alone. Used so baked-in expressions in a registered LAMBDA (optional-param
-    ///     defaults and excluded-input RHS values) don't shift when the Name is invoked
-    ///     from a cell other than the one it was registered against.
+    ///     alone. Used so the references in a registered LAMBDA don't shift when the Name is
+    ///     invoked from a cell other than the one it was registered against.
     /// </summary>
     /// <param name="text">The expression. Text the lexer can't read comes back unchanged.</param>
     /// <param name="letNames">
-    ///     Names bound around the expression. Excel lets a LET name shadow a cell
-    ///     (<c>LET(x1, 5, x1)</c> is 5), so these are left alone, as are names the expression
-    ///     binds itself. Excel writes the shadowed cell's other uses as <c>'x1'</c>, which
-    ///     isn't an address.
+    ///     Names in scope around the expression. Excel lets a LET name shadow a cell or column
+    ///     (<c>LET(x1, 5, x1)</c> is 5), so a use of one is left alone, as is a use of a name the
+    ///     expression binds itself. Only real uses are: in <c>REDUCE(0, A:A, LAMBDA(a, v, a+v))</c>
+    ///     the column is outside the LAMBDA. Excel writes the shadowed cell's other uses as
+    ///     <c>'x1'</c>, which isn't an address.
     /// </param>
     internal static string AbsolutizeCellRefs(string text, IReadOnlyCollection<string>? letNames = null)
     {
-        var shadowed = new HashSet<string>(letNames ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<FormulaToken> tokens;
         try
         {
-            shadowed.UnionWith(StateStepParser.InnerNames(FormulaParser.Parse(text).Root));
+            tokens = FormulaParser.Tokenize(text);
         }
         catch (FormatException)
         {
-            // Inner names only sharpen the rewrite, and it works without a tree.
+            return text;
         }
 
-        return RewriteNames(text, use =>
-            use.IsCall || (shadowed.Contains(use.Text) && !use.EndsSheetRange)
-                ? use.Text
-                : AbsolutizeReference(use.Text));
+        var isBound = BoundNames(text, tokens, letNames ?? Array.Empty<string>());
+
+        // Columns and rows are references only in pairs: A:B, Data!A:B, 1:2.
+        LineKind KindAt(int i) =>
+            i < 0 || i >= tokens.Count || isBound(i) || tokens[i].Type is not (FormulaTokenType.Name or FormulaTokenType.Number)
+                ? LineKind.None
+                : KindOfLine(tokens[i].Text[(tokens[i].Text.LastIndexOf('!') + 1)..]);
+        bool IsLine(int i) => KindAt(i) is var kind && kind != LineKind.None
+            && ((i >= 2 && tokens[i - 1].IsRange && KindAt(i - 2) == kind)
+                || (i + 2 < tokens.Count && tokens[i + 1].IsRange && KindAt(i + 2) == kind));
+
+        var result = new StringBuilder();
+        var copied = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            string absolute;
+            if (IsLine(i))
+            {
+                var at = token.Text.LastIndexOf('!') + 1;
+                absolute = token.Text[..at] + AbsoluteLine(token.Text[at..]);
+            }
+            else if (token.Type == FormulaTokenType.Name && !IsCallAt(tokens, i) && !isBound(i))
+            {
+                absolute = AbsolutizeReference(token.Text);
+            }
+            else
+            {
+                continue;
+            }
+
+            result.Append(text, copied, token.Start - copied).Append(absolute);
+            copied = token.End;
+        }
+
+        return result.Append(text, copied, text.Length - copied).ToString();
     }
+
+    private static bool IsCallAt(IReadOnlyList<FormulaToken> tokens, int i) =>
+        i + 1 < tokens.Count && tokens[i + 1].Type == FormulaTokenType.LParen && tokens[i + 1].Lead.Length == 0;
+
+    /// <summary>
+    ///     Tells which tokens are a LET name or LAMBDA parameter, by scope. When the text can't be
+    ///     parsed, every token spelled like one of <paramref name="names" />, or like a name the
+    ///     text binds itself, is taken for it.
+    /// </summary>
+    private static Func<int, bool> BoundNames(
+        string text, IReadOnlyList<FormulaToken> tokens, IReadOnlyCollection<string> names)
+    {
+        var head = names.Count == 0 ? "" : "LET(" + string.Concat(names.Select(n => n + ",0,"));
+        var scopes = FormulaScopes.TryAnalyze(head + text + (names.Count == 0 ? "" : ")"));
+        if (scopes == null)
+        {
+            var spelled = new HashSet<string>(names.Concat(DeclaredNames(tokens)), StringComparer.OrdinalIgnoreCase);
+            return i => spelled.Contains(tokens[i].Text) && !EndsSheetRange(tokens, i);
+        }
+
+        var starts = new HashSet<int>(scopes.Uses.Where(u => u.Binding != null).Select(u => u.NameStart - head.Length));
+        starts.UnionWith(scopes.Bindings.Select(b => b.NameStart - head.Length));
+        return i => starts.Contains(tokens[i].Start);
+    }
+
+    /// <summary>The names an inner LET or LAMBDA binds, found by where they stand: alone in an argument with more to follow.</summary>
+    private static IEnumerable<string> DeclaredNames(IReadOnlyList<FormulaToken> tokens)
+    {
+        var calls = new Stack<bool>(); // whether each open bracket is a LET's or LAMBDA's
+        for (var i = 0; i < tokens.Count; i++)
+            switch (tokens[i].Type)
+            {
+                case FormulaTokenType.LParen:
+                    calls.Push(i > 0 && tokens[i - 1].Type == FormulaTokenType.Name
+                                     && FormulaScopes.Keyword(tokens[i - 1].Text) != null);
+                    break;
+                case FormulaTokenType.RParen when calls.Count > 0:
+                    calls.Pop();
+                    break;
+                case FormulaTokenType.Name when i > 0 && calls.Count > 0 && calls.Peek()
+                                                && tokens[i - 1].Type is (FormulaTokenType.LParen or FormulaTokenType.Comma)
+                                                && tokens[i + 1].Type == FormulaTokenType.Comma:
+                    yield return tokens[i].Text.Trim('[', ']');
+                    break;
+            }
+    }
+
+    private static bool EndsSheetRange(IReadOnlyList<FormulaToken> tokens, int i) =>
+        i >= 2 && tokens[i - 1].IsRange
+        && tokens[i - 2].Type == FormulaTokenType.Name && tokens[i - 2].Text.Contains('!');
+
+    private enum LineKind { None, Column, Row }
+
+    /// <summary>Whether <paramref name="text" /> could be one end of whole columns or rows: <c>A</c>, <c>$B</c>, <c>12</c>.</summary>
+    private static LineKind KindOfLine(string text)
+    {
+        var bare = text.StartsWith("$", StringComparison.Ordinal) ? text[1..] : text;
+        if (bare.Length == 0) return LineKind.None;
+        if (FormulaScopes.IsColumn(bare)) return LineKind.Column;
+        return bare.Length <= 7 && bare.All(c => c is >= '0' and <= '9') ? LineKind.Row : LineKind.None;
+    }
+
+    private static string AbsoluteLine(string text) => text.StartsWith("$", StringComparison.Ordinal) ? text : "$" + text;
 
     /// <summary>
     ///     Makes the cell address in one reference token absolute: <c>H1</c>, <c>'Q1 data'!H1</c>
@@ -323,9 +492,8 @@ public static class LetToLambdaBuilder
     /// </summary>
     internal static string AbsolutizeReference(string token)
     {
-        var sb = new StringBuilder();
-        var copied = 0;
-        var qualified = false;
+        // Where each address after a ! starts and ends.
+        var addresses = new List<(int Start, int End)>();
         var i = 0;
         while (i < token.Length)
         {
@@ -346,10 +514,8 @@ public static class LetToLambdaBuilder
                             '[' => FormulaParser.SkipBrackets(token, end),
                             _ => end + 1
                         };
-                    sb.Append(token, copied, i + 1 - copied);
-                    sb.Append(AbsoluteAddress(token[(i + 1)..end]));
-                    copied = i = end;
-                    qualified = true;
+                    addresses.Add((i + 1, end));
+                    i = end;
                     break;
                 default:
                     i++;
@@ -357,7 +523,22 @@ public static class LetToLambdaBuilder
             }
         }
 
-        return qualified ? sb.Append(token, copied, token.Length - copied).ToString() : AbsoluteAddress(token);
+        if (addresses.Count == 0) return AbsoluteAddress(token);
+
+        // Data!A:Data!B is two columns; one Data!A by itself is a name.
+        var kinds = addresses.Select(a => KindOfLine(token[a.Start..a.End])).Distinct().ToList();
+        var lines = addresses.Count > 1 && kinds.Count == 1 && kinds[0] != LineKind.None;
+
+        var sb = new StringBuilder();
+        var copied = 0;
+        foreach (var (start, end) in addresses)
+        {
+            var address = token[start..end];
+            sb.Append(token, copied, start - copied).Append(lines ? AbsoluteLine(address) : AbsoluteAddress(address));
+            copied = end;
+        }
+
+        return sb.Append(token, copied, token.Length - copied).ToString();
     }
 
     /// <summary>True for a cell on Excel's grid, written with or without <c>$</c>.</summary>
@@ -422,9 +603,8 @@ public static class LetToLambdaBuilder
             if (token.Type != FormulaTokenType.Name) continue;
 
             var next = tokens[i + 1];
-            var isCall = next.Type == FormulaTokenType.LParen && next.Lead.Length == 0;
-            var endsSheetRange = previous is { Type: FormulaTokenType.Operator, Text: ":" }
-                && i >= 2 && tokens[i - 2].Type == FormulaTokenType.Name && tokens[i - 2].Text.Contains('!');
+            var isCall = IsCallAt(tokens, i);
+            var endsSheetRange = EndsSheetRange(tokens, i);
             var isOptionalParam = token.Text.StartsWith("[", StringComparison.Ordinal)
                 && token.Text.EndsWith("]", StringComparison.Ordinal)
                 && next.Type == FormulaTokenType.Comma

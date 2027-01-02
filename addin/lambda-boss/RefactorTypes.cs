@@ -136,7 +136,14 @@ public sealed record RefactorResult(
     IReadOnlyList<RefactorCalcBindingRow> CalcBindings,
     string SynthesisedLet,
     IReadOnlyList<RefactorPromotableRow> Promotables,
-    RefactorDiagnostic? Diagnostic = null);
+    RefactorDiagnostic? Diagnostic = null)
+{
+    /// <summary>Inputs that were turned off but stay, by row key, with the reason (#621).</summary>
+    public IReadOnlyDictionary<string, string> Kept { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>New names that can't be used, by row key, with the reason. The formula keeps the old name.</summary>
+    public IReadOnlyDictionary<string, string> NameClashes { get; init; } = new Dictionary<string, string>();
+}
 
 /// <summary>
 ///     A refusal reason. PR 2 emits only <see cref="RefactorDiagnosticKind.MalformedLet" />

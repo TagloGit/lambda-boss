@@ -150,7 +150,10 @@ public partial class GatherWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
         Ui.SetKey(CancelButton, "Esc");
+        RowKeys.Attach(BindingsList, LambdaNameBox);
+        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => LambdaNameStatus.Visibility == Visibility.Visible);
         Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
@@ -1333,7 +1336,7 @@ public partial class GatherWindow
         }
         else
         {
-            LambdaNameStatus.Text = lambdaMessage;
+            LambdaNameStatus.Text = isWarning && Theme.Options.On ? lambdaMessage + " Ctrl+Enter to do that." : lambdaMessage;
             LambdaNameStatus.Foreground = isWarning ? InfoBrush : ErrorBrush;
             LambdaNameStatus.Visibility = Visibility.Visible;
         }
@@ -1341,7 +1344,9 @@ public partial class GatherWindow
         StatusText.Text = nameProblem != null
             ? nameProblem
             : !lambdaOk
-                ? "Fix the Lambda name before saving"
+                ? !_rows.Any(IsParameterRow) && ExcelNameValidator.Validate(CurrentLambdaName()).IsValid
+                    ? Theme.Words("Fix the Lambda name before saving", "A LAMBDA needs an input: tick one, or clear the Lambda name")
+                    : "Fix the Lambda name before saving"
                 : sinkCheck.Blocked
                     ? "Can't write there: Alt+\u2192 / Alt+\u2190 to pick another cell"
                 : CurrentLambdaName().Length > 0
@@ -1574,6 +1579,11 @@ public class GatherRowVm : INotifyPropertyChanged
     ///     The table's last column. An input's formula is only its address again, so it can show what
     ///     the cell holds.
     /// </summary>
+    /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
+    public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+
+    public double WrapHeight => Wrap == TextWrapping.Wrap ? 64 : double.PositiveInfinity;
+
     public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues
         ? Rhs == Address ? Value : RhsLine + " = " + Value
         : RhsLine;
@@ -1674,7 +1684,7 @@ public class GatherRowVm : INotifyPropertyChanged
     public bool IsOrphan => OrphanedByAddress != null;
 
     public string OrphanHintText =>
-        OrphanedByAddress == null ? "" : $"orphaned by {OrphanedByAddress}";
+        OrphanedByAddress == null ? "" : Theme.Words($"orphaned by {OrphanedByAddress}", $"off with {OrphanedByAddress}");
 
     public bool Include
     {

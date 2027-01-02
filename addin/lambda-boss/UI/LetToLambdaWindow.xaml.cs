@@ -149,6 +149,7 @@ public partial class LetToLambdaWindow
     private readonly ParsedLet _parsed;
     private readonly ObservableCollection<LetInputRow> _rows;
     private readonly bool _isStateStep;
+    private readonly bool _stepsReadCells;
     private string _foldName = "";
     private bool _madeRoom;
 
@@ -169,6 +170,8 @@ public partial class LetToLambdaWindow
         Theme.Attach(this, onChanged: OnThemeChanged);
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
+        Ui.ReadableWhenOff(SaveButton);
+        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible);
         Ui.SetKey(CancelButton, "Esc");
         var layout = new DialogLayout(new DialogParts
         {
@@ -229,6 +232,12 @@ public partial class LetToLambdaWindow
                 LambdaNameBox.SelectAll();
             }
         }
+
+        // The note is about these references too, so it can be there from the start.
+        var names = parsed.Bindings.Select(b => b.Name).ToList();
+        _stepsReadCells = parsed.Bindings.Where(b => b.IsCalculation).Select(b => b.RhsText).Append(parsed.Body)
+            .Any(text => LetToLambdaBuilder.AbsolutizeCellRefs(text, names) != text);
+        UpdateAbsolutizeWarningVisibility();
 
         LambdaNameBox.Focus();
         UpdateSaveEnabled();
@@ -332,7 +341,7 @@ public partial class LetToLambdaWindow
 
     private void UpdateAbsolutizeWarningVisibility()
     {
-        var anyAbsolutized = _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
+        var anyAbsolutized = _stepsReadCells || _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
         if (!anyAbsolutized || _madeRoom || !IsVisible)
             return;
@@ -493,7 +502,7 @@ public partial class LetToLambdaWindow
         {
             if (LambdaSignatureParser.IsLambdaFormula(existingRefersTo))
             {
-                ShowNameInfo($"'{name}' already exists — Save will overwrite the existing LAMBDA.");
+                ShowNameInfo($"'{name}' already exists — Save will overwrite the existing LAMBDA." + (Theme.Options.On ? " Ctrl+Enter to do that." : ""));
             }
             else
             {
@@ -552,6 +561,18 @@ public partial class LetToLambdaWindow
             return;
         }
 
+        // A new name can mean something else inside the formula (#629): the builder knows.
+        try
+        {
+            LetToLambdaBuilder.Build(Request());
+        }
+        catch (InvalidOperationException ex)
+        {
+            StatusText.Text = ex.Message;
+            SaveButton.IsEnabled = false;
+            return;
+        }
+
         StatusText.Text = "";
         SaveButton.IsEnabled = true;
     }
@@ -576,7 +597,7 @@ public partial class LetToLambdaWindow
         NameErrorText.Visibility = Visibility.Collapsed;
     }
 
-    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    private LambdaGenerationRequest Request()
     {
         var inputs = _rows
             .Select(r => new InputChoice(
@@ -587,19 +608,24 @@ public partial class LetToLambdaWindow
                 r.IsOptional ? r.DefaultExpression.Trim() : null))
             .ToList();
 
-        StateStepRoles? roles = null;
+        var roles = _isStateStep
+            ? new StateStepRoles(
+                _rows.First(r => r.Badge == LetInputRow.StateBadge).BindingName,
+                _rows.FirstOrDefault(r => r.Badge == LetInputRow.InputBadge)?.BindingName)
+            : null;
+        return new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), _parsed, inputs, roles);
+    }
+
+    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
         if (_isStateStep)
         {
-            roles = new StateStepRoles(
-                _rows.First(r => r.Badge == LetInputRow.StateBadge).BindingName,
-                _rows.FirstOrDefault(r => r.Badge == LetInputRow.InputBadge)?.BindingName);
-
             var target = FoldTargetBox.Text.Trim();
             if (StateFold.IsCellAddress(target) && StateFold.IsComplete(FoldBox.Text))
                 FoldToWrite = new FoldWrite(FoldBox.Text.Trim(), target);
         }
 
-        Result = new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), _parsed, inputs, roles);
+        Result = Request();
         DialogResult = true;
         Close();
     }
