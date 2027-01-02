@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using ExcelDna.Integration;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.FormulaBar.Editor;
 
@@ -56,7 +57,10 @@ internal enum ForwardedKey
     /// <summary>Shift+Enter: commit and move back (up), as Excel does.</summary>
     ShiftEnter,
     Escape,
-    Tab
+    Tab,
+
+    /// <summary>Any other key, pressed again in the overlay: arrows, F2, F4, Ctrl+V, Ctrl+Z.</summary>
+    Press
 }
 
 /// <summary>Which keys reaching Excel's grid mid-edit belong to the overlay. Pure.</summary>
@@ -67,19 +71,25 @@ internal static class EditingKeys
     public const int VkReturn = 0x0D;
     public const int VkEscape = 0x1B;
     public const int VkDelete = 0x2E;
+    public const int VkPageUp = 0x21;
+    public const int VkPageDown = 0x22;
 
     /// <summary>
     ///     What a key-down on the grid means while the overlay edits. <paramref name="typed"/> is what
-    ///     the key types (<c>ToUnicode</c>), or null. Text, Backspace, Delete, Enter, Esc and Tab go to
-    ///     the overlay; arrows, other navigation and Ctrl/Alt shortcuts stay with Excel.
+    ///     the key types (<c>ToUnicode</c>), or null. Everything goes to the overlay, so nothing acts
+    ///     on the cells behind the formula, but the modifiers themselves and Alt (the ribbon's keys).
     /// </summary>
     public static ForwardedKey Classify(int vk, bool ctrl, bool alt, string? typed)
     {
         // AltGr is Ctrl+Alt and types a character: the character decides.
         if (!string.IsNullOrEmpty(typed) && typed!.All(c => c >= 0x20 && c != 0x7F))
             return ForwardedKey.Text;
-        if (ctrl || alt)
+        if (IsModifier(vk))
             return ForwardedKey.None;
+        if (alt)
+            return !ctrl && (vk is VkReturn or VkPageUp or VkPageDown) ? ForwardedKey.Press : ForwardedKey.None;
+        if (ctrl)
+            return ForwardedKey.Press;
         return vk switch
         {
             VkBack => ForwardedKey.Backspace,
@@ -87,9 +97,13 @@ internal static class EditingKeys
             VkReturn => ForwardedKey.Enter,
             VkEscape => ForwardedKey.Escape,
             VkTab => ForwardedKey.Tab,
-            _ => ForwardedKey.None
+            _ => ForwardedKey.Press
         };
     }
+
+    /// <summary>Shift, Ctrl, Alt, the Windows keys, Caps, Num and Scroll Lock.</summary>
+    private static bool IsModifier(int vk) =>
+        vk is >= 0x10 and <= 0x12 or >= 0xA0 and <= 0xA5 or 0x5B or 0x5C or 0x14 or 0x90 or 0x91;
 }
 
 /// <summary>
@@ -111,10 +125,13 @@ internal static class FormulaBarKeyHook
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _hook;
     private static Func<OverlayKey, bool>? _handler;
-    private static Action<ForwardedKey, string?>? _forward;
+    private static Action<ForwardedKey, string?, int>? _forward;
     private static TimerProc? _timerProc; // kept alive while the timer runs
     private static UIntPtr _timer;
     private static volatile bool _excelEditing;
+
+    /// <summary>The next key played back that would open the overlay is Excel's: it couldn't be opened.</summary>
+    public static bool LeaveNextToExcel { get; set; }
 
     /// <summary>
     ///     Any thread: Excel is in its own edit mode (Enter, Edit or Point), as last seen by the timer
@@ -126,7 +143,7 @@ internal static class FormulaBarKeyHook
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, must return fast
     ///     and make no COM calls; it returns true when the overlay takes the key.
     /// </summary>
-    public static void Install(Func<OverlayKey, bool> handler, Action<ForwardedKey, string?> forward)
+    public static void Install(Func<OverlayKey, bool> handler, Action<ForwardedKey, string?, int> forward)
     {
         if (_hook != IntPtr.Zero)
             return;
@@ -160,11 +177,13 @@ internal static class FormulaBarKeyHook
 
     private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
     {
+        KeyGate.NoteExcelRuns();
         try
         {
             var info = new XlCall.FmlaInfo();
             var rc = XlCall.PenHelper(XlCall.xlGetFmlaInfo, ref info);
-            _excelEditing = rc == 0 && info.wPointMode != 0;
+            // Not a commit of ours going through Excel's edit: the overlay would hide, and leave the next = to Excel.
+            _excelEditing = rc == 0 && info.wPointMode != 0 && !ExcelEditCommit.IsRunning;
         }
         catch (Exception ex)
         {
@@ -175,6 +194,7 @@ internal static class FormulaBarKeyHook
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
     {
+        using var quiet = QuietWaits.Begin();
         try
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).
@@ -190,16 +210,31 @@ internal static class FormulaBarKeyHook
                     kind = ForwardedKey.ShiftEnter;
                 if (kind != ForwardedKey.None)
                 {
-                    forward(kind, kind == ForwardedKey.Text ? typed : null);
-                    return new IntPtr(1);
+                    forward(kind, kind == ForwardedKey.Text ? typed : null, vk);
+                    return KeyGate.Swallow();
                 }
             }
-            else if (code == 0 && (lParam.ToInt64() & 0xC0000000L) == 0 && _handler is { } handler)
+            // Played back, it seems a repeat when the user is at that key again (the + of =A1+B2).
+            else if (code == 0 && (lParam.ToInt64() & (KeyGate.IsPlayedBack(lParam) ? 0x80000000L : 0xC0000000L)) == 0 && _handler is { } handler)
             {
                 var key = OverlayKeys.Classify((int)wParam.ToInt64(), IsDown(VkControl), IsDown(VkShift), IsDown(VkMenu),
                     FormulaBarNative.VkKeyScan('='), Options.FormulaBarOptions.Is(Options.FormulaBarOptions.OpenWith, "f2-equals"));
-                if (key != OverlayKey.None && IsReadyOnGrid() && handler(key))
-                    return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                if (key != OverlayKey.None && LeaveNextToExcel && KeyGate.IsPlayedBack(lParam))
+                {
+                    LeaveNextToExcel = false;
+                }
+                else if (key != OverlayKey.None)
+                {
+                    if (IsReadyOnGrid() && handler(key))
+                        return KeyGate.Swallow(); // Excel doesn't start its own edit
+                    if (KeyGate.IsPlayedBack(lParam))
+                    {
+                        // The keys after it were typed for the overlay: worth knowing why it didn't open.
+                        var why = $"FormulaBar: {key} played back, but left to Excel (focus {FormulaBarNative.ClassOf(FormulaBarNative.GetFocus())}, "
+                                  + $"ready {IsExcelReady()}, overlay {FormulaBarOverlay.CanTakeKeysAnyThread})";
+                        ThreadPool.QueueUserWorkItem(_ => Logger.Info(why));
+                    }
+                }
             }
         }
         catch (Exception ex)

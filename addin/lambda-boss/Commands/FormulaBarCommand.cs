@@ -8,6 +8,7 @@ using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.OnSheet;
 using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Results;
 using LambdaBoss.FormulaBar.Undo;
@@ -28,7 +29,7 @@ namespace LambdaBoss.Commands;
 ///         by <c>XLMAIN</c>, so the two threads' input is linked and a synchronous call could deadlock.
 ///     </para>
 /// </summary>
-internal static class FormulaBarCommand
+internal static partial class FormulaBarCommand
 {
     private static Excel.Application? _app;
     private static bool _started;
@@ -37,24 +38,17 @@ internal static class FormulaBarCommand
     /// <summary>True while our own macro moves Excel's selection, so it isn't read as pointing.</summary>
     private static bool _ownSelection;
 
-    /// <summary>The cell a pointing drag started on, and the last reference it typed (main thread).</summary>
-    private static object? _anchor;
-
-    private static string? _lastPointed;
-
     /// <summary>What was selected when the edit began: Ctrl+Enter writes into all of it (main thread).</summary>
     private static (SourceCell Source, string Address)? _editSelection;
 
-    /// <summary>The Excel window a pointing drag started in (main thread).</summary>
-    private static object? _anchorWindow;
+    /// <summary>The Excel window the edit began in (main thread).</summary>
+    private static IntPtr _editWindow;
 
     /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
     private static bool _everStarted;
 
     /// <summary>For the shutdown log: what <see cref="Stop"/> released.</summary>
     private static int _sinksRemoved;
-
-    private static int _releasedAnchors;
 
     internal static bool Enabled => Labs.IsOn(Labs.FormulaBar);
 
@@ -97,6 +91,7 @@ internal static class FormulaBarCommand
             _app.WorkbookBeforeSave += OnWorkbookBeforeSave;
             FormulaBarKeyHook.Install(OnOverlayKey, OnForwardedKey);
             FormulaBarMouseHook.Install(OnPointer);
+            KeyGate.Tell = message => Post(o => o.TellOfKeys(message));
             KeyGate.Install(excelThread: true); // last, so it comes before the other keyboard hooks
 
             _namesWarmed = false;
@@ -117,6 +112,7 @@ internal static class FormulaBarCommand
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
                         overlay.CancelRequested += OnCancelRequested;
+                        overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
                         KeyGate.Install(excelThread: false);
                         Overlay = overlay;
@@ -191,13 +187,7 @@ internal static class FormulaBarCommand
         }
 
         _app = null;
-        // The pointing gesture's range and window, if one was cut short: released now, not left
-        // in a static for the rest of the session.
-        _releasedAnchors = (_anchor is not null ? 1 : 0) + (_anchorWindow is not null ? 1 : 0);
-        HiddenSheetEvaluator.Release(_anchor);
-        HiddenSheetEvaluator.Release(_anchorWindow);
-        _anchor = null;
-        _anchorWindow = null;
+        EndDrag();
 
         // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
         // be destroyed with its owner, and Excel is about to destroy XLMAIN.
@@ -264,7 +254,7 @@ internal static class FormulaBarCommand
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Logger.Info($"FormulaBar: released Excel objects at shutdown: {_sinksRemoved} Application event sinks removed, "
-                        + $"{_releasedAnchors} pointing RCW(s) released, Excel gate closed "
+                        + "Excel gate closed "
                         + $"({ExcelGate.Skipped} queued call(s) skipped so far), 2 GC passes for the event "
                         + "arguments' and reads' RCWs");
         }
@@ -299,8 +289,12 @@ internal static class FormulaBarCommand
                 string sheet = ws.Name;
                 string book = ws.Parent.Name;
                 var reference = PointingText.FormatReference(address, book, sheet, source.Workbook, source.Sheet);
-                Logger.Info($"FormulaBar: selection changed mid-edit to {reference}: pointed, overlay takes the keyboard back");
-                Post(o => o.InsertPointedReference(reference));
+                var open = GridPointing.LiveAnyThread || GridPointing.SpotAnyThread == PointSpot.Open;
+                Logger.Info($"FormulaBar: selection changed mid-edit to {reference}: {(open ? "pointed" : "no place for a reference")}, overlay takes the keyboard back");
+                if (open)
+                    Post(o => o.InsertPointedReference(reference));
+                else
+                    Post(o => o.FinishPointing());
                 return;
             }
 
@@ -331,10 +325,17 @@ internal static class FormulaBarCommand
 
     private static void OnSheetActivate(object sh)
     {
+        if (ExcelEditCommit.IsRunning)
+        {
+            return; // the commit goes back to its own sheet
+        }
+
         if (FormulaBarOverlay.EditingAnyThread && !_ownSelection)
         {
-            // A sheet tab clicked mid-edit (the mouse hook let it through): the overlay is still
-            // editing and takes the keyboard back, so the next cell click points on this sheet.
+            // Another sheet came up mid-edit some other way than a tab click (which never reaches
+            // Excel): the overlay is still editing and takes the keyboard back.
+            FreshPointing();
+            _sheetSwitched = true;
             try
             {
                 Logger.Info($"FormulaBar: sheet {(string)((dynamic)sh).Name} activated mid-edit: overlay takes the keyboard back");
@@ -525,103 +526,87 @@ internal static class FormulaBarCommand
 
     private static bool OnOverlayKey(OverlayKey key)
     {
+        var excelWindow = FormulaBarNative.ForegroundExcelMain();
         if (!FormulaBarOverlay.CanTakeKeysAnyThread || _dispatcher is null)
             return false;
         if (!CellsSelected())
             return false; // a shape or chart: F2 and = are about it
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
-        FormulaBarOverlay.Opening();
+        var opening = new Opening();
+        FormulaBarOverlay.Opening(opening);
+        FormulaBarKeyHook.LeaveNextToExcel = false;
         FormulaBar.Assist.KeyTrace.Step("key taken", first: true);
         Post(o =>
         {
+            if (!opening.Start())
+                return; // too late: Excel has the keys
+            var opened = false;
             try
             {
-                o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true);
+                opened = o.BeginEdit(key == OverlayKey.Equals ? "=" : null, caretAtEnd: true, opening) && o.HasKeyboard;
+                if (opened)
+                    opening.Opened();
             }
             finally
             {
-                FormulaBarOverlay.Opened();
-                KeyGate.Release();
+                if (!opened)
+                {
+                    try
+                    {
+                        o.CancelOpening();
+                    }
+                    finally
+                    {
+                        opening.Fail(); // only now: Excel goes on at once
+                    }
+                }
             }
         });
+        KeyGate.ReleaseOnce(() => opening.IsSettled, release =>
+        {
+            FormulaBarOverlay.Opened();
+            if (opening.IsOpen)
+            {
+                Post(_ => release());
+                return;
+            }
+
+            // All Excel's then, as if there were no overlay: its grid, the key itself, and the rest.
+            Logger.Info($"FormulaBar: the overlay didn't open for {key}: left to Excel");
+            KeyGate.TurnBack();
+            if (KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
+                ExcelEditCommit.FocusGrid(excelWindow);
+            if (!opening.TookKeyboard)
+            {
+                ToExcel(release);
+                return;
+            }
+
+            // Some keys may still wait for the overlay: it takes those first.
+            var taken = false;
+            _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => Volatile.Write(ref taken, true)));
+            KeyGate.ReleaseOnce(() => Volatile.Read(ref taken) && _caughtUp == _clicksKept, ToExcel);
+        });
+
+        void ToExcel(Action release)
+        {
+            FormulaBarKeyHook.LeaveNextToExcel = true;
+            KeyGate.PutBack((ushort)(key == OverlayKey.F2 ? OverlayKeys.VkF2 : FormulaBarNative.VkKeyScan('=') & 0xFF));
+            release();
+        }
+
         return true;
     }
 
     /// <summary>An editing key reached the grid mid-edit: the hook swallowed it; the overlay applies it.</summary>
-    private static void OnForwardedKey(ForwardedKey key, string? text) => Post(o => o.ForwardKey(key, text));
-
-    /// <summary>
-    ///     Pointing with the mouse (spec 0023, P3): the hook hands over a click or drag on a sheet grid;
-    ///     the cell under the pointer (from <c>RangeFromPoint</c> of the window clicked, screen pixels)
-    ///     becomes a reference typed in the overlay, qualified with its sheet or workbook when it isn't
-    ///     the edited cell's. A drag types the range from where it started, replacing the reference
-    ///     as it grows. Excel's selection doesn't move. Returns whether a cell was pointed at: only
-    ///     then does the hook swallow the click.
-    /// </summary>
-    private static bool OnPointer(PointerPhase phase, int x, int y, IntPtr grid)
+    private static void OnForwardedKey(ForwardedKey key, string? text, int vk) => Post(o =>
     {
-        try
-        {
-            if (phase == PointerPhase.Up)
-            {
-                _anchor = null;
-                _anchorWindow = null;
-                _lastPointed = null;
-                Post(o => o.FinishPointing());
-                return true;
-            }
-
-            if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
-                return false;
-
-            if (phase == PointerPhase.Down || _anchorWindow is null)
-                _anchorWindow = WindowOf(grid);
-            if (_anchorWindow is null)
-                return false;
-
-            dynamic window = _anchorWindow;
-            object? hit = window.RangeFromPoint(x, y);
-            if (hit is null || !IsRange(hit))
-            {
-                if (phase == PointerPhase.Down)
-                    Logger.Info($"FormulaBar/pointer: down at ({x},{y}): no cell under it");
-                return false;
-            }
-
-            // A click on the tab strip or a scroll bar can hit-test to a cell hidden under it.
-            if (phase == PointerPhase.Down && !InVisibleCells(window, hit))
-            {
-                Logger.Info($"FormulaBar/pointer: down at ({x},{y}) hit {((dynamic)hit).Address(false, false)} outside the visible cells (tab strip or scroll bar)");
-                return false;
-            }
-
-            if (phase == PointerPhase.Down || _anchor is null)
-            {
-                _anchor = hit;
-                _lastPointed = null;
-            }
-
-            dynamic anchor = _anchor;
-            dynamic ws = anchor.Worksheet;
-            dynamic range = phase == PointerPhase.Down ? anchor : ws.Range[anchor, hit];
-            string address = range.Address(false, false);
-            var reference = PointingText.FormatReference(address, (string)ws.Parent.Name, (string)ws.Name,
-                source.Workbook, source.Sheet);
-            if (reference != _lastPointed)
-            {
-                _lastPointed = reference;
-                Post(o => o.InsertPointedReference(reference));
-            }
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/pointer", ex);
-            return false;
-        }
-    }
+        if (key == ForwardedKey.Press)
+            o.ForwardPress(vk);
+        else
+            o.ForwardKey(key, text);
+    });
 
     /// <summary>
     ///     The Excel window a grid window belongs to: the one whose <c>Hwnd</c> (its <c>XLMAIN</c>) is
@@ -651,50 +636,11 @@ internal static class FormulaBarCommand
         return app.ActiveWindow;
     }
 
-    /// <summary>The cell is in a pane's visible range; true when that can't be told.</summary>
-    private static bool InVisibleCells(dynamic window, object hit)
-    {
-        try
-        {
-            // By index: foreach over Panes through dynamic fails (InvalidCastException to IEnumerable).
-            dynamic app = _app!;
-            dynamic panes = window.Panes;
-            int count = panes.Count;
-            for (var i = 1; i <= count; i++)
-            {
-                dynamic pane = panes.Item(i);
-                object? visible = pane.VisibleRange;
-                if (visible is not null && app.Intersect(visible, hit) is not null)
-                    return true;
-            }
-
-            return false;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("FormulaBar/visible cells", ex);
-            return true;
-        }
-    }
-
-    /// <summary>RangeFromPoint gives a Shape over a picture or chart: only a Range points.</summary>
-    private static bool IsRange(object hit)
-    {
-        try
-        {
-            dynamic d = hit;
-            _ = (string)d.Address(false, false);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     // ------------------------------------------------------------ commit and cancel (from the window thread)
 
-    private static void OnCommitRequested(CommitRequest request) =>
+    private static void OnCommitRequested(CommitRequest request) => QueueCommit(request, again: false);
+
+    private static void QueueCommit(CommitRequest request, bool again) =>
         ExcelAsyncUtil.QueueAsMacro(() =>
         {
             if (!ExcelGate.Allows("a commit"))
@@ -702,13 +648,13 @@ internal static class FormulaBarCommand
             _ownSelection = true;
             try
             {
-                Commit(request);
+                Commit(request, again);
             }
             catch (Exception ex)
             {
                 Logger.Error("FormulaBar/commit", ex);
                 var message = $"The formula couldn't be written: {ex.Message}";
-                Post(o => o.CommitFailed(message));
+                Refuse(message);
             }
             finally
             {
@@ -717,13 +663,14 @@ internal static class FormulaBarCommand
         });
 
     /// <summary>Writes the cell through Excel's own edit, or directly where that can't be. Macro context.</summary>
-    private static void Commit(CommitRequest request)
+    /// <param name="again">The selection had moved before Excel's edit opened: the second try.</param>
+    private static void Commit(CommitRequest request, bool again)
     {
         var source = request.Source;
         var cell = Resolve(source);
         if (cell is null)
         {
-            Post(o => o.CommitFailed($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed)."));
+            Refuse($"{source.Sheet}!{source.Address} is no longer there (its workbook or sheet was closed or renamed).");
             return;
         }
 
@@ -739,7 +686,7 @@ internal static class FormulaBarCommand
                 return;
             }
 
-            Post(o => o.CommitFailed($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard."));
+            Refuse($"{source.Address} is locked on a protected sheet. Unprotect the sheet (Review), or Esc to discard.");
             return;
         }
 
@@ -751,14 +698,22 @@ internal static class FormulaBarCommand
         {
             var started = ExcelEditCommit.Start(new EditCommit(window, request.Text, request.Unchanged, request.Finish,
                 IsWritten: () => CellText((dynamic)cellObject) is var now && (now != before || now == request.Text),
-                Succeeded: () => AfterCommit(window),
+                Succeeded: () => AfterCommit(window, request),
                 Failed: dialog =>
                 {
                     Logger.Info($"FormulaBar: Excel refused the formula for {source}");
                     var message = RejectionMessage(request.Text, dialog);
-                    Post(o => o.CommitFailed(message));
+                    Refuse(message);
                 },
-                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit"))));
+                NoEdit: () => ExcelAsyncUtil.QueueAsMacro(() => WriteInstead(request, window, "F2 didn't open Excel's edit")),
+                IsOnCell: () => IsActive(source),
+                OtherCell: () =>
+                {
+                    if (again)
+                        Refuse($"Not in {source.Address} yet: something moved the selection to another cell. Press Enter to try again, or Esc to discard.");
+                    else
+                        QueueCommit(request, again: true); // it selects the cell first
+                }));
             if (started)
                 return;
             why = "Excel's edit wasn't available";
@@ -774,7 +729,7 @@ internal static class FormulaBarCommand
         var cell = ExcelGate.Allows("a commit") ? Resolve(source) : null;
         if (cell is null)
         {
-            Post(o => o.CommitFailed("The cell can't be reached any more."));
+            Refuse("The cell can't be reached any more.");
             return;
         }
 
@@ -789,7 +744,7 @@ internal static class FormulaBarCommand
         {
             Logger.Error("FormulaBar/direct commit", ex);
             var message = $"The formula couldn't be written: {ex.Message}";
-            Post(o => o.CommitFailed(message));
+            Refuse(message);
         }
         finally
         {
@@ -811,14 +766,14 @@ internal static class FormulaBarCommand
             {
                 Logger.Info($"FormulaBar: Excel refused the formula for {source} ({ex.Message})");
                 var message = RejectionMessage(request.Text);
-                Post(o => o.CommitFailed(message));
+                Refuse(message);
                 return;
             }
         }
 
         MoveAfterEnter(cell, request.Finish);
         ExcelEditCommit.FocusGrid(window);
-        AfterCommit(window);
+        AfterCommit(window, request);
         if (undo is not null)
             DirectUndo.Add(undo); // last: any change after it would clear it
         else if (!request.Unchanged)
@@ -829,14 +784,81 @@ internal static class FormulaBarCommand
     ///     The formula is in and Excel has the keyboard: end the edit, show the cell Excel moved to,
     ///     then play back what was typed meanwhile, in that order.
     /// </summary>
-    private static void AfterCommit(IntPtr window)
+    private static void AfterCommit(IntPtr window, CommitRequest request)
     {
         Post(o => o.CommitSucceeded());
+        void Arrive()
+        {
+            if (request.Finish == FinishKey.Pointed)
+                MoveAfterPointedCommit(request.Source);
+            ReadActiveCell(); // always, and last: the next key typed edits the cell this finds
+        }
+
         if (ExcelEditCommit.HasDialog(window))
-            ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
+            ExcelAsyncUtil.QueueAsMacro(Arrive); // once the user has answered it
         else
-            ReadActiveCell();
-        Post(_ => KeyGate.Release());
+            Arrive();
+        ReleaseToExcel();
+    }
+
+    /// <summary>
+    ///     Back to the overlay, which still has the text, with the reason. What was typed since Enter was
+    ///     for the next cell: given up, but only once both threads have taken theirs, or a late key would
+    ///     end in the refused formula. Excel's thread.
+    /// </summary>
+    private static void Refuse(string message)
+    {
+        WhenOverlayHasTakenItsKeys(_ =>
+        {
+            KeyGate.Hold();
+            FormulaBarOverlay.Opening();
+            KeyGate.ReleaseOnceOpen(release => Post(_ => release()), dropWhy: "refused");
+            Post(o =>
+            {
+                try
+                {
+                    o.CommitFailed(message);
+                }
+                finally
+                {
+                    FormulaBarOverlay.Opened();
+                }
+            });
+        });
+    }
+
+    /// <summary>
+    ///     Plays the kept keys back to Excel, once the overlay has taken those still waiting for it
+    ///     (below input in priority): released sooner, such a key would come after later ones. Excel's thread.
+    /// </summary>
+    private static void ReleaseToExcel() => WhenOverlayHasTakenItsKeys(release => release(), GridHasKeyboard);
+
+    private static void WhenOverlayHasTakenItsKeys(Action<Action> then, Func<bool>? andThen = null)
+    {
+        var taken = false;
+        if (_dispatcher is { HasShutdownStarted: false } dispatcher)
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Volatile.Write(ref taken, true)));
+        else
+            taken = true;
+        KeyGate.ReleaseWhen(() => Volatile.Read(ref taken) && _caughtUp == _clicksKept, then, andSoon: andThen);
+    }
+
+    /// <summary>
+    ///     Excel is out of its edit and its grid has the keyboard: played back sooner, an = would go into
+    ///     Excel's own edit, and all that follows with it.
+    /// </summary>
+    private static bool GridHasKeyboard()
+    {
+        if (!FormulaBarKeyHook.IsExcelReady())
+            return false;
+        var focus = FormulaBarNative.ClassOf(FormulaBarNative.GetFocus());
+        if (focus == FormulaBarNative.SheetGridClass)
+            return true;
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass || ExcelEditCommit.HasDialog(front))
+            return false;
+        Logger.Info($"FormulaBar: after the edit {(focus.Length == 0 ? "no window" : focus)} had the keyboard: given to the grid");
+        return ExcelEditCommit.FocusGrid(front);
     }
 
     /// <summary>
@@ -920,7 +942,7 @@ internal static class FormulaBarCommand
             finally
             {
                 _ownSelection = false;
-                KeyGate.Release();
+                ReleaseToExcel();
             }
         });
 
@@ -957,7 +979,7 @@ internal static class FormulaBarCommand
     /// </summary>
     private static void MoveAfterEnter(dynamic cell, FinishKey finish)
     {
-        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter)
+        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter or FinishKey.Pointed)
             return;
         var fetched = new List<object?>(); // every COM object fetched here, released at the end
         T Keep<T>(T o)
@@ -1107,7 +1129,10 @@ internal static class FormulaBarCommand
         {
             _editSelection = null;
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
+            {
+                _editWindow = new IntPtr((int)((dynamic)_app!).Hwnd);
                 _editSelection = (source, SelectionAddress());
+            }
         }
         catch (Exception ex)
         {
@@ -1130,6 +1155,26 @@ internal static class FormulaBarCommand
     ///     Puts Excel's selection back as it was when the edit began, the cell active, if pointing
     ///     moved it. Macro context.
     /// </summary>
+    /// <summary>The cell is the active one. Never while Excel is editing: it would hang.</summary>
+    private static bool IsActive(SourceCell source)
+    {
+        try
+        {
+            dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
+            dynamic active = app.ActiveCell;
+            if (active is null)
+                return false; // a chart sheet
+            dynamic ws = active.Worksheet;
+            return (string)ws.Name == source.Sheet && (string)ws.Parent.Name == source.Workbook
+                                                   && (string)active.Address(false, false) == source.Address;
+        }
+        catch (Exception ex) // any: what goes up from here lets the F2 through
+        {
+            Logger.Info($"FormulaBar: Excel doesn't say which cell is active: {ex.Message}");
+            return false;
+        }
+    }
+
     private static void SelectIfMoved(dynamic cell, SourceCell source)
     {
         dynamic app = _app ?? (Excel.Application)ExcelDnaUtil.Application;
@@ -1176,6 +1221,21 @@ internal static class FormulaBarCommand
         finally
         {
             HiddenSheetEvaluator.Release(selection);
+        }
+    }
+
+    /// <summary>A Range, not a shape or a chart.</summary>
+    private static bool IsRange(object selection)
+    {
+        try
+        {
+            dynamic d = selection;
+            _ = (string)d.Address(false, false);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
