@@ -471,7 +471,7 @@ public class FoldStepperTests
         public List<string> Formulas { get; } = new();
         public Func<string, object?> Answer { get; set; } = _ => 0.0;
 
-        public Task<EvalResult> Evaluate(string formula, string? address, string? workbook)
+        public Task<EvalResult> Evaluate(string formula, string? address, string? workbook, string? sheet)
         {
             Formulas.Add(formula);
             return Task.FromResult(EvalResult.FromValue2(Answer(formula), formula, 1));

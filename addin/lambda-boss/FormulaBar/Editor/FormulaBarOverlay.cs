@@ -57,6 +57,7 @@ internal sealed record CommitRequest(string Text, SourceCell Source, FinishKey F
 internal sealed class FormulaBarOverlay : Window
 {
     private const int PollMs = 150;
+    private const int AwakeMs = 50;
     private const double ChromeDips = 2 /* border */ + 2 /* editor padding */;
 
     // The floating window's place, kept for the session (also across a switch off and on).
@@ -73,11 +74,14 @@ internal sealed class FormulaBarOverlay : Window
 
     private readonly DispatcherTimer _settle;
     private readonly DispatcherTimer _poll;
+    private readonly DispatcherTimer _awake;
+    private static volatile int _awakeAt;
     private readonly FormulaColorizer _colorizer = new();
     private readonly BracketHighlightRenderer _brackets = new();
     private readonly Border _frame;
     private readonly TextBlock _status;
     private bool _statusPasses;
+    private int _passesFrom; // not with the move to the next cell, which comes right after an entry
     private readonly Button _floatButton;
     private readonly ContextMenu _menu;
     private readonly KeySheetPopup _keySheet;
@@ -97,6 +101,7 @@ internal sealed class FormulaBarOverlay : Window
     private bool _stayAway;
     private FinishKey _finish;
     private bool _refocusWhenMouseUp;
+    private bool _refocusFromCellsOnly;
     private bool _returnAfterClick;
     private bool _clickedBox;
 
@@ -105,6 +110,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile bool _openingFlag;
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
+    private static long _openedIn;
     private static volatile bool _committingFlag;
     private static volatile bool _isInFlag;
     private static volatile bool _typedFlag;
@@ -151,11 +157,14 @@ internal sealed class FormulaBarOverlay : Window
         {
             UpdateBrackets();
             UpdateLineNumbers();
-            if (!IsEditing)
-                return;
-            _typedAt = Environment.TickCount;
-            NoteTyped();
-            RequestLayout();
+            if (IsEditing)
+            {
+                _typedAt = Environment.TickCount;
+                NoteTyped();
+                RequestLayout();
+            }
+
+            NoteFirstKey();
         };
         // A line wrapped, or unwrapped: the docked window follows once the lines are laid out.
         Editor.TextArea.TextView.VisualLinesChanged += (_, _) =>
@@ -261,6 +270,12 @@ internal sealed class FormulaBarOverlay : Window
         _keySheet = new KeySheetPopup(Editor);
         PreviewKeyDown += (_, e) =>
         {
+            if (_waitsForKey && !_firstKeyCame && e.Key is not (Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl))
+            {
+                _firstKeyCame = true;
+                StepTimes.Opening.Step("first key came");
+            }
+
             // Ctrl+Shift+D anywhere in the window, also when the editor isn't focused.
             if (IsFloatKey(e))
             {
@@ -315,6 +330,8 @@ internal sealed class FormulaBarOverlay : Window
             if (IsEditing)
                 EditSettled?.Invoke(this, EventArgs.Empty);
         };
+        _awake = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(AwakeMs) };
+        _awake.Tick += (_, _) => _awakeAt = Environment.TickCount;
         _poll = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(PollMs) };
         _poll.Tick += (_, _) => Poll();
     }
@@ -409,6 +426,7 @@ internal sealed class FormulaBarOverlay : Window
     public void SetStatus(string? message)
     {
         _statusPasses = false;
+        _noticeAt = null;
         Status = message ?? "";
         _status.Text = Status;
         _status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
@@ -420,17 +438,59 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (IsEditing)
             return;
+        if (_noticeAt is not null)
+        {
+            Tell($"{message} {Status}"); // what has to be acted on stays, with this before it
+            return;
+        }
+
         SetStatus(message);
         _statusPasses = true;
+        _passesFrom = Environment.TickCount + 1000;
     }
 
-    /// <summary>A message in an edit as well as outside one.</summary>
+    /// <summary>
+    ///     A message the user has to act on, in an edit as well as outside one. There it stays for as long as
+    ///     <see cref="Notice" /> says, also on a cell where the bar is hidden.
+    /// </summary>
     public void Tell(string message)
     {
+        if (_noticeAt is not null && _keysMessage is { } keys && Status.EndsWith(keys, StringComparison.Ordinal) && !message.EndsWith(keys, StringComparison.Ordinal))
+            message = $"{message} {keys}"; // both are for the user to know
+        SetStatus(message);
         if (IsEditing)
-            SetStatus(message);
-        else
-            SetPassingStatus(message);
+            return;
+        _noticeAt = Environment.TickCount;
+        FollowNotice();
+    }
+
+    private int? _noticeAt;
+    private NoticeStrip? _notice;
+
+    /// <summary>Takes the message away once it's no longer due, and shows it under Excel's bar while ours is hidden.</summary>
+    private void FollowNotice()
+    {
+        try
+        {
+            var isInFront = KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow());
+            _noticeAt = Notice.CountsFrom(_noticeAt, isInFront, Environment.TickCount);
+            if (_noticeAt is { } at && !Notice.IsDue(at, KeyGate.ExcelActedAt, Environment.TickCount))
+                SetStatus(null);
+            var bar = _noticeAt is null || !isInFront || IsVisible || !_barThere ? null : FormulaBarNative.RectOf(FormulaBarNative.FindFormulaBar(_xlMain));
+            if (bar is not { IsEmpty: false } rect)
+            {
+                if (_notice?.IsVisible == true)
+                    _notice.Hide();
+                return;
+            }
+
+            _notice ??= new NoticeStrip(new WindowInteropHelper(this).EnsureHandle());
+            _notice.ShowUnder(rect, _status.Text, VisualTreeHelper.GetDpi(this).DpiScaleY);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/notice", ex);
+        }
     }
 
     /// <summary>The edit goes on, with this message: the keyboard comes back to it.</summary>
@@ -478,16 +538,27 @@ internal sealed class FormulaBarOverlay : Window
     ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. A click on
     ///     the sheet until then is the editor's, not Excel's (<see cref="KeyGate.KeepClick" />).
     /// </summary>
-    public static void Opening(Opening? opening = null)
+    /// <param name="window">The Excel window the key was typed in, or zero.</param>
+    public static void Opening(Opening? opening = null, IntPtr window = default)
     {
         if (opening is not null)
+        {
+            Interlocked.Exchange(ref _openedIn, window.ToInt64()); // also when it isn't known: never the last edit's
             _beganAt = Environment.TickCount;
+        }
+
         _lastOpening = opening ?? _lastOpening;
         _openingFlag = true;
     }
 
+    /// <summary>Any thread: the Excel window this edit, or the last one, was typed or clicked in; zero when not known.</summary>
+    public static IntPtr OpenedInAnyThread => new(Interlocked.Read(ref _openedIn));
+
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>For the log. Any thread.</summary>
+    public static string OpeningState => _lastOpening?.State ?? "none";
 
     /// <summary>The edit just begun really has the keyboard, or will when the user is back from another program.</summary>
     public bool HasKeyboard =>
@@ -536,6 +607,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
 
+    /// <summary>Any thread: how long ago, in ms, its thread last ran; up to <see cref="AwakeMs" /> or so when it is free.</summary>
+    public static int AwakeAgoAnyThread => unchecked(Environment.TickCount - _awakeAt);
+
     // ------------------------------------------------------------ lifecycle
 
     /// <summary>Starts following the formula bar of <paramref name="xlMain"/>.</summary>
@@ -552,6 +626,8 @@ internal sealed class FormulaBarOverlay : Window
         Theme.Changed += OnOptionsChanged;
         HwndSource.FromHwnd(hwnd)?.AddHook(OnWindowsColours);
         HwndSource.FromHwnd(hwnd)?.AddHook(OnSystemClose);
+        _awakeAt = Environment.TickCount;
+        _awake.Start();
         _poll.Start();
         Poll();
     }
@@ -563,6 +639,10 @@ internal sealed class FormulaBarOverlay : Window
         Theme.Changed -= OnOptionsChanged;
         _options?.Close();
         _keySheet.Close();
+        _notice?.Close();
+        _notice = null;
+        _noticeAt = null;
+        _awake.Stop();
         _poll.Stop();
         _settle.Stop();
         _editingFlag = false;
@@ -648,8 +728,10 @@ internal sealed class FormulaBarOverlay : Window
         // At once: waiting for the next look at the bar would show the last cell's formula on this one.
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
+        else
+            StayInFront();
         UpdateFlags();
-        if (changed && _statusPasses)
+        if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
         if (changed)
             SourceChanged?.Invoke(this, EventArgs.Empty);
@@ -667,10 +749,13 @@ internal sealed class FormulaBarOverlay : Window
         if (Source is null || (!IsEditing && _view == CellView.Spilled && initialText is null))
             return false;
         if (opening is null)
+        {
             _lastOpening = null;
+            if (!IsEditing)
+                Interlocked.Exchange(ref _openedIn, _xlMain.ToInt64()); // clicked: on the bar of this window
+        }
 
         var starting = !IsEditing;
-        Assist.KeyTrace.Step("opening");
         if (starting)
         {
             if (opening is null)
@@ -688,6 +773,7 @@ internal sealed class FormulaBarOverlay : Window
             EditStarted?.Invoke(this, EventArgs.Empty);
         }
 
+        StepTimes.Opening.Step("edit begun");
         if (initialText is not null)
         {
             Editor.Document.Text = initialText;
@@ -698,20 +784,24 @@ internal sealed class FormulaBarOverlay : Window
             Pointing?.BeginTyped();
         }
 
-        Assist.KeyTrace.Step("text set");
+        StepTimes.Opening.Step("text set");
         if (opening?.TakeKeyboard() == false)
             return false;
+        FollowFront();
         if (!IsVisible)
         {
             _lastRect = null;
             Poll(); // in its place first
             ShowOverlay();
+            FollowFront(); // the first showing takes a while
+            StepTimes.Opening.Step("shown");
         }
 
         Activate();
-        Assist.KeyTrace.Step("in front");
+        StepTimes.Opening.Step("in front");
         Editor.Focus();
         Keyboard.Focus(Editor.TextArea);
+        StepTimes.Opening.Step("keyboard");
         if (starting)
         {
             _settle.Stop();
@@ -725,7 +815,9 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         RequestLayout();
-        Assist.KeyTrace.Step("open");
+        StepTimes.Opening.Step("open");
+        _waitsForKey = starting;
+        _firstKeyCame = false;
         return true;
     }
 
@@ -768,30 +860,65 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitSucceeded()
     {
         _view = CellView.Covered; // stays until the next cell is read, so it doesn't blink
+        var keys = _keysLater;
         EndEdit();
+        if (keys is not null)
+            TellOfKeys(keys);
     }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
     public void CommitFailed(string message)
     {
         _committing = false;
+        var keys = _keysLater;
+        _keysLater = null;
         UpdateFlags();
         SetStatus(message);
+        if (keys is not null)
+            TellOfKeys(keys);
         Activate();
         Keyboard.Focus(Editor.TextArea);
     }
 
-    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    /// <summary>
+    ///     Keys or clicks of the user's are gone: said behind what is there already. After an edit, which is when
+    ///     a click made during the commit is found not to be ours to make, it stays like any <see cref="Tell" />,
+    ///     whatever cell is selected next.
+    /// </summary>
     public void TellOfKeys(string message)
     {
-        if (!IsEditing || _committing)
+        if (_committing)
+        {
+            _keysLater = message; // the end of the edit takes the status away
             return;
+        }
+
         var before = _keysMessage is { } last && Status.EndsWith(last, StringComparison.Ordinal) ? Status.Substring(0, Status.Length - last.Length).TrimEnd() : Status;
         _keysMessage = message; // the count goes up
-        SetStatus($"{before} {message}".TrimStart());
+        Tell($"{before} {message}".TrimStart()); // in an edit no more than SetStatus
     }
 
     private string? _keysMessage;
+    private string? _keysLater; // told once the formula is in
+
+    /// <summary>The edit is open, and nothing has been typed in it yet.</summary>
+    private bool _waitsForKey;
+    private bool _firstKeyCame;
+
+    private void NoteFirstKey()
+    {
+        if (!_waitsForKey)
+            return;
+        _waitsForKey = false;
+        StepTimes.Opening.Step("first key in the text");
+        // Loaded comes straight after the drawing.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            StepTimes.Opening.Step("drawn");
+            if (StepTimes.Opening.End("first key drawn", over: StepTimes.SlowMs) is { } times)
+                KeyGate.Log($"FormulaBar: slow to open: {times}");
+        }), DispatcherPriority.Loaded);
+    }
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -805,6 +932,7 @@ internal sealed class FormulaBarOverlay : Window
         Pointing?.Settle(); // a key pressed before this click comes first
         if (PointingOverride?.Invoke(reference) == true)
         {
+            _refocusFromCellsOnly = false;
             _refocusWhenMouseUp = true;
             RefocusIfMouseUp();
             return;
@@ -835,6 +963,7 @@ internal sealed class FormulaBarOverlay : Window
         Editor.CaretOffset = result.Caret;
         Editor.TextArea.Caret.BringCaretToView();
         Pointing?.OnPointed();
+        _refocusFromCellsOnly = false;
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
@@ -893,7 +1022,7 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public void ForwardPress(int virtualKey)
     {
-        if (!IsEditing)
+        if (IsTooLate(virtualKey))
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);
@@ -902,12 +1031,34 @@ internal sealed class FormulaBarOverlay : Window
                 KeyInterop.KeyFromVirtualKey(virtualKey)) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
     }
 
+    /// <summary>
+    ///     An Enter or Esc forwarded just before has ended the formula: typed into the old one, the key would vanish,
+    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit.
+    /// </summary>
+    private bool IsTooLate(int virtualKey)
+    {
+        if (IsEditing && !_committing)
+            return false;
+        Undo.KeyGate.LoseKey((ushort)virtualKey);
+        return true;
+    }
+
     /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>
     public void FinishPointing()
     {
         if (_committing)
             return;
+        _refocusFromCellsOnly = false;
         _refocusWhenMouseUp = true;
+        RefocusIfMouseUp();
+    }
+
+    /// <summary>A click took the keyboard during a play-back: back, unless the user is in a dialog or the ribbon by then.</summary>
+    public void TakeKeyboardBack()
+    {
+        if (_committing)
+            return;
+        _refocusFromCellsOnly = _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
 
@@ -915,9 +1066,9 @@ internal sealed class FormulaBarOverlay : Window
     ///     An editing key that reached Excel's grid while editing (focus had gone to Excel): the
     ///     overlay takes the keyboard back and applies the key, so Excel never acts on it.
     /// </summary>
-    public void ForwardKey(ForwardedKey key, string? text)
+    public void ForwardKey(ForwardedKey key, string? text, int virtualKey)
     {
-        if (!IsEditing)
+        if (IsTooLate(virtualKey))
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);
@@ -955,12 +1106,19 @@ internal sealed class FormulaBarOverlay : Window
     public void RetryCommit()
     {
         if (IsEditing)
-            Commit(_finish);
+            Commit(_finish, waited: true);
     }
 
-    private void Commit(FinishKey finish)
+    /// <param name="waited">The key came earlier, and its time counts from then.</param>
+    private void Commit(FinishKey finish, bool waited = false)
     {
-        if (_committing || Source is null || Pointing?.KeepsWaiting(finish) == true)
+        if (_committing || Source is null)
+            return;
+        if (waited)
+            StepTimes.Commit.Step("waited");
+        else
+            StepTimes.Commit.Start();
+        if (Pointing?.KeepsWaiting(finish) == true)
             return;
         _finish = finish;
         CommitStarting?.Invoke(this, EventArgs.Empty);
@@ -979,14 +1137,15 @@ internal sealed class FormulaBarOverlay : Window
         UpdateFlags();
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
-        KeyGate.Hold();
+        KeyGate.Hold(entering: finish != FinishKey.Pointed);
         // A cell in a spill holds none of its anchor's text, whatever it shows.
         var unchanged = _view != CellView.Spilled && text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
+        StepTimes.Commit.Step("text checked");
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
     }
 
     /// <summary>The reference an Enter waited for is in: commit now.</summary>
-    internal void FinishWaitingCommit(FinishKey finish) => Commit(finish);
+    internal void FinishWaitingCommit(FinishKey finish) => Commit(finish, waited: true);
 
     private void Cancel()
     {
@@ -995,12 +1154,43 @@ internal sealed class FormulaBarOverlay : Window
         ShowCell(source, _shownText, _view);
         if (source is not null)
         {
-            KeyGate.Hold();
+            KeyGate.Hold(entering: true);
+            // Excel's thread gives the sheet the keyboard. Asked from here as well, at about the same time,
+            // Excel's window often came in front of ours.
             CancelRequested?.Invoke(source);
+            FocusExcelIfStillHere();
+        }
+        else
+        {
+            FocusExcel();
+        }
+    }
+
+    /// <summary>
+    ///     Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit. Below
+    ///     500 ms, as keys typed after Esc are kept for at least that long. One timer, started again by each Esc:
+    ///     an earlier one could ask just as Excel's thread does.
+    /// </summary>
+    private void FocusExcelIfStillHere()
+    {
+        if (_stillHere is null)
+        {
+            _stillHere = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _stillHere.Tick += (_, _) =>
+            {
+                _stillHere.Stop();
+                if (!IsActive || IsEditing || _committing || _menu.IsOpen || Keyboard.FocusedElement is TextBox)
+                    return;
+                Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
+                FocusExcel();
+            };
         }
 
-        FocusExcel();
+        _stillHere.Stop();
+        _stillHere.Start();
     }
+
+    private DispatcherTimer? _stillHere;
 
     /// <summary>
     ///     The edit opened on a cell that isn't the active one (a click before the bar had caught up):
@@ -1028,6 +1218,7 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing)
             return;
         IsEditing = false;
+        _keysLater = null;
         _settle.Stop();
         _committing = false;
         _pointed = null;
@@ -1130,13 +1321,13 @@ internal sealed class FormulaBarOverlay : Window
             RequestLayout();
     }
 
-    /// <summary>Opens the options window, or closes it.</summary>
+    /// <summary>Opens the options window, brings it to the front, or closes it when it is the one in front.</summary>
     public void ToggleOptions()
     {
-        if (_options is null)
-            OpenOptions();
-        else
+        if (_options is { IsActive: true })
             _options.Close();
+        else
+            OpenOptions();
     }
 
     /// <summary>Opens the options window, or brings it to the front. The edit goes on.</summary>
@@ -1323,6 +1514,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_xlMain != IntPtr.Zero)
             FormulaBarNative.SetForegroundWindow(_xlMain);
+        StayInFront();
     }
 
     private void RefocusIfMouseUp()
@@ -1331,9 +1523,23 @@ internal sealed class FormulaBarOverlay : Window
             return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
-        _refocusWhenMouseUp = false;
+        if (_refocusFromCellsOnly && !KeyGate.IsInCells)
+            return; // looked at again with the next poll
+        if (_refocusFromCellsOnly)
+            FollowFront();
+        _refocusWhenMouseUp = _refocusFromCellsOnly = false;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+    }
+
+    /// <summary>The user can have gone to another workbook: the overlay comes in front of that one, not of ours with ours.</summary>
+    private void FollowFront()
+    {
+        var front = FormulaBarNative.GetForegroundWindow();
+        if (front == _xlMain || !KeyGate.IsOurs(front) || FormulaBarNative.ClassOf(front) != FormulaBarNative.ExcelMainClass)
+            return;
+        Logger.Info("FormulaBar: another workbook is in front: the editor opens there");
+        SetExcelWindow(front);
     }
 
     private static bool IsMouseDown() =>
@@ -1383,6 +1589,12 @@ internal sealed class FormulaBarOverlay : Window
     // ------------------------------------------------------------ following the bar
 
     private void Poll()
+    {
+        FollowBar();
+        FollowNotice();
+    }
+
+    private void FollowBar()
     {
         try
         {
@@ -1490,7 +1702,21 @@ internal sealed class FormulaBarOverlay : Window
             Show();
         }
 
+        StayInFront();
         UpdateFlags();
+    }
+
+    /// <summary>
+    ///     Excel's window can come in front of ours, though it owns it, when two threads bring it to the front at
+    ///     about the same time: Excel's own bar covered ours then, and the options window was gone.
+    /// </summary>
+    private void StayInFront()
+    {
+        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain))
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (FormulaBarNative.IsBehind(hwnd, _xlMain))
+            FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
     }
 
     private void HideByPoll()
