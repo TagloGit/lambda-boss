@@ -295,6 +295,9 @@ internal sealed class GateKeeper
     private volatile bool _isDropping;
     private int _lost;
     private bool _lostAfterEnter;
+
+    /// <summary>The Enter itself is among them: the formula is whole, but still open.</summary>
+    private bool _lostEnter;
     private int _lastPress;
 
     /// <summary>
@@ -1100,10 +1103,12 @@ internal sealed class GateKeeper
         {
             _lost = 0;
             _lostAfterEnter = true;
+            _lostEnter = false;
             StartDropping();
         }
 
         _lostAfterEnter &= why is Refused or TypedOn or EnterLate;
+        _lostEnter |= why == EnterLate;
         _lost += letters;
         if (!_lostAfterEnter)
         {
@@ -1119,7 +1124,7 @@ internal sealed class GateKeeper
         if (_keptFor > 0)
             _world.Kept(_keptFor, _lost, again);
         else if (_lost > 0)
-            _world.Lost(_lost, _lostAfterEnter);
+            _world.Lost(_lost, _lostAfterEnter && !_lostEnter);
     }
 
     private void StartDropping()
