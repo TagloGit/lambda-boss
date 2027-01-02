@@ -822,7 +822,10 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitSucceeded()
     {
         _view = CellView.Covered; // stays until the next cell is read, so it doesn't blink
+        var keys = _keysLater;
         EndEdit();
+        if (keys is not null)
+            TellOfKeys(keys);
     }
 
     /// <summary>Excel refused the formula: keep the text and the caret, and say why under it. The caller gives up the keys kept.</summary>
@@ -830,6 +833,7 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitFailed(string message, bool isNotSaved = false)
     {
         _committing = false;
+        _keysLater = null; // the refusal tells of them
         _isNotSaved = isNotSaved;
         UpdateFlags();
         SetStatus(message);
@@ -837,17 +841,26 @@ internal sealed class FormulaBarOverlay : Window
         Keyboard.Focus(Editor.TextArea);
     }
 
-    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    /// <summary>
+    ///     Keys or clicks of the user's are gone: said behind what is there already. After an edit, which is when
+    ///     a click made during the commit is found not to be ours to make, it stays like any <see cref="Tell" />,
+    ///     whatever cell is selected next.
+    /// </summary>
     public void TellOfKeys(string message)
     {
-        if (!IsEditing || _committing)
+        if (_committing)
+        {
+            _keysLater = message; // the end of the edit takes the status away
             return;
+        }
+
         var before = _keysMessage is { } last && Status.EndsWith(last, StringComparison.Ordinal) ? Status.Substring(0, Status.Length - last.Length).TrimEnd() : Status;
         _keysMessage = message; // the count goes up
-        SetStatus($"{before} {message}".TrimStart());
+        Tell($"{before} {message}".TrimStart()); // in an edit no more than SetStatus
     }
 
     private string? _keysMessage;
+    private string? _keysLater; // told once the formula is in
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -1130,6 +1143,7 @@ internal sealed class FormulaBarOverlay : Window
         if (!IsEditing)
             return;
         IsEditing = _isNotSaved = false;
+        _keysLater = null;
         _settle.Stop();
         _committing = false;
         _pointed = null;

@@ -626,10 +626,7 @@ internal static class KeyGate
             if (!_beeped)
                 MessageBeep(0xFFFFFFFF);
             _beeped = true;
-            var what = keys == 1 ? "1 key or click" : $"{keys} keys or clicks";
-            Tell?.Invoke(afterEnter
-                ? $"{what} after Enter {(keys == 1 ? "was" : "were")} dropped."
-                : $"{what} {(keys == 1 ? "was" : "were")} lost. Check the formula before you press Enter.");
+            Tell?.Invoke(LostText(keys, afterEnter, IsEntryOpen && !FormulaBarOverlay.CommittingAnyThread));
         }
 
         public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
@@ -664,6 +661,15 @@ internal static class KeyGate
         }
 
         public void Log(string message) => KeyGate.Log(message);
+    }
+
+    /// <param name="isOpen">There is an entry that the keys can be missing from.</param>
+    internal static string LostText(int keys, bool afterEnter, bool isOpen)
+    {
+        var (what, were) = keys == 1 ? ("1 key or click", "was") : ($"{keys} keys or clicks", "were");
+        return afterEnter ? $"{what} after Enter {were} dropped."
+            : isOpen ? $"{what} {were} lost. Check the formula before you press Enter."
+            : $"{what} {were} lost. If something didn't happen, do it again.";
     }
 
     /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
