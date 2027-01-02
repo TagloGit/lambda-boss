@@ -204,7 +204,7 @@ internal static class FormulaBarKeyHook
                 if (kind != ForwardedKey.None)
                 {
                     forward(kind, kind == ForwardedKey.Text ? typed : null);
-                    return new IntPtr(1);
+                    return KeyGate.Swallow();
                 }
             }
             // Played back, it seems a repeat when the user is at that key again (the + of =A1+B2).
@@ -219,7 +219,7 @@ internal static class FormulaBarKeyHook
                 else if (key != OverlayKey.None)
                 {
                     if (IsReadyOnGrid() && handler(key))
-                        return new IntPtr(1); // swallow: Excel doesn't start its own edit
+                        return KeyGate.Swallow(); // Excel doesn't start its own edit
                     if (KeyGate.IsPlayedBack(lParam))
                     {
                         // The keys after it were typed for the overlay: worth knowing why it didn't open.
