@@ -62,6 +62,78 @@ public class RoundFiveTests
     }
 
     [Fact]
+    public void A_default_edited_to_name_a_step_is_not_kept()
+    {
+        const string cell = "[tst]Sheet1!$E$1";
+        LambdaEdits.Remember(cell, Edit(Old, "=tst_go(A1, B1)"));
+        var let = LetParser.Parse("=LET(from, A1, rights, B1, slots, 31, cap, slots, MIN(cap, MOD(from + rights, slots)))");
+        Assert.Null(LambdaEdits.For(cell, let, _ => Old)!.Inputs[2].Default);
+    }
+
+    [Fact]
+    public void Once_saved_the_lambdas_own_default_counts_and_not_the_one_the_let_still_holds()
+    {
+        const string cell = "[tst]Sheet1!$F$1";
+        LambdaEdits.Remember(cell, Edit(Old, "=tst_go(A1, B1)"));
+        var let = LetParser.Parse("=LET(from, A1, rights, B1, cap, $B$3, slots, 31, MIN(cap, MOD(from + rights, slots)))");
+        LambdaEdits.Saved(cell, "tst_go", let, Chosen(let, "tst_go", new("from", "from", true), new("rights", "rights", true), new("cap", "cap", true, true, "$B$3")),
+            LambdaEdits.For(cell, let, _ => Old));
+        Assert.Equal("10", LambdaEdits.For(cell, let, _ => Old.Replace("$B$2", "10"))!.Inputs[2].DefaultNow("$B$3"));
+        Assert.Equal("$B$4", LambdaEdits.For(cell, let, _ => Old.Replace("$B$2", "10"))!.Inputs[2].DefaultNow("$B$4"));
+    }
+
+    [Fact]
+    public void A_let_saved_once_is_offered_with_the_same_name_and_inputs_again()
+    {
+        const string cell = "[tst]Sheet1!$G$1", lambda = "=LAMBDA(x, LET(y, $B$1, x + y))";
+        var first = LetParser.Parse("=LET(x, A1, y, $B$1, x + y)");
+        LambdaEdits.Saved(cell, "tst_new", first, Chosen(first, "tst_new", new InputChoice("x", "x", true), new InputChoice("y", "y", false)), null);
+        var again = LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, y, $B$1, x + y * 2)"), _ => lambda);
+        Assert.Equal("tst_new", again?.Name);
+        Assert.Equal(new[] { "x" }, again!.Inputs.Select(i => i.Name));
+    }
+
+    private static LambdaGenerationRequest Chosen(ParsedLet let, string name, params InputChoice[] inputs) => new(name, let, inputs);
+
+    [Fact]
+    public void An_optional_value_edited_in_the_let_after_the_first_save_is_the_new_default()
+    {
+        const string cell = "[tst]Sheet1!$H$1";
+        var let = LetParser.Parse("=LET(x, A1, rate, 0.1, y, x * rate, y)");
+        var saved = Chosen(let, "tst_rate", new InputChoice("x", "x", true), new InputChoice("rate", "rate", true, true, "0.1"));
+        LambdaEdits.Saved(cell, "tst_rate", let, saved, null);
+        var made = LetToLambdaBuilder.Build(saved);
+        Assert.Equal("0.1", LambdaEdits.For(cell, let, _ => made)!.Inputs[1].DefaultNow("0.1"));
+        var edited = LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, rate, 0.2, y, x * rate, y)"), _ => made);
+        Assert.Equal("0.2", edited!.Inputs[1].DefaultNow("0.2"));
+    }
+
+    [Fact]
+    public void An_optional_value_typed_in_the_dialog_stays_when_the_let_tries_another_cell()
+    {
+        const string cell = "[tst]Sheet1!$J$1";
+        var let = LetParser.Parse("=LET(x, A1, rate, B1, y, x * rate, y)");
+        var saved = Chosen(let, "tst_typed", new InputChoice("x", "x", true), new InputChoice("rate", "rate", true, true, "0.1"));
+        LambdaEdits.Saved(cell, "tst_typed", let, saved, null);
+        var made = LetToLambdaBuilder.Build(saved);
+        Assert.Equal("0.1", LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, rate, B2, y, x * rate, y)"), _ => made)!.Inputs[1].DefaultNow("B2"));
+    }
+
+    [Fact]
+    public void An_input_renamed_in_the_dialog_and_a_cell_made_one_are_offered_again()
+    {
+        const string cell = "[tst]Sheet1!$I$1";
+        var let = LetParser.Parse("=LET(x, A1, y, x * B1, y + 1)");
+        var saved = new LambdaGenerationRequest("tst_two", LetCells.WithInput(let, "input_1", "B1"),
+            new[] { new InputChoice("x", "amount", true), new InputChoice("input_1", "price", true) });
+        LambdaEdits.Saved(cell, "tst_two", let, saved, null);
+        var made = LetToLambdaBuilder.Build(saved);
+        var again = LambdaEdits.For(cell, let, _ => made);
+        Assert.Equal(new[] { ("amount", "x", null), ("price", "input_1", "B1") }, again!.Inputs.Select(i => (i.Name, i.InLet, i.Cell)));
+        Assert.Null(LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, y, x * C1, y + 1)"), _ => made));
+    }
+
+    [Fact]
     public void A_short_lambda_is_known_by_having_the_same_names()
     {
         const string cell = "[tst]Sheet1!$C$1", lambda = "=LAMBDA(x, x + 1)";

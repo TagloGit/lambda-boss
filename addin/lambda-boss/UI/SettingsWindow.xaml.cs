@@ -184,12 +184,21 @@ public partial class SettingsWindow
             NextTab((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
             e.Handled = true;
         }
+        else if (e.Key == Key.Escape && _page != null && ListOf(e.OriginalSource) is { IsDropDownOpen: true } list)
+        {
+            // The first Esc is for the open list.
+            list.IsDropDownOpen = false;
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape)
         {
             Hide();
             e.Handled = true;
         }
     }
+
+    private static ComboBox? ListOf(object at) => at as ComboBox
+                                                  ?? (at is ComboBoxItem item ? ItemsControl.ItemsControlFromItemContainer(item) as ComboBox : null);
 
     private void RefreshRepoList()
     {

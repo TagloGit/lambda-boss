@@ -154,8 +154,8 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <TextBlock x:Name="FormulaTail" Visibility="Collapsed" Margin="36,3,8,6" TextWrapping="Wrap"
-                               FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}" />
+                    <StackPanel x:Name="FormulaTail" Visibility="Collapsed" Margin="36,3,8,6"
+                               TextElement.FontFamily="{DynamicResource Lb.CodeFont}" TextElement.FontSize="{DynamicResource Lb.Size.Body}" />
 
                     <TextBlock x:Name="NoStepsText"
                                Text="Nothing to unnest — this formula has no nested function calls or operator expressions."

@@ -268,6 +268,9 @@ public sealed class Settings
     /// <summary>The last library was loaded without a prefix.</summary>
     public bool LastLoadBare { get; set; }
 
+    /// <summary>The looks' further choices are open in the Settings window.</summary>
+    public bool LookMore { get; set; }
+
     /// <summary>The Settings window: "tabs" or "page" (everything on one page).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string SettingsShows { get; set; } = "tabs";

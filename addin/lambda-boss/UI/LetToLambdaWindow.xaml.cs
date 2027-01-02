@@ -207,7 +207,7 @@ public partial class LetToLambdaWindow
         _resolveExistingRefersTo = resolveExistingRefersTo;
         _isStateStep = stateStep != null;
         _edited = edited;
-        EditedInput? Was(string name) => edited?.Inputs.FirstOrDefault(i => FormulaScopes.NameEquals(i.Name, name));
+        EditedInput? Was(string name) => edited?.Inputs.FirstOrDefault(i => i.Cell == null && FormulaScopes.NameEquals(i.InLet, name));
 
         var rowBindings = stateStep != null
             ? StateStepParser.DialogBindings(parsed, stateStep)
@@ -230,27 +230,13 @@ public partial class LetToLambdaWindow
                 SourceIndex = i
             }));
 
-        // The inputs in the order its callers give them, and optional where they were; then the rest.
-        if (edited != null)
-        {
-            var at = 0;
-            foreach (var input in edited.Inputs)
-            {
-                if (_rows.FirstOrDefault(r => FormulaScopes.NameEquals(r.BindingName, input.Name)) is not { } row)
-                    continue;
-                _rows.Move(_rows.IndexOf(row), at++);
-                row.IsOptional = input.Default != null;
-                if (input.DefaultNow(row.RhsPreview) is { } value)
-                    row.DefaultExpression = value;
-            }
-        }
-
         // A cell that a step reads itself stays as it is in the LAMBDA unless it is made an input.
         if (Theme.Options.On && stateStep == null)
         {
             // A name that stands nowhere in the formula, so that it can't be taken for another there.
             var taken = new HashSet<string>(parsed.Bindings.SelectMany(b => NameMarks.Words(b.RhsText).Prepend(b.Name))
-                .Concat(NameMarks.Words(parsed.Body)), StringComparer.OrdinalIgnoreCase);
+                .Concat(NameMarks.Words(parsed.Body))
+                .Concat(edited?.Inputs.Select(i => i.Name) ?? Enumerable.Empty<string>()), StringComparer.OrdinalIgnoreCase);
             var number = 1;
             string Free()
             {
@@ -270,6 +256,25 @@ public partial class LetToLambdaWindow
                     Keep = false,
                     SourceIndex = _rows.Count
                 });
+        }
+
+        // The inputs in the order its callers give them, and optional where they were; then the rest.
+        if (edited != null)
+        {
+            var at = 0;
+            foreach (var input in edited.Inputs)
+            {
+                var name = input.Cell == null ? input.InLet
+                    : _cells.FirstOrDefault(c => string.Equals(c.Cell.Cell, input.Cell, StringComparison.OrdinalIgnoreCase)).Input;
+                if (name == null || _rows.FirstOrDefault(r => FormulaScopes.NameEquals(r.BindingName, name)) is not { } row)
+                    continue;
+                row.Keep = true;
+                row.ParamName = input.Name;
+                _rows.Move(_rows.IndexOf(row), at++);
+                row.IsOptional = input.Default != null;
+                if (input.DefaultNow(input.Cell ?? row.RhsPreview) is { } value)
+                    row.DefaultExpression = value;
+            }
         }
 
         foreach (var row in _rows)
@@ -576,7 +581,7 @@ public partial class LetToLambdaWindow
                 var breaks = Theme.Options.On ? BreaksCalls(existingRefersTo) : null;
                 ShowNameInfo(!Theme.Options.On ? $"'{name}' already exists — Save will overwrite the existing LAMBDA."
                     : breaks == null && _edited != null && FormulaScopes.NameEquals(name, _edited.Name)
-                        ? $"Edited from {name}. Ctrl+Enter saves it back, and the calls to it still fit."
+                        ? $"This is {name}. Ctrl+Enter saves over it, and the calls to it still fit."
                     : breaks != null ? $"'{name}' already exists. {breaks} Ctrl+Enter overwrites it."
                     : $"'{name}' already exists. Ctrl+Enter overwrites it.");
             }

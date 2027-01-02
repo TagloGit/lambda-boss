@@ -21,6 +21,7 @@ internal sealed class LookSettings : StackPanel
 
     private readonly List<(RadioButton Radio, Look Look)> _looks = new();
     private readonly List<Action> _show = new();
+    private readonly TextBlock _purpose;
     private bool _showing;
 
     /// <summary>Tabs or one page has been chosen: a matter for the window alone, which the theme knows nothing of.</summary>
@@ -29,32 +30,69 @@ internal sealed class LookSettings : StackPanel
     public LookSettings()
     {
         Margin = new Thickness(0, 0, 0, 14);
+        Grid.SetIsSharedSizeScope(this, true);
         Children.Add(Heading("Look"));
+        // Names only, with what the chosen one is for below them, so the first choices fit without scrolling.
+        var names = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        var down = (Looks.All.Count + 1) / 2;
+        for (var i = 0; i < 2; i++)
+            names.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < down; i++)
+            names.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Children.Add(names);
+        _purpose = Text("", ThemeKeys.Muted, ThemeKeys.SizeNote);
+        // Room for two lines whichever look it is, so the boxes below stay where they are.
+        _purpose.MinHeight = 34;
+        Children.Add(_purpose);
         foreach (var look in Looks.All)
         {
-            var words = new StackPanel();
-            words.Children.Add(Text(look.Name, ThemeKeys.Text, ThemeKeys.SizeBody, bold: true));
-            words.Children.Add(Text(look.Purpose, ThemeKeys.Muted, ThemeKeys.SizeNote));
-            var radio = new RadioButton { GroupName = "Look", Content = words, Margin = new Thickness(0, 3, 0, 3) };
+            var radio = new RadioButton
+            {
+                GroupName = "Look", Content = Text(look.Name, ThemeKeys.Text, ThemeKeys.SizeBody, bold: true),
+                Margin = new Thickness(4, 3, 12, 3), ToolTip = look.Purpose
+            };
             AutomationProperties.SetAutomationId(radio, "look-" + look.Id);
             AutomationProperties.SetName(radio, look.Name);
+            AutomationProperties.SetHelpText(radio, look.Purpose);
             radio.Checked += (_, _) =>
             {
+                _purpose.Text = look.Purpose;
                 OneTabStop();
                 Change(s => s.Look = look.Id);
             };
             radio.PreviewKeyDown += OnLookKey;
+            Grid.SetRow(radio, _looks.Count % down);
+            Grid.SetColumn(radio, _looks.Count / down);
             _looks.Add((radio, look));
-            Children.Add(radio);
+            names.Children.Add(radio);
         }
 
-        var grid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var grid = ChoiceGrid(new Thickness(0, 6, 0, 0));
         Children.Add(grid);
         Choice(grid, "Colours", "look-colours", LookOptions.Colours, s => s.LookColours, (s, v) => s.LookColours = v);
         Choice(grid, "Text size", "look-text-size", LookOptions.TextSizes.Select(t => (t.Id, t.Label)), s => s.TextSize, (s, v) => s.TextSize = v);
         Choice(grid, "Spacing", "look-density", LookOptions.Densities.Select(t => (t.Id, t.Label)), s => s.Density, (s, v) => s.Density = v);
+
+        var more = new StackPanel();
+        var toggle = new Button { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 4), Padding = new Thickness(10, 3, 10, 3) };
+        AutomationProperties.SetAutomationId(toggle, "look-more");
+        void ShowMore()
+        {
+            more.Visibility = Settings.Current.LookMore ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Content = Settings.Current.LookMore ? "Fewer choices" : "More choices";
+        }
+
+        toggle.Click += (_, _) =>
+        {
+            Settings.Current.LookMore = !Settings.Current.LookMore;
+            Settings.Current.Save();
+            ShowMore();
+        };
+        _show.Add(ShowMore);
+        Children.Add(toggle);
+        Children.Add(more);
+        grid = ChoiceGrid(default);
+        more.Children.Add(grid);
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         Choice(grid, "Code font", "look-code-font", CodeFonts.Where(installed.Contains).Select(f => (f, f)),
             s => s.CodeFont.Length == 0 ? LookOptions.DefaultCodeFont : s.CodeFont, (s, v) => s.CodeFont = v);
@@ -81,8 +119,16 @@ internal sealed class LookSettings : StackPanel
             ToolTip = "Lambda Boss remembers the size you drag each window to, in each look. This puts them all back."
         };
         forget.Click += (_, _) => LookFrame.Forget();
-        Children.Add(forget);
+        more.Children.Add(forget);
         Show();
+    }
+
+    private static Grid ChoiceGrid(Thickness margin)
+    {
+        var grid = new Grid { Margin = margin };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "Labels" });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 250 });
+        return grid;
     }
 
     /// <summary>Ticks what the settings say.</summary>
@@ -118,7 +164,8 @@ internal sealed class LookSettings : StackPanel
 
     private void OnLookKey(object sender, KeyEventArgs e)
     {
-        var step = e.Key switch { Key.Down or Key.Right => 1, Key.Up or Key.Left => -1, _ => 0 };
+        var across = (_looks.Count + 1) / 2;
+        var step = e.Key switch { Key.Down => 1, Key.Up => -1, Key.Right => across, Key.Left => -across, _ => 0 };
         if (step == 0 || Keyboard.Modifiers != ModifierKeys.None)
             return;
         var next = _looks[(_looks.FindIndex(l => l.Radio == sender) + step + _looks.Count) % _looks.Count].Radio;
@@ -126,6 +173,13 @@ internal sealed class LookSettings : StackPanel
         FocusLook();
         e.Handled = true;
     }
+
+    // The window's new frame can take the keyboard off the box that was changed, and Esc then does nothing.
+    private void KeepKeyboard(ComboBox box) => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+    {
+        if (Window.GetWindow(this) is { IsVisible: true, IsKeyboardFocusWithin: false })
+            box.Focus();
+    }));
 
     private void Change(Action<Settings> change)
     {
@@ -150,8 +204,6 @@ internal sealed class LookSettings : StackPanel
         var box = new ComboBox
         {
             ItemsSource = items.Select(i => i.Label).ToList(),
-            MinWidth = 220,
-            HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 3, 0, 3)
         };
         AutomationProperties.SetAutomationId(box, id);
@@ -159,7 +211,12 @@ internal sealed class LookSettings : StackPanel
         box.SelectionChanged += (_, _) =>
         {
             if (box.SelectedIndex >= 0)
+            {
+                var had = !_showing && box.IsKeyboardFocusWithin;
                 Change(s => set(s, items[box.SelectedIndex].Id));
+                if (had)
+                    KeepKeyboard(box);
+            }
         };
         Grid.SetRow(box, row);
         Grid.SetColumn(box, 1);

@@ -121,7 +121,8 @@ internal sealed class LookFrame
     {
         LookLayout.Form => new Size(720, 0),
         LookLayout.Panes => new Size(hasResult ? 1060 : 680, 0),
-        LookLayout.Side => new Size(560, 0),
+        // Wider where there is the screen for it, so that the formula can be larger with its lines unbroken.
+        LookLayout.Side => new Size(hasResult && SystemParameters.WorkArea.Width >= 1400 ? 660 : 560, 0),
         LookLayout.Script => new Size(640, 0),
         _ => new Size(680, 0)
     };
@@ -262,6 +263,9 @@ internal sealed class LookFrame
 
         _window.SizeToContent = SizeToContent.Manual;
         _window.Height = height;
+        // By the height it has now: until here that was a guess.
+        if (KeepsClear)
+            PlaceAgain();
         KeepOnScreen();
     }
 
@@ -270,9 +274,17 @@ internal sealed class LookFrame
     {
         if (!Options.On || Options.Look.IsClassic || !window.IsVisible || window.SizeToContent != SizeToContent.Manual)
             return;
+        var hwnd = new WindowInteropHelper(window).Handle;
+        Frames.TryGetValue(hwnd, out var frame);
+        var known = NativeMethods.GetWindowRect(hwnd, out var before);
         window.Height = Math.Min(window.MaxHeight, window.ActualHeight + by);
-        if (Frames.TryGetValue(new WindowInteropHelper(window).Handle, out var frame))
-            frame.KeepOnScreen();
+        // Opened above its cells, it grows up and not over them.
+        if (known && frame != null && NativeMethods.GetWindowRect(hwnd, out var now)
+            && (Sources ?? Array.Empty<NativeMethods.Rect>()).Concat(ActiveCell is { } own ? new[] { own } : Array.Empty<NativeMethods.Rect>())
+            .Any(c => c.Top >= before.Bottom && c.Top < now.Bottom && c.Left < now.Right && c.Right > now.Left))
+            NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, now.Left, Math.Max(WorkOf(hwnd).Top, now.Top - (now.Bottom - before.Bottom)), 0, 0,
+                NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        frame?.KeepOnScreen();
     }
 
     /// <summary>Moves it up if its new height runs off the bottom of the screen or over the taskbar.</summary>
@@ -281,12 +293,18 @@ internal sealed class LookFrame
         var hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out var me))
             return;
+        var work = WorkOf(hwnd);
+        if (me.Bottom <= work.Bottom)
+            return;
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, me.Left, Math.Max(work.Top, work.Bottom - me.Height), 0, 0,
+            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+    }
+
+    private static NativeMethods.Rect WorkOf(IntPtr hwnd)
+    {
         var info = NativeMethods.Monitorinfo.Create();
         NativeMethods.GetMonitorInfo(NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest), ref info);
-        if (me.Bottom <= info.rcWork.Bottom)
-            return;
-        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, me.Left, Math.Max(info.rcWork.Top, info.rcWork.Bottom - me.Height), 0, 0,
-            NativeMethods.SwpNoSize | NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        return info.rcWork;
     }
 
     private void Drag(object sender, MouseButtonEventArgs e)
@@ -437,6 +455,15 @@ internal sealed class LookFrame
 
     private static volatile object? _activeCell;
 
+    /// <summary>Where the cells are that the next window is about; noted like <see cref="ActiveCell" />, and used once.</summary>
+    public static IReadOnlyList<NativeMethods.Rect>? Sources
+    {
+        get => _sources;
+        set => _sources = value;
+    }
+
+    private static volatile IReadOnlyList<NativeMethods.Rect>? _sources;
+
     /// <summary>
     ///     Places a window where the look or the settings say. False when there is nothing to say and
     ///     it should be centred on Excel as always.
@@ -476,7 +503,9 @@ internal sealed class LookFrame
             _window.MaxHeight = work.Height / scale * 0.92;
             if (_window.Width > work.Width / scale)
                 _window.Width = work.Width / scale;
-            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null && !Options.SideFits)
+            // A dialog ends where its content does, unless asked to be as tall as the sheet.
+            var fits = Options.SideFits || (_fits && Options.Place == null);
+            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null && !fits)
             {
                 // As tall as the sheet, and taller where a small screen or big text leaves that too little.
                 _window.SizeToContent = SizeToContent.Manual;
@@ -495,6 +524,13 @@ internal sealed class LookFrame
             MoveTo(hwnd, now, place, excel, sheet, work, scale);
         return true;
     }
+
+    /// <summary>The look in force opens dialogs clear of the cells they are about.</summary>
+    public static bool WantsSources =>
+        Options is { On: true, Place: null, Look: { IsClassic: false, OwnPlace: LookPlace.Centre or LookPlace.Top } };
+
+    /// <summary>A dialog left to the look's own place moves off the cells it is about. Classic stays where it always was.</summary>
+    private bool KeepsClear => _fits && Options.Place == null && !Options.Look.IsClassic;
 
     private bool MoveTo(IntPtr hwnd, NativeMethods.Rect me, LookPlace place, NativeMethods.Rect excel,
         NativeMethods.Rect sheet, NativeMethods.Rect work, double scale)
@@ -517,9 +553,14 @@ internal sealed class LookFrame
                 }
 
                 break;
-            case LookPlace.Top:
+            case LookPlace.Top or LookPlace.Centre when place == LookPlace.Top || KeepsClear:
                 left = excel.Left + (excel.Width - me.Width) / 2;
-                top = excel.Top + excel.Height / 8;
+                top = excel.Top + (place == LookPlace.Top ? excel.Height / 8 : (excel.Height - me.Height) / 2);
+                left = Math.Max(work.Left, Math.Min(left, work.Right - me.Width));
+                top = Math.Max(work.Top, Math.Min(top, work.Bottom - me.Height));
+                if (KeepsClear)
+                    (left, top) = ClearPlace.Choose(me.Width, me.Height, (left, top), ActiveCell,
+                        Sources ?? Array.Empty<NativeMethods.Rect>(), sheet, work, (int)(10 * scale));
                 break;
             case LookPlace.Right or LookPlace.Side:
                 left = sheet.Right - me.Width - (int)(20 * scale);

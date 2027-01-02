@@ -97,7 +97,7 @@ internal static class ExampleCheckCommand
         Logger.Info("ExampleCheck: stopped");
     }
 
-    private static void PreJit(Type type)
+    internal static void PreJit(Type type)
     {
         const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
                                  | BindingFlags.Instance | BindingFlags.DeclaredOnly;

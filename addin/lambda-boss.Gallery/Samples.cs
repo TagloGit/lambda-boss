@@ -263,7 +263,7 @@ internal static class Samples
         var findings = new List<ExampleCheckFinding> { new(request, finding) };
         var m = typeof(ExampleCheckWindow).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!;
         m.Invoke(null, method == "ShowToast"
-            ? new object?[] { where, findings, "Ctrl+Shift+C", null }
+            ? new object?[] { where, findings, "Ctrl+Shift+C", null, null }
             : new object?[] { where, findings, "Ctrl+Shift+C" });
         var open = (IList)typeof(ExampleCheckWindow).GetField("Open", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
         return (Window)open[open.Count - 1]!;

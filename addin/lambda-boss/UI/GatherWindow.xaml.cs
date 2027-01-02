@@ -54,6 +54,9 @@ public partial class GatherWindow
     private static readonly TimeSpan PreviewDebounceDelay =
         TimeSpan.FromMilliseconds(300);
 
+    /// <summary>With look and feel on: the cells are remembered now, so a run no longer waits for Excel.</summary>
+    private static readonly TimeSpan PreviewSoon = TimeSpan.FromMilliseconds(120);
+
     // Snapshots of explicitly-excluded rows so they can re-appear in the
     // visible list after a Recompute (which only returns included
     // bindings). Stored as plain BindingRow data — no VM subscriptions to
@@ -187,7 +190,7 @@ public partial class GatherWindow
         _resolveExistingRefersTo = resolveExistingRefersTo ?? (_ => null);
         _sinkTargets = gatherNext ? sinkTargets ?? Array.Empty<SinkCellInfo>() : null;
         _firstSinkOffset = Math.Max(1, firstSinkOffset);
-        _previewDebounce = new DebouncedAction(PreviewDebounceDelay, RecomputeForNameOnly);
+        _previewDebounce = new DebouncedAction(Theme.Options.On ? PreviewSoon : PreviewDebounceDelay, RecomputeForNameOnly);
 
         WalkHintText.Text = BuildWalkHint(initial);
         SinkAddressText.Text = initial.Sink.A1Address;
@@ -757,6 +760,7 @@ public partial class GatherWindow
     private GatherRowVm? _at;
     private bool _readingValues;
     private List<string> _names = new();
+    private bool _grewForLambda;
 
     /// <summary>
     ///     Reads what the rows' cells hold, one at a time while nothing else is going on: the window
@@ -767,8 +771,13 @@ public partial class GatherWindow
         if (_valueOf == null || _readingValues || !Theme.Options.On || Theme.Options.Look.IsClassic || !Theme.Options.ShowValues)
             return;
         foreach (var row in _rows)
-            if (!row.IsExpansion && _values.TryGetValue(row.Source, out var known))
+        {
+            var read = _values.TryGetValue(row.Source, out var known);
+            row.Waiting = !row.IsExpansion && !read;
+            if (!row.IsExpansion && read)
                 row.Value = known;
+        }
+
         var next = _rows.FirstOrDefault(r => !r.IsExpansion && !_values.ContainsKey(r.Source));
         if (next == null)
             return;
@@ -853,9 +862,15 @@ public partial class GatherWindow
                    + (bare ? "" : lambda == null ? "\n)" : (inLet ? "\n    )" : "") + "\n)");
         if (lambda != null)
             tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
-        else if (_gatherNext)
-            tail += "\n\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
         CodeLine.SetOf(FormulaTail, new CodeLine((lead.Length == 0 ? "" : lead + "\n") + tail, names, marked));
+        if (lambda != null && !_grewForLambda && !LookFrame.Remembers("gather"))
+        {
+            // The first name adds a few lines: the window grows by them once, and keeps that size.
+            _grewForLambda = true;
+            EditScroll.UpdateLayout();
+            if (EditScroll.ScrollableHeight > 0)
+                LookFrame.MakeRoom(this, EditScroll.ScrollableHeight * ((EditPanel.LayoutTransform as System.Windows.Media.ScaleTransform)?.ScaleY ?? 1) + 1);
+        }
     }
 
     /// <summary>
@@ -1584,7 +1599,21 @@ public class GatherRowVm : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Its cells are still to be read: the note keeps about the room the value will take, so no line breaks later.</summary>
+    internal bool Waiting
+    {
+        get => _waiting;
+        set
+        {
+            if (_waiting == value)
+                return;
+            _waiting = value;
+            OnPropertyChanged(nameof(CellNote));
+        }
+    }
+
     private string? _value;
+    private bool _waiting;
     private bool _isArgument;
 
     private static bool ShowsValues =>
@@ -1612,7 +1641,8 @@ public class GatherRowVm : INotifyPropertyChanged
                 return "";
             // An input's line is its address, with its sheet, unless it is an argument: then it isn't in the line.
             var cell = RoleEnum != BindingRole.Input || IsSlice ? Address : _isArgument ? RhsLine : "";
-            return Value == null || !ShowsValues ? cell : cell.Length == 0 ? Value : cell + " = " + Value;
+            var value = Value ?? (_waiting ? "\u2007\u2007\u2007\u2026" : null);
+            return value == null || !ShowsValues ? cell : cell.Length == 0 ? value : cell + " = " + value;
         }
     }
 

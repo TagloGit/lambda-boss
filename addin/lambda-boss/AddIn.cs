@@ -95,6 +95,7 @@ public sealed class AddIn : IExcelAddIn, IDisposable
 
             // Look and feel (Labs, #584): the theme every window draws from.
             UI.Theming.Theme.Refresh();
+            UI.Theming.WarmUp.StartIfOn();
 
             // Argument hints (on by default, Settings.ArgumentHints; spec 0013). AutoOpen is a macro context, which Install needs.
             LambdaHints.StartIfEnabled();

@@ -111,8 +111,11 @@ internal sealed record NameSelection
     /// </summary>
     public CellRect? DataBelow { get; init; }
 
-    /// <summary>The values of up to three cells above the top-left cell, nearest first (null = empty).</summary>
+    /// <summary>The values of up to six cells above the top-left cell, nearest first (null = empty).</summary>
     public IReadOnlyList<object?> Above { get; init; } = Array.Empty<object?>();
+
+    /// <summary>The first values of a selected column of several cells, top first.</summary>
+    public IReadOnlyList<object?> Inside { get; init; } = Array.Empty<object?>();
 
     /// <summary>The value of the cell left of the top-left cell (null = empty).</summary>
     public object? Left { get; init; }

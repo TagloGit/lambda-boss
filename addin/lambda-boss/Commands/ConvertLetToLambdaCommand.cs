@@ -57,9 +57,8 @@ internal static class ConvertLetToLambdaCommand
             var excelHwnd = new IntPtr(app.Hwnd);
             var stateStep = Labs.IsOn(Labs.State) ? StateStepParser.TryParse(parsed) : null;
             Func<string, string?> refersToOf = name => existingNames.TryGetValue(name, out string? refersTo) ? refersTo : null;
-            var edited = UI.Theming.Theme.Options.On && stateStep == null
-                ? LambdaEdits.For((string)activeCell!.Address[External: true], parsed, refersToOf)
-                : null;
+            var cell = UI.Theming.Theme.Options.On && stateStep == null ? (string)activeCell!.Address[External: true] : null;
+            var edited = cell == null ? null : LambdaEdits.For(cell, parsed, refersToOf);
             dynamic? sheet = stateStep == null ? null : activeCell!.Worksheet;
 
             ShowLambdaPopupCommand.InvokeOnWindowThread(dispatcher =>
@@ -93,6 +92,7 @@ internal static class ConvertLetToLambdaCommand
                     LambdaLoader.InjectLambda(result.LambdaName, generatedFormula);
                     Logger.Info($"ConvertLetToLambda: Created '{result.LambdaName}'");
                     if (foldWrite != null) WriteFold(sheet, foldWrite);
+                    if (cell != null) KeepSaved(cell, parsed, result, edited);
                 }
                 catch (Exception ex)
                 {
@@ -105,6 +105,19 @@ internal static class ConvertLetToLambdaCommand
         {
             Logger.Error("ConvertLetToLambda", ex);
             ShowError($"Unexpected error: {ex.Message}");
+        }
+    }
+
+    private static void KeepSaved(string cell, ParsedLet let, LambdaGenerationRequest saved, EditedLambda? before)
+    {
+        try
+        {
+            LambdaEdits.Saved(cell, saved.LambdaName, let, saved, before);
+        }
+        catch (Exception ex)
+        {
+            // The LAMBDA is saved. The next LET to LAMBDA here only won't know it.
+            Logger.Error("ConvertLetToLambda/KeepSaved", ex);
         }
     }
 

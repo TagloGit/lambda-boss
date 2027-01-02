@@ -38,16 +38,23 @@ internal static class NameSelectionReader
 
         var table = TableOf(topLeft) ?? (bottomRight is null ? null : TableOf(bottomRight));
         var above = new List<object?>();
-        for (var k = 1; k <= 3 && first.Row - k >= 1; k++)
+        for (var k = 1; k <= 6 && first.Row - k >= 1; k++)
         {
             object? value = Cell(ws, first.Row - k, first.Column).Value2;
             above.Add(value);
         }
 
+        var inside = new List<object?>();
+        for (var k = 0; first.Columns == 1 && first.Rows > 1 && k < Math.Min(4, first.Rows); k++)
+        {
+            object? value = Cell(ws, first.Row + k, first.Column).Value2;
+            inside.Add(value);
+        }
+
         object? left = null;
         if (first.Column > 1)
             left = Cell(ws, first.Row, first.Column - 1).Value2;
-        return selection with { Table = table, Above = above, Left = left };
+        return selection with { Table = table, Above = above, Inside = inside, Left = left };
     }
 
     private static Excel.Range Cell(Excel.Worksheet ws, int row, int column) => (Excel.Range)ws.Cells[row, column];
