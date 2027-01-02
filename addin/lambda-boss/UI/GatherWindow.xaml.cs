@@ -338,6 +338,8 @@ public partial class GatherWindow
         var classic = layout == LookLayout.Classic;
         EditLabel.Text = classic ? "Bindings" : "Names";
         SinkLabel.Text = classic ? "Sink" : "Writes to";
+        if (!classic)
+            LambdaNameBox.ToolTip = "Leave empty to write the LET. A name makes a LAMBDA and writes a call to it.";
         OrphansNote.Text = classic
             ? "Orphaned (re-include or promote a row above to bring them back)"
             : "Not used any more: tick or switch back the row above that left them out";
@@ -805,8 +807,8 @@ public partial class GatherWindow
 
             row.ShowInFormula(
                 lead.Length == 0 ? null : new CodeLine(lead, names),
-                new CodeLine(argument ? "," : ", " + Written(row.RhsLine) + ",", names, marked),
-                argument);
+                new CodeLine(argument ? "" : Written(row.RhsLine) + ",", names, marked),
+                argument, lambda != null && !argument && inLet);
             lead = "";
         }
 
@@ -816,6 +818,8 @@ public partial class GatherWindow
                    + (lambda == null ? ")" : (inLet || slices ? "    )\n" : "") + ")");
         if (lambda != null)
             tail += $"\n\nWritten to {SavedTarget.A1Address}: {lambda.Call}";
+        else if (_gatherNext)
+            tail += "\n\n\n\n\n"; // Typing a name adds these lines; the window keeps its size.
         CodeLine.SetOf(FormulaTail, new CodeLine((lead.Length == 0 ? "" : lead + "\n") + tail, names, marked));
     }
 
@@ -1566,10 +1570,12 @@ public class GatherRowVm : INotifyPropertyChanged
 
     public CodeLine? Lead { get; private set; }
     public CodeLine? Code { get; private set; }
-    public Thickness NameIndent => new(IsSlice ? 44 : 24, 0, 0, 0);
+    public Thickness NameIndent { get; private set; }
 
-    internal void ShowInFormula(CodeLine? lead, CodeLine code, bool isArgument)
+    internal void ShowInFormula(CodeLine? lead, CodeLine code, bool isArgument, bool isInner)
     {
+        NameIndent = new Thickness((isInner ? 48 : 24) + (IsSlice ? 20 : 0), 0, 0, 0);
+        OnPropertyChanged(nameof(NameIndent));
         _isArgument = isArgument;
         Lead = lead;
         Code = code;

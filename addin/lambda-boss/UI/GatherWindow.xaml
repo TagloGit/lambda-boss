@@ -24,7 +24,8 @@
                               Visibility="{Binding IncludeCheckboxVisibility}"
                               VerticalAlignment="Top" Margin="0,5,0,0" Cursor="Hand"
                               ToolTip="Keep this name in the formula" />
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,4,0,0">
+                    <t:CodeRow>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="12,4,0,0">
                         <TextBlock Text="{Binding CellNote}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Note}"
                                    Foreground="{Binding AddressBrush}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    Margin="0,0,10,0" />
@@ -40,17 +41,21 @@
                                        Visibility="{Binding RoleStaticVisibility}" TextAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                     </StackPanel>
-                    <TextBox DockPanel.Dock="Left" Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="{Binding IsNameReadOnly}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
-                             FontWeight="{DynamicResource Lb.Weight.Name}"
-                             Foreground="{Binding NameBrush}" Background="Transparent" BorderBrush="{Binding NameBorderBrush}"
-                             BorderThickness="0,0,0,1" Padding="3,3,3,2" Margin="{Binding NameIndent}" MinWidth="34" MaxWidth="260"
-                             VerticalAlignment="Top"
-                             GotFocus="NameTextBox_GotFocus" LostFocus="NameTextBox_LostFocus"
-                             PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
+                    <StackPanel Orientation="Horizontal" Margin="{Binding NameIndent}" VerticalAlignment="Top">
+                        <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsReadOnly="{Binding IsNameReadOnly}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
+                                 FontWeight="{DynamicResource Lb.Weight.Name}"
+                                 Foreground="{Binding NameBrush}" Background="Transparent" BorderBrush="{Binding NameBorderBrush}"
+                                 BorderThickness="0,0,0,1" Padding="3,3,0,2" MinWidth="24" MaxWidth="260"
+                                 GotFocus="NameTextBox_GotFocus" LostFocus="NameTextBox_LostFocus"
+                                 PreviewMouseLeftButtonDown="NameTextBox_PreviewMouseLeftButtonDown" />
+                        <TextBlock Text="," FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
+                                   Foreground="{DynamicResource Lb.Syntax.Punctuation}" Margin="0,3,0,0" />
+                    </StackPanel>
                     <TextBlock t:CodeLine.Of="{Binding Code}" FontFamily="{DynamicResource Lb.CodeFont}" FontSize="{DynamicResource Lb.Size.Body}"
-                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="130" VerticalAlignment="Top" Margin="0,3,0,3"
+                               TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="130" VerticalAlignment="Top" Margin="8,3,0,3"
                                ToolTip="{Binding Rhs}" />
+                    </t:CodeRow>
                 </DockPanel>
             </StackPanel>
             <DataTemplate.Triggers>

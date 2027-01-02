@@ -204,6 +204,7 @@ public partial class RefactorToLetWindow
             _calcRows.Add(new RefactorCalcBindingVm(c.Name, c.RewrittenRhs));
 
         var show = calcBindings.Count > 0;
+        CalcBindingsHeader.Text = Theme.Words("Calculation bindings", "Steps");
         CalcBindingsHeader.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CalcBindingsBorder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -456,7 +457,7 @@ public partial class RefactorToLetWindow
         {
             inputCount == 1 ? "1 input" : inputCount + " inputs",
             promotableCount + " promotable",
-            calcCount == 1 ? "1 calculation binding" : calcCount + " calculation bindings"
+            calcCount == 1 ? Theme.Words("1 calculation binding", "1 step") : calcCount + Theme.Words(" calculation bindings", " steps")
         };
         var summary = string.Join(", ", parts);
         if (mergeCount > 0)

@@ -151,7 +151,7 @@ internal sealed class FormulaView
         document.FontSize = _view.FontSize;
         // A rich text box always wraps at its page, so text that shouldn't gets a page as wide as it is.
         if (_box.TextWrapping == TextWrapping.NoWrap)
-            document.PageWidth = Math.Ceiling(WidthOf(text)) + 8;
+            document.PageWidth = Math.Ceiling(WidthOf(text)) + 16;
         _view.Document = document;
         _view.ScrollToVerticalOffset(down);
         _view.ScrollToHorizontalOffset(along);
@@ -245,6 +245,6 @@ internal sealed class FormulaView
         var longest = text.Split('\n').OrderByDescending(l => l.Length).First();
         return new FormattedText(longest, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             new Typeface(Theme.CodeFont, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-            _view.FontSize, Brushes.Black, 1).WidthIncludingTrailingWhitespace;
+            _view.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(_view), 1).WidthIncludingTrailingWhitespace;
     }
 }
