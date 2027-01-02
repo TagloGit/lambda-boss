@@ -524,18 +524,20 @@ internal sealed class FormulaBarOverlay : Window
     ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. A click on
     ///     the sheet until then is the editor's, not Excel's (<see cref="KeyGate.KeepClick" />).
     /// </summary>
-    /// <param name="window">The Excel window the key was typed in.</param>
+    /// <param name="window">The Excel window the key was typed in, or zero.</param>
     public static void Opening(Opening? opening = null, IntPtr window = default)
     {
-        if (window != IntPtr.Zero)
-            Interlocked.Exchange(ref _openedIn, window.ToInt64());
         if (opening is not null)
+        {
+            Interlocked.Exchange(ref _openedIn, window.ToInt64()); // also when it isn't known: never the last edit's
             _beganAt = Environment.TickCount;
+        }
+
         _lastOpening = opening ?? _lastOpening;
         _openingFlag = true;
     }
 
-    /// <summary>Any thread: the Excel window this edit, or the last one, was typed or clicked in.</summary>
+    /// <summary>Any thread: the Excel window this edit, or the last one, was typed or clicked in; zero when not known.</summary>
     public static IntPtr OpenedInAnyThread => new(Interlocked.Read(ref _openedIn));
 
     /// <summary>The overlay has the keyboard, or couldn't open.</summary>
