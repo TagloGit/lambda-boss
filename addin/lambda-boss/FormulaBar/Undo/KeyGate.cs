@@ -55,6 +55,9 @@ internal static class KeyGate
     private static readonly Timer Again = new(_ => ReleaseIfAsked(), null, Timeout.Infinite, Timeout.Infinite);
     private static bool _releaseAsked;
 
+    /// <summary>A click kept with the keys, and how many of <see cref="Held" /> were pressed before it.</summary>
+    private static (int After, Action Click)? _click;
+
     /// <summary>When a release began to wait for Alt or Win to come up; null: none is waiting.</summary>
     private static int? _switchingSince;
 
@@ -117,6 +120,23 @@ internal static class KeyGate
         }
     }
 
+    /// <summary>
+    ///     A click on the sheet while keys are kept takes its turn among them: <paramref name="click" />
+    ///     runs once the keys before it are played back, and the later ones wait for the
+    ///     <see cref="Release" /> it must end with. It is called under the lock: only queue work in it.
+    ///     False when the gate is open. A second click meanwhile is dropped.
+    /// </summary>
+    public static bool KeepClick(Action click)
+    {
+        lock (Gate)
+        {
+            if (_mode == Mode.Open)
+                return false;
+            _click ??= (Held.Count, click);
+            return true;
+        }
+    }
+
     private static void ReleaseIfAsked()
     {
         lock (Gate)
@@ -160,6 +180,7 @@ internal static class KeyGate
         _releaseAsked = false;
         _switchingSince = null;
         _playBackLeft = 0;
+        _click = null;
         HeldAgain.Clear();
         Held.Clear();
         Released.Clear();
@@ -217,7 +238,8 @@ internal static class KeyGate
 
     private static void PlayBackLocked()
     {
-        var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
+        var upTo = _click?.After ?? Held.Count; // up to the click, if there is one
+        var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held.Take(upTo)).ToList());
         keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
         if (keys.Count > 0 && IsSwitching)
         {
@@ -241,9 +263,22 @@ internal static class KeyGate
         _switchingSince = null;
         Released.Clear();
         HeldAgain.Clear();
-        Held.Clear();
+        Held.RemoveRange(0, upTo);
         _releaseAsked = false;
         _playBackLeft = 0;
+        if (_click is { } kept)
+        {
+            _click = (0, kept.Click);
+            if (keys.Count == 0)
+            {
+                _click = null;
+                _mode = Mode.Holding;
+                _since = Environment.TickCount;
+                kept.Click();
+                return;
+            }
+        }
+
         if (keys.Count == 0)
         {
             _mode = Mode.Open;
@@ -271,6 +306,8 @@ internal static class KeyGate
         {
             _mode = Mode.Open; // Windows refused (a locked desktop): don't wait for them
             _playBackLeft = 0;
+            _click = null;
+            Held.Clear();
         }
         else if (keys.Any(k => !k.Up && !CommitKeys.IsModifier(k.Vk)))
             Logger.Info($"FormulaBar: {keys.Count(k => !k.Up)} key(s) typed meanwhile played back");

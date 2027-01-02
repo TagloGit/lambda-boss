@@ -322,7 +322,7 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>
     ///     Excel's thread: F2 or <c>=</c> was taken and <see cref="BeginEdit" /> is on its way. A click on
-    ///     the sheet until then already points (<c>KeyGate</c> keeps only the keys).
+    ///     the sheet until then is the editor's, not Excel's (<c>KeyGate.KeepClick</c>).
     /// </summary>
     public static void Opening() => _openingFlag = true;
 

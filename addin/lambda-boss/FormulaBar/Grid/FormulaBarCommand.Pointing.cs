@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Threading;
 
 using ExcelDna.Integration;
 
@@ -363,16 +364,9 @@ internal static partial class FormulaBarCommand
             }
 
             EndDrag();
-            if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
-                return false;
-            FreshPointing();
-            if (NearBottom(y, grid) && SheetTabs.NameAt(x, y) is { } tab)
-            {
-                OnTabClicked(tab, grid);
-                return true;
-            }
-
-            return PressOnSheet(x, y, grid, source);
+            if (KeyGate.KeepClick(() => ClickLater(x, y, grid)))
+                return true; // the editor is still opening: after the keys typed before it
+            return OnPress(x, y, grid);
         }
         catch (Exception ex)
         {
@@ -381,6 +375,40 @@ internal static partial class FormulaBarCommand
             return false;
         }
     }
+
+    private static bool OnPress(int x, int y, IntPtr grid)
+    {
+        if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
+            return false;
+        FreshPointing();
+        if (NearBottom(y, grid) && SheetTabs.NameAt(x, y) is { } tab)
+        {
+            OnTabClicked(tab, grid);
+            return true;
+        }
+
+        return PressOnSheet(x, y, grid, source);
+    }
+
+    /// <summary>The keys before this click are in the editor's queue: let it work through them, then click.</summary>
+    private static void ClickLater(int x, int y, IntPtr grid) =>
+        _dispatcher?.BeginInvoke(DispatcherPriority.Background, new Action(() => ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            try
+            {
+                if (ExcelGate.Allows("a click") && OnPress(x, y, grid))
+                    OnPointer(PointerPhase.Up, x, y, grid);
+            }
+            finally
+            {
+                // A click that enters the formula is a commit, which lets the keys go itself.
+                Post(_ =>
+                {
+                    if (!FormulaBarOverlay.CommittingAnyThread)
+                        KeyGate.Release();
+                });
+            }
+        })));
 
     /// <summary>The tab strip is the grid window's last rows of pixels: only there is a tab asked for.</summary>
     private static bool NearBottom(int y, IntPtr grid) =>
