@@ -136,6 +136,7 @@ internal static partial class FormulaBarCommand
                             return;
                         var overlay = new FormulaBarOverlay();
                         overlay.CommitRequested += OnCommitRequested;
+                        overlay.CloseRequested += OnCloseRequested;
                         overlay.CancelRequested += OnCancelRequested;
                         overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
@@ -219,6 +220,7 @@ internal static partial class FormulaBarCommand
         FormulaBarKeyHook.Uninstall();
         FormulaBarMouseHook.Uninstall();
         ExcelEditCommit.Abandon();
+        SaveHold.Forget();
         KeyGate.Uninstall();
         ClipboardKeeper.Shutdown();
         if (_app != null)
@@ -468,6 +470,8 @@ internal static partial class FormulaBarCommand
             return;
         }
 
+        if (FormulaBarOverlay.EditSourceAnyThread?.Workbook is { } book && book == wb.Name)
+            SaveHold.NoteClosing(FormulaBarOverlay.TypedAtAnyThread);
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
     }
@@ -516,6 +520,12 @@ internal static partial class FormulaBarCommand
 
     private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
     {
+        if (!cancel && HoldsSave(wb))
+        {
+            cancel = true;
+            return;
+        }
+
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
     }
@@ -905,7 +915,12 @@ internal static partial class FormulaBarCommand
         ExcelAsyncUtil.QueueAsMacro(() => WriteCell(request, again));
 
     /// <summary>A commit, from the request on. Macro context.</summary>
-    internal static void WriteCell(CommitRequest request, bool again = false) => EndCommit(() => Commit(request, again));
+    internal static void WriteCell(CommitRequest request, bool again = false)
+    {
+        if (request.Finish == FinishKey.Save)
+            SaveHold.Ask(request.Source.Workbook);
+        EndCommit(() => Commit(request, again));
+    }
 
     /// <summary>
     ///     How a step of a commit came out. From the finishing key on the keyboard is held, and only
@@ -951,16 +966,22 @@ internal static partial class FormulaBarCommand
                     FormulaBarOverlay.NoteIsIn();
                     AfterCommit(written.Window, written.Request);
                     written.Last?.Invoke();
+                    var (toSave, wasHeld) = SaveHold.End(isIn: true);
                     if (CloseHold.End())
-                        Post(o => o.Tell("The formula is in. The workbook stayed open for it: close it again."));
+                        Post(o => o.Tell($"The formula is in. The workbook stayed open for it: {(wasHeld ? "save it and " : "")}close it again."));
+                    else if (wasHeld)
+                        TellToSave("The formula is in now.", written.Request.Source.Workbook);
+                    if (toSave is not null)
+                        ExcelAsyncUtil.QueueAsMacro(() => Save(toSave)); // after the move to the next cell, which can be queued too
                     how = "written, and the next cell shown,";
                     break;
                 case CommitEnd.Refused refused:
                     CloseHold.End();
-                    Refuse(refused.Message);
+                    Refuse(refused.Message, isNotSaved: SaveHold.End(isIn: false) is not (null, false));
                     how = "refused";
                     break;
                 case CommitEnd.ExcelCloses:
+                    SaveHold.Forget();
                     KeyGate.Drop("Excel is closing");
                     how = "given up";
                     break;
@@ -1230,6 +1251,8 @@ internal static partial class FormulaBarCommand
         {
             if (request.Finish == FinishKey.Pointed)
                 MoveAfterPointedCommit(request.Source);
+            else if (request.Finish is FinishKey.Stay or FinishKey.Save)
+                BackToWrittenCell(request.Source);
             ReadActiveCell(); // always, and last: the next key typed edits the cell this finds
         }
 
@@ -1251,7 +1274,7 @@ internal static partial class FormulaBarCommand
     ///     for the next cell: given up, but only once both threads have taken theirs, or a late key would
     ///     end in the refused formula. For <see cref="EndCommit" /> only.
     /// </summary>
-    private static void Refuse(string message)
+    private static void Refuse(string message, bool isNotSaved)
     {
         WhenOverlayHasTakenItsKeys(_ =>
         {
@@ -1262,7 +1285,7 @@ internal static partial class FormulaBarCommand
             {
                 try
                 {
-                    o.CommitFailed(message);
+                    o.CommitFailed(message, isNotSaved);
                 }
                 finally
                 {
@@ -1437,7 +1460,7 @@ internal static partial class FormulaBarCommand
     /// </summary>
     private static void MoveAfterEnter(dynamic cell, FinishKey finish)
     {
-        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter or FinishKey.Pointed)
+        if (finish is FinishKey.None or FinishKey.CtrlEnter or FinishKey.CtrlShiftEnter or FinishKey.Pointed or FinishKey.Stay or FinishKey.Save)
             return;
         var fetched = new List<object?>(); // every COM object fetched here, released at the end
         T Keep<T>(T o)
@@ -1596,6 +1619,7 @@ internal static partial class FormulaBarCommand
             _editSelection = null;
             _wrongCell = null;
             CloseHold.NoteNewEdit();
+            SaveHold.NoteNewEdit(FormulaBarOverlay.BeganAtAnyThread);
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
                 // Excel can name a cell of the other workbook for a moment after the user has changed to this one.
