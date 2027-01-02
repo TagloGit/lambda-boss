@@ -21,18 +21,26 @@ internal static class DateSources
 {
     private const int MaxDepth = 30;
 
-    // Functions that hand their argument's values on, and which argument.
+    // Functions that return part of one range, and which argument that is. Not those that can answer
+    // with something else (IF, IFERROR, VSTACK) or work something out (MAX).
     private static readonly Dictionary<string, int> PassThrough = new(StringComparer.OrdinalIgnoreCase)
     {
         ["FILTER"] = 0, ["SORT"] = 0, ["SORTBY"] = 0, ["UNIQUE"] = 0, ["TAKE"] = 0, ["DROP"] = 0, ["INDEX"] = 0,
-        ["TOCOL"] = 0, ["TOROW"] = 0, ["TRANSPOSE"] = 0, ["CHOOSEROWS"] = 0, ["CHOOSECOLS"] = 0, ["MAX"] = 0,
-        ["MIN"] = 0, ["LARGE"] = 0, ["SMALL"] = 0, ["XLOOKUP"] = 2, ["IF"] = 1, ["IFERROR"] = 0, ["VSTACK"] = 0
+        ["TOCOL"] = 0, ["TOROW"] = 0, ["TRANSPOSE"] = 0, ["CHOOSEROWS"] = 0, ["CHOOSECOLS"] = 0, ["XLOOKUP"] = 2
     };
 
-    // These keep each column where it was.
-    private static readonly HashSet<string> KeepsColumns = new(StringComparer.OrdinalIgnoreCase)
+    // The argument that is given back when nothing is found: with it, a value may not be the range's.
+    private static readonly Dictionary<string, int> Fallback = new(StringComparer.OrdinalIgnoreCase)
     {
-        "FILTER", "SORT", "SORTBY", "UNIQUE", "CHOOSEROWS", "IFERROR", "XLOOKUP"
+        ["FILTER"] = 2, ["XLOOKUP"] = 3
+    };
+
+    /// <summary>The result's columns are the range's, in order. SORTBY can sort columns; SORT only when told to.</summary>
+    private static bool KeepsColumns(FunctionCallNode call) => call.Name.ToUpperInvariant() switch
+    {
+        "FILTER" or "UNIQUE" or "CHOOSEROWS" or "XLOOKUP" => true,
+        "SORT" => call.Arguments.Count < 4,
+        _ => false
     };
 
     private static readonly Regex Reference = new(
@@ -83,8 +91,11 @@ internal static class DateSources
                 return At(call.Arguments[call.Arguments.Count - 1], inner, byColumn, depth + 1);
             }
             case FunctionCallNode call when PassThrough.TryGetValue(call.Name, out var argument)
-                                            && argument < call.Arguments.Count:
-                return At(call.Arguments[argument], names, byColumn && KeepsColumns.Contains(call.Name), depth + 1);
+                                            && argument < call.Arguments.Count
+                                            && !(Fallback.TryGetValue(call.Name, out var other)
+                                                 && other < call.Arguments.Count
+                                                 && call.Arguments[other] is not EmptyArgNode):
+                return At(call.Arguments[argument], names, byColumn && KeepsColumns(call), depth + 1);
             default:
                 return null;
         }
@@ -110,7 +121,7 @@ internal static class DateSources
     /// </summary>
     public static IReadOnlyList<DateKind>? Match(IReadOnlyList<DateKind> source, bool byColumn, int resultColumns)
     {
-        if (source.All(k => k == DateKind.None))
+        if (source.Count == 0 || source.All(k => k == DateKind.None))
             return null;
         if (source.Distinct().Count() == 1)
             return new[] { source[0] };

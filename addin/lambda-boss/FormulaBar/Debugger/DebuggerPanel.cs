@@ -43,6 +43,7 @@ internal sealed class DebuggerPanel : Border
     private readonly DispatcherTimer _caretTimer;
     private readonly StackPanel _banner = new() { Visibility = Visibility.Collapsed, Background = FormulaBarTheme.CurrentLine };
     private string? _bannerText;
+    private bool _bannerAsks;
     private string? _asking;
 
     // Steps
@@ -154,6 +155,9 @@ internal sealed class DebuggerPanel : Border
     /// <summary>The panel waits for the user to agree to lose Excel's undo list (F9, or its link).</summary>
     public bool IsAsking => IsOpen && (_asking is not null || _owner.NeedsConfirm is not null);
 
+    /// <summary>The banner with that question is on screen, so F9 answers it.</summary>
+    public bool ShowsQuestion => IsAsking && _bannerAsks;
+
     /// <summary>Forgets what was evaluated, so the next refresh does it again.</summary>
     public void Forget()
     {
@@ -182,6 +186,7 @@ internal sealed class DebuggerPanel : Border
             : IsAsking ? ("Stepping writes to a hidden sheet, which clears Excel's undo list. ", "Go ahead (F9)")
             : _owner.Gate.IsSlow && !_owner.IsSettled ? ("Not read again: the last evaluation was slow. ", "Read now")
             : ("", "");
+        _bannerAsks = _owner.IsLive && IsAsking;
         if (text + link == _bannerText)
             return;
         _bannerText = text + link;
@@ -389,7 +394,7 @@ internal sealed class DebuggerPanel : Border
         SetText(_stepsStatus, "evaluating…");
         try
         {
-            var table = await _owner.Stepper.StepsAsync(fold, ctx);
+            var table = await _owner.Stepper(() => generation == _stepsGeneration).StepsAsync(fold, ctx);
             if (generation != _stepsGeneration)
                 return; // stale: another fold, steps or text since
             if (Asks(table.Result))
@@ -500,7 +505,7 @@ internal sealed class DebuggerPanel : Border
         var startedAt = StepsKeyOf(fold);
         try
         {
-            var found = await _owner.Stepper.FirstStepResultAsync(fold, condition, ctx);
+            var found = await _owner.Stepper().FirstStepResultAsync(fold, condition, ctx);
             var k = FoldStepper.AsInt(found);
             if (Asks(found))
             {
@@ -702,7 +707,7 @@ internal sealed class DebuggerPanel : Border
         {
             if (!current() || !_owner.IsLive)
                 return null;
-            var one = await _owner.Stepper.WatchAsync(new[] { expression }, ctx, scope);
+            var one = await _owner.Stepper(current).WatchAsync(new[] { expression }, ctx, scope);
             if (Asks(one[0]))
                 return null;
             results.Add(one[0]);
@@ -755,14 +760,20 @@ internal sealed class DebuggerPanel : Border
         _originStatus.Text = "searching…";
         try
         {
-            var report = await ErrorOriginFinder.FindAsync(text, (s, e) =>
-                    _owner.Gate.SpanAsync(text, s, e, source, EvalAsk.Automatic),
+            EvalResult? asks = null; // a part not read: without it the origin may be wrong
+            var report = await ErrorOriginFinder.FindAsync(text, async (s, e) =>
+                {
+                    var part = await _owner.Gate.SpanAsync(text, s, e, source, EvalAsk.Automatic, () => !search.IsCancellationRequested);
+                    if (part.NeedsConfirm)
+                        asks = part;
+                    return part;
+                },
                 cancel: search.Token);
             if (_originSearch != search)
                 return;
             _originSearch = null;
             search.Dispose();
-            if (report.Refusal is not null && report.Refusal == FormulaEvaluator.AskSentence && Asks(EvalResult.Confirm(report.Refusal, null)))
+            if (asks is not null && Asks(asks))
                 _originStatus.Text = "Go ahead above, then search again.";
             else if (report.Refusal is not null)
                 _originStatus.Text = report.Refusal;
@@ -817,12 +828,14 @@ internal sealed class DebuggerPanel : Border
         _foldErrorStatus.Text = FoldName(fold) + ": looking for the first error step…";
         try
         {
-            var found = await _owner.Stepper.FirstStepResultAsync(fold, StepCondition.Error, ctx);
+            var found = await _owner.Stepper(() => generation == _foldErrorGeneration).FirstStepResultAsync(fold, StepCondition.Error, ctx);
             if (generation != _foldErrorGeneration || Asks(found))
                 return;
             var k = FoldStepper.AsInt(found);
             _foldErrorStep = k;
-            _foldErrorStatus.Text = k is null
+            _foldErrorStatus.Text = found.Refusal is { } why ? FoldName(fold) + ": " + why
+                : k is null && found.IsError && found.ErrorText != "#N/A" ? FoldName(fold) + ": the steps couldn't be read: " + found.ErrorText
+                : k is null
                 ? FoldName(fold) + ": no step's result is an error."
                 : $"{FoldName(fold)}: the first error is at step {k.Value.ToString(CultureInfo.InvariantCulture)}.";
             _foldErrorJump.Visibility = k is null || !_owner.State.IsSteppable(fold) ? Visibility.Collapsed : Visibility.Visible;

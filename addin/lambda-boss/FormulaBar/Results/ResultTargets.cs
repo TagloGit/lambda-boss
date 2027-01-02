@@ -154,6 +154,14 @@ internal static class ResultTargets
         return Parses(cut) ? cut : null;
     }
 
+    /// <summary>Why <paramref name="target" /> can't be replaced by its value in <paramref name="text" />, or null.</summary>
+    public static string? ReplaceRefusal(string text, EvalTarget target) =>
+        target.Formula != text
+            ? "Finish the formula first: a part of it can't be replaced while it doesn't read as a whole."
+            : Folds.FoldFinder.Find(text).Any(f => f.Body.Contains(new Folds.TextSpan(target.Start, target.End)))
+                ? "This is in a LAMBDA that runs once per step, so one value can't replace it."
+                : null;
+
     private static string Closed(string text) =>
         text + new string(')', BracketMatcher.Pairs(text).Count(p => p.Value < 0 && text[p.Key] == '('));
 

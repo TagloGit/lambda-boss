@@ -63,6 +63,7 @@ internal sealed class FormulaBarResults
 
     private Shown? _current;
     private int _generation;
+    private int _pinRun; // newest wins
     private bool _saidPaused;
     private int _askedGeneration = -1; // the one F9 or a click is waiting for
     private EvalTarget? _autoTarget;
@@ -72,7 +73,7 @@ internal sealed class FormulaBarResults
     // F9's ladder, and the evaluation waiting for a second F9, each for one state of the editor.
     private TargetLadder? _ladder;
     private EditorAt? _ladderAt;
-    private (EditorAt At, EvalTarget Target, bool Replace)? _confirm;
+    private (EditorAt At, EvalTarget Target, bool Replace, bool Stepped)? _confirm;
 
     public FormulaBarResults(FormulaBarOverlay overlay)
     {
@@ -171,6 +172,7 @@ internal sealed class FormulaBarResults
         _pinTimer.Stop();
         CancelErrorSearch();
         _generation++;
+        _pinRun++;
         StepFor = null;
         CloseWindow();
     }
@@ -200,15 +202,25 @@ internal sealed class FormulaBarResults
 
     /// <summary>
     ///     A fold's step changed: reads again the value shown when it is inside <paramref name="body" />,
-    ///     else shows the body's own value when <paramref name="showBody" />.
+    ///     else shows the body's own value when <paramref name="showBody" />. The user stepped, so it
+    ///     always shows something: the value, or why not.
     /// </summary>
     public void StepChanged(string formula, TextSpan body, bool showBody)
     {
         if (_current is { Target: { } t } && t.Formula == formula && body.Contains(new TextSpan(t.Start, t.End)))
-            Evaluate(t, EvalAsk.Automatic);
+            Evaluate(t, EvalAsk.Automatic, stepped: true);
         else if (showBody)
-            Evaluate(new EvalTarget(formula, body.Start, body.End), EvalAsk.Automatic);
+            Evaluate(new EvalTarget(formula, body.Start, body.End), EvalAsk.Automatic, stepped: true);
     }
+
+    /// <summary>
+    ///     The same step key again, on a step whose value asked about the undo list: go ahead with it.
+    ///     False when no step is asking.
+    /// </summary>
+    public bool ConfirmStep() => _confirm is { Stepped: true } && Confirmed(Now(), replace: false);
+
+    /// <summary>The user said yes to the debugger's question: the value waiting for the same yes comes too.</summary>
+    public void ConfirmShown() => Confirmed(Now(), replace: false);
 
     // ------------------------------------------------------------ gestures
 
@@ -367,24 +379,24 @@ internal sealed class FormulaBarResults
             return false;
         }
 
-        _current?.Card.MarkOld(PausedText());
+        _current?.Card.MarkOld(PausedText(Gate.LastMs));
         if (_current is not null)
-            _line.Text = PausedText();
+            _line.Text = PausedText(Gate.LastMs);
         else if (!_saidPaused)
             _overlay.SetStatus($"The last value took {(Gate.LastMs / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s, so none show by themselves for now. F9 shows one.");
         _saidPaused = true;
         return true;
     }
 
-    private string PausedText() =>
-        $"not read again: the last took {(Gate.LastMs / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s. F9 shows it.";
+    private static string PausedText(double ms) =>
+        $"not read again: it took {(ms / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s. F9 shows it.";
 
     // ------------------------------------------------------------ evaluating
 
     private sealed record Outcome(EvalResult Result, IReadOnlyList<DateKind>? Dates, string? Step);
 
     /// <summary>Evaluates a target, at the folds' steps when it is in a stepped body.</summary>
-    private async Task<Outcome> EvaluateAsync(EvalTarget target, SourceCell source, EvalAsk ask)
+    private async Task<Outcome> EvaluateAsync(EvalTarget target, SourceCell source, EvalAsk ask, Func<bool> wanted)
     {
         var at = StepFor is { } stepFor ? await stepFor(target, ask) : null;
         if (at?.Refused is { } refused)
@@ -394,13 +406,13 @@ internal sealed class FormulaBarResults
         if (target.IsText)
         {
             var context = at?.Context ?? new FoldContext(target.Formula, source.Sheet, Array.Empty<FoldStep>(), source.Address, source.Workbook);
-            var read = await Gate.Stepper(ask).WatchAsync(new[] { target.Expression }, context, ScopeAround(target));
+            var read = await Gate.Stepper(ask, wanted).WatchAsync(new[] { target.Expression }, context, ScopeAround(target));
             result = read[0] with { NodeStart = target.Start, NodeEnd = target.End };
         }
         else if (at?.Context is { } context)
-            result = await Gate.Stepper(ask).EvaluateAtStepAsync(target.Formula, target.Start, target.End, context);
+            result = await Gate.Stepper(ask, wanted).EvaluateAtStepAsync(target.Formula, target.Start, target.End, context);
         else
-            result = await Gate.SpanAsync(target.Formula, target.Start, target.End, source, ask);
+            result = await Gate.SpanAsync(target.Formula, target.Start, target.End, source, ask, wanted);
         return new Outcome(result, await DateReader.ReadAsync(result, source.Workbook), at?.Label);
     }
 
@@ -418,23 +430,25 @@ internal sealed class FormulaBarResults
 
     /// <summary>
     ///     Evaluates <paramref name="target" /> and shows it. One nobody asked for that gives nothing to
-    ///     show is dropped.
+    ///     show is dropped, unless it follows a step the user took (<paramref name="stepped" />).
     /// </summary>
-    private async void Evaluate(EvalTarget target, EvalAsk ask)
+    private async void Evaluate(EvalTarget target, EvalAsk ask, bool stepped = false)
     {
         if (_overlay.Source is not { } source)
             return;
+        var at = Now();
         var generation = ++_generation;
         if (ask >= EvalAsk.Asked)
             _askedGeneration = generation;
         try
         {
-            var (result, dates, step) = await EvaluateAsync(target, source, ask);
+            var (result, dates, step) = await EvaluateAsync(target, source, ask,
+                () => generation == _generation && (stepped || ask >= EvalAsk.Asked || !Gate.IsSlow));
             if (_askedGeneration == generation)
                 _askedGeneration = -1;
             if (generation != _generation || _overlay.Source != source)
-                return; // a newer evaluation, or another cell
-            var auto = ask is EvalAsk.Free or EvalAsk.Automatic;
+                return; // a newer evaluation, an edit, or another cell
+            var auto = ask < EvalAsk.Asked && !stepped;
             if (auto && (result.IsRefused || !SameText(target)))
             {
                 if (_current is { Auto: true } && ask == EvalAsk.Free)
@@ -448,7 +462,8 @@ internal sealed class FormulaBarResults
             var expression = end > start ? found.Expression : "";
             if (result.NeedsConfirm)
             {
-                _confirm = (Now(), end > start ? found : target with { Start = 0, End = target.Formula.Length }, false);
+                // For the state it was asked in: with the caret elsewhere by now, F9 means another part.
+                _confirm = (at, end > start ? found : target with { Start = 0, End = target.Formula.Length }, false, stepped);
             }
 
             Show(found, expression, result, dates, step, auto);
@@ -499,25 +514,30 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var at = Now();
+        if (ResultTargets.ReplaceRefusal(at.Text, target) is { } refusal)
+        {
+            Refuse(refusal);
+            return;
+        }
+
         var generation = _askedGeneration = ++_generation;
         try
         {
-            var (result, _, _) = await EvaluateAsync(target, source, ask);
+            var (result, _, _) = await EvaluateAsync(target, source, ask, () => true);
             if (_askedGeneration == generation)
                 _askedGeneration = -1;
             if (generation != _generation || Now() != at || !_overlay.IsEditing)
                 return; // typed on meanwhile: the value no longer belongs there
             if (result.NeedsConfirm)
             {
-                _confirm = (at, target, true);
+                _confirm = (at, target, true, false);
                 Show(null, target.Expression, result, null, null, auto: false);
                 return;
             }
 
             var literal = ValueText.Literal(result, out var why);
             var start = !target.IsText && result.NodeStart >= 0 ? result.NodeStart : target.Start;
-            // The whole formula with brackets still open: they go with it.
-            var end = Math.Min(!target.IsText && result.NodeEnd >= 0 ? result.NodeEnd : target.End, at.Text.Length);
+            var end = !target.IsText && result.NodeEnd >= 0 ? result.NodeEnd : target.End;
             if (literal is not null && at.Text.Length - (end - start) + literal.Length > ValueText.MaxFormula)
                 (literal, why) = (null, "With that value the formula would be longer than Excel allows.");
             if (literal is null)
@@ -634,7 +654,9 @@ internal sealed class FormulaBarResults
         public string Expression { get; }
         public int Start { get; set; }
         public int TextLength { get; set; }
-        public int Generation { get; set; }
+
+        /// <summary>How long its last evaluation took, in ms: a slow one isn't read again by itself.</summary>
+        public double Ms { get; set; }
     }
 
     private void PinCard(ResultCard card)
@@ -648,6 +670,7 @@ internal sealed class FormulaBarResults
             _highlighter.ClearEvaluated();
         }
 
+        pin.Ms = card.Shown?.ElapsedMs ?? 0;
         card.MarkPinned();
         if (!_pins.TryGetValue(source, out var list))
             _pins[source] = list = new List<Pin>();
@@ -683,13 +706,18 @@ internal sealed class FormulaBarResults
         if (_overlay.Source is not { } source)
             return;
         var text = _overlay.Text;
-        // Mid-typing the formula doesn't parse: the pins keep their last values until it does.
+        var run = ++_pinRun;
+        // Mid-typing the formula doesn't parse: the pins keep their last values, greyed, until it does.
         if (!ResultTargets.Parses(text))
+        {
+            foreach (var pin in CurrentPins().Where(p => p.Card.Shown is not null))
+                pin.Card.MarkOld("before the last edit");
             return;
+        }
+
         foreach (var pin in CurrentPins())
         {
             var at = PinLocator.Relocate(text, pin.Expression, pin.Start, pin.TextLength);
-            var generation = ++pin.Generation;
             if (at < 0)
             {
                 pin.Card.ShowStale(GoneMessage);
@@ -698,23 +726,27 @@ internal sealed class FormulaBarResults
 
             pin.Start = at;
             pin.TextLength = text.Length;
-            if (Gate.IsSlow)
-                pin.Card.MarkOld(PausedText());
+            if (Gate.IsSlow || pin.Ms > EvalGate.SlowMs)
+                pin.Card.MarkOld(PausedText(Math.Max(pin.Ms, Gate.LastMs)));
             else
-                Refresh(pin, new EvalTarget(text, at, at + pin.Expression.Length), source, generation);
+                Refresh(pin, new EvalTarget(text, at, at + pin.Expression.Length), source, run);
         }
 
         Relayout();
     }
 
-    private async void Refresh(Pin pin, EvalTarget target, SourceCell source, int generation)
+    private async void Refresh(Pin pin, EvalTarget target, SourceCell source, int run)
     {
         try
         {
-            var (result, dates, step) = await EvaluateAsync(target, source, EvalAsk.Automatic);
-            if (generation != pin.Generation || _overlay.Source != source)
+            var (result, dates, step) = await EvaluateAsync(target, source, EvalAsk.Automatic,
+                () => run == _pinRun && !Gate.IsSlow);
+            if (run != _pinRun || _overlay.Source != source)
                 return;
-            if (result.Refusal is { } why && pin.Card.Shown is not null
+            pin.Ms = EvalGate.TimeOf(result) ?? pin.Ms;
+            if (ReferenceEquals(result.Refusal, EvalGate.Superseded.Refusal))
+                pin.Card.MarkOld(PausedText(Gate.LastMs)); // one before it was slow
+            else if (result.Refusal is { } why && pin.Card.Shown is not null
                 && (result.NeedsConfirm || why == FormulaEvaluator.NeverSentence))
                 pin.Card.MarkOld("not read again: it would clear undo");
             else
@@ -750,7 +782,14 @@ internal sealed class FormulaBarResults
         var generation = ++_generation;
         ShowLines("Errors", "searching…", Array.Empty<(string, bool)>());
 
-        var task = ErrorOriginFinder.FindAsync(text, (s, e) => Gate.SpanAsync(text, s, e, source, EvalAsk.Asked), cancel: search.Token);
+        // A part that would clear the undo list stops the answer: without it the origin may be wrong.
+        var asks = false;
+        var task = ErrorOriginFinder.FindAsync(text, async (s, e) =>
+        {
+            var part = await Gate.SpanAsync(text, s, e, source, EvalAsk.Asked);
+            asks |= part.NeedsConfirm;
+            return part;
+        }, cancel: search.Token);
         OnUi(task, report =>
         {
             if (_errorSearch == search)
@@ -762,12 +801,14 @@ internal sealed class FormulaBarResults
             if (generation != _generation || _overlay.Source != source)
                 return;
             var lines = new List<(string, bool)>();
-            if (report.Refusal is not null)
+            if (asks)
             {
-                if (report.Refusal == FormulaEvaluator.AskSentence)
-                    _errorAskedFor = text;
-                lines.Add((report.Refusal, true));
+                _errorAskedFor = text;
+                report = report with { Error = null, Origins = Array.Empty<ErrorOrigin>() };
+                lines.Add((FormulaEvaluator.AskSentence, true));
             }
+            else if (report.Refusal is not null)
+                lines.Add((report.Refusal, true));
             else if (report.Error is null)
                 lines.Add(("The formula's result isn't an error.", true));
             else
@@ -854,17 +895,28 @@ internal sealed class FormulaBarResults
             _caretTimer.Stop();
             if (AutoMode == "caret")
                 _caretTimer.Start();
+            // What is shown, or on its way, is about the text before.
+            _generation++;
+            CancelErrorSearch();
             if (_place == "side")
             {
-                // The list stays, but it is about the text before.
+                // The list stays, greyed.
+                RetireCurrent();
+                _ladder = null;
+                _confirm = null;
+                SetErrorBar(null);
                 foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned))
                     card.MarkOld("before the last edit");
                 _highlighter.ClearEvaluated();
+                if (_cards.Children.Count > 0)
+                    Relayout();
             }
-            else if (_current is { Auto: false } || _place == "near")
-            {
-                _generation++; // one on its way is about the old text
+            else if (_current is not null)
                 ClearUnpinned();
+            else
+            {
+                _ladder = null;
+                _confirm = null;
             }
         }
 
@@ -885,6 +937,7 @@ internal sealed class FormulaBarResults
         Gate.Forget();
         CancelErrorSearch();
         _generation++;
+        _pinRun++;
         ClearUnpinned();
         ShowPins();
     }

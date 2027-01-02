@@ -54,6 +54,11 @@ internal sealed class FormulaBarDebugger
     private bool _recountAsked;
     private SourceCell? _askedSource;
     private SourceCell? _panelSource;
+
+    // The step key last pressed, and the one answered with the undo question about counting: only the
+    // same key again, in the same text, is the yes.
+    private (string Text, SourceCell? Source, StepMove Move)? _lastStep;
+    private (string Text, SourceCell? Source, StepMove Move)? _askedCount;
     private bool _shutdown;
 
     /// <summary>The docked panel was closed by the end of an edit: the next edit opens it again.</summary>
@@ -98,6 +103,8 @@ internal sealed class FormulaBarDebugger
         overlay.EditEnded += (_, _) =>
         {
             _askedSource = null;
+            _lastStep = null;
+            _askedCount = null;
             // Docked, the panel hangs under the bar over the grid's top rows, where clicks would land
             // on it: it closes with the edit and comes back on the next one. Floating, it stays.
             if (Panel.IsOpen && !_overlay.IsFloating && !_shutdown)
@@ -120,7 +127,8 @@ internal sealed class FormulaBarDebugger
     public StepperState State { get; } = new();
 
     /// <summary>The folds' evaluations, as something that follows by itself (see <see cref="EvalGate" />).</summary>
-    public FoldStepper Stepper => Gate.Stepper(EvalAsk.Automatic);
+    /// <param name="wanted">False once a newer run took over: it then isn't evaluated.</param>
+    public FoldStepper Stepper(Func<bool>? wanted = null) => Gate.Stepper(EvalAsk.Automatic, wanted);
 
     public EvalGate Gate => _results.Gate;
 
@@ -290,7 +298,8 @@ internal sealed class FormulaBarDebugger
         {
             if (_shutdown || !IsLive || !IsCurrent)
                 return;
-            if (await CountMissing(generation) is null)
+            // Inner folds that can't be counted without asking stay uncounted: the step itself still shows.
+            if (await CountMissing(generation) is null && (generation != _countGeneration || NeedsConfirm is null))
                 return;
             Settled();
         }
@@ -328,7 +337,7 @@ internal sealed class FormulaBarDebugger
             if (ContextFor(fold) is not { } ctx)
                 return null;
             var at = State.OuterSteps(fold);
-            var result = await Gate.Stepper(ask).CountResultAsync(fold, ctx);
+            var result = await Gate.Stepper(ask, () => generation == _countGeneration).CountResultAsync(fold, ctx);
             var n = FoldStepper.AsInt(result);
             if (generation != _countGeneration || State.Formula != text || !IsLive)
                 return null;
@@ -337,6 +346,7 @@ internal sealed class FormulaBarDebugger
                 // Left uncounted, so it is counted once the user agrees.
                 NeedsConfirm = result;
                 Redraw();
+                Panel.Refresh(); // its banner asks
                 return null;
             }
 
@@ -461,19 +471,26 @@ internal sealed class FormulaBarDebugger
 
     /// <summary>
     ///     Steps the fold at the caret, counting the folds first when they aren't (the first press of
-    ///     Alt+Right with the inline steppers off). Counting that would clear the undo list asks, and a
-    ///     second press goes ahead.
+    ///     Alt+Right with the inline steppers off). When counting, or the step's value, would clear the
+    ///     undo list it asks, and the same key pressed again (not held) goes ahead.
     /// </summary>
-    private async void StepAtCaret(StepMove move)
+    private async void StepAtCaret(StepMove move, bool held)
     {
         try
         {
+            var press = (_overlay.Text, _overlay.Source, move);
+            var again = _lastStep == press;
+            _lastStep = press;
             if (SteppableAt(_overlay.CaretOffset) is null)
             {
-                var ask = NeedsConfirm is not null && State.Formula == _overlay.Text ? EvalAsk.Confirmed : EvalAsk.Asked;
+                var answers = _askedCount == press && NeedsConfirm is not null;
+                if (answers && held)
+                    return;
+                var ask = answers ? EvalAsk.Confirmed : EvalAsk.Asked;
                 _askedSource = _overlay.Source;
                 State.Update(_overlay.Text);
                 await CountMissing(++_countGeneration, ask);
+                _askedCount = NeedsConfirm is null ? null : press;
                 if (NeedsConfirm is not null)
                 {
                     _overlay.SetStatus(NeedsConfirm.Refusal);
@@ -493,6 +510,8 @@ internal sealed class FormulaBarDebugger
                 return;
             }
 
+            if (again && !held && _results.ConfirmStep())
+                return;
             Step(SteppableAt(_overlay.CaretOffset)!, move);
         }
         catch (Exception ex)
@@ -509,6 +528,7 @@ internal sealed class FormulaBarDebugger
         _recountAsked = true;
         Panel.Forget();
         ScheduleCount(immediately: true);
+        _results.ConfirmShown();
     }
 
     private void OnOptionsChanged() => _overlay.Dispatcher.BeginInvoke(new Action(() =>
@@ -538,7 +558,7 @@ internal sealed class FormulaBarDebugger
             Key.Right => StepMove.Next,
             Key.Home => StepMove.First,
             _ => StepMove.Last
-        });
+        }, e.IsRepeat);
     }
 
     /// <summary>The fold the caret is in, or the nearest outer one that can be stepped.</summary>
@@ -559,11 +579,12 @@ internal sealed class FormulaBarDebugger
             if (!e.IsRepeat)
                 TogglePanel();
         }
-        else if (key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && Panel.IsAsking)
+        else if (key == Key.F9 && Keyboard.Modifiers == ModifierKeys.None && Panel.ShowsQuestion)
         {
             // The open panel waits for this: see its banner.
             e.Handled = true;
-            GoAhead();
+            if (!e.IsRepeat)
+                GoAhead();
         }
     }
 

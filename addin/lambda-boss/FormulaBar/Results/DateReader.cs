@@ -61,14 +61,18 @@ internal static class DateReader
             var range = Hold(sheet.Range[source.Address]);
             var columns = Hold(range.Columns);
             var rows = Hold(range.Rows).Count;
+            if (columns.Count > MaxColumns)
+                return Array.Empty<DateKind>();
             var kinds = new List<DateKind>();
-            for (var c = 1; c <= Math.Min(columns.Count, MaxColumns); c++)
+            for (var c = 1; c <= columns.Count; c++)
             {
                 var column = (Excel.Range)Hold((object)columns[c]);
-                // A column of mixed formats (a heading over dates) has no one format: its second cell decides.
+                // Mixed formats give no string, and no dates: a number there might not be one. Under a
+                // heading (a text, so never taken for a date) the rest decides.
                 object? format = (object?)column.NumberFormat;
-                if (format is not string)
-                    format = ((Excel.Range)Hold((object)column.Cells[Math.Min(2, rows), 1])).NumberFormat;
+                if (format is not string && rows > 1
+                    && (object?)((Excel.Range)Hold((object)column.Cells[1, 1])).Value2 is string)
+                    format = ((Excel.Range)Hold((object)((Excel.Range)Hold((object)column.Offset[1, 0])).Resize[rows - 1, 1])).NumberFormat;
                 kinds.Add(DateSources.KindOf(format as string));
             }
 

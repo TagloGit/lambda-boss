@@ -133,7 +133,8 @@ public class DateSourcesTests
     [InlineData("=Sheet1!$B$2", "Sheet1", "B2", true)]
     [InlineData("=FILTER('My ''x'' sheet'!A1:C9,Sheet1!C1:C9=1)", "My 'x' sheet", "A1:C9", true)]
     [InlineData("=LET(d,Sheet1!A1:B3,TAKE(SORT(d),1))", "Sheet1", "A1:B3", false)]
-    [InlineData("=MAX(Sheet1!A1:A3)", "Sheet1", "A1:A3", false)]
+    [InlineData("=XLOOKUP(1,Sheet1!A1:A3,Sheet1!B1:B3)", "Sheet1", "B1:B3", true)]
+    [InlineData("=SORT(Sheet1!A1:B3,1,1,TRUE)", "Sheet1", "A1:B3", false)] // sorts columns
     public void TheCellsTheValuesComeFrom(string formula, string sheet, string address, bool byColumn)
     {
         var s = DateSources.Of(formula)!;
@@ -145,6 +146,12 @@ public class DateSourcesTests
     [InlineData("=1+Sheet1!B2")]
     [InlineData("=COUNT(Sheet1!B2)")]
     [InlineData("=SEQUENCE(3)")]
+    [InlineData("=IF(Sheet1!A1>0,Sheet1!B1,Sheet1!C1)")] // may be another cell's number
+    [InlineData("=IFERROR(Sheet1!B1,50000)")]
+    [InlineData("=VSTACK(Sheet1!B1,50000)")]
+    [InlineData("=MAX(Sheet1!B1,50000)")]
+    [InlineData("=XLOOKUP(1,Sheet1!A1:A3,Sheet1!B1:B3,50000)")]
+    [InlineData("=FILTER(Sheet1!B1:B3,Sheet1!A1:A3=1,50000)")]
     public void Computed_IsNone(string formula) => Assert.Null(DateSources.Of(formula));
 
     [Theory]
@@ -180,6 +187,72 @@ public class EvalGateTests
     [InlineData("never", "Confirmed", true, null)]
     public void OnlyAYesSettlesIt(string option, string ask, bool agreed, bool? expected) =>
         Assert.Equal(expected, EvalGate.MayClearUndo(option, (EvalAsk)Enum.Parse(typeof(EvalAsk), ask), agreed));
+}
+
+public class EvalGateQueueTests
+{
+    private static EvalResult Took(double ms) => EvalResult.FromValue2(1.0, null, ms);
+
+    [Fact]
+    public async Task Automatic_OneAtATime_AndOnlyTheNewestOfThoseWaiting()
+    {
+        var gate = new EvalGate();
+        var first = new TaskCompletionSource<EvalResult>();
+        var ran = new List<string>();
+        var newest = 1;
+        Task<EvalResult> Ask(string name, int number, Task<EvalResult> result) =>
+            gate.Run(EvalAsk.Automatic, () => number == newest, _ => { ran.Add(name); return result; });
+
+        var a = Ask("a", 1, first.Task);
+        newest = 2;
+        var b = Ask("b", 2, Task.FromResult(Took(1)));
+        newest = 3;
+        var c = Ask("c", 3, Task.FromResult(Took(1)));
+        Assert.Equal(new[] { "a" }, ran);
+
+        first.SetResult(Took(1));
+        await Task.WhenAll(a, b, c);
+        Assert.Equal(new[] { "a", "c" }, ran);
+        Assert.Same(EvalGate.Superseded, await b);
+    }
+
+    [Fact]
+    public async Task APause_EndsOnlyWithAQuickOneAskedFor()
+    {
+        var gate = new EvalGate();
+        await gate.Run(EvalAsk.Automatic, null, _ => Task.FromResult(Took(400)));
+        Assert.True(gate.IsSlow);
+        await gate.Run(EvalAsk.Automatic, null, _ => Task.FromResult(Took(1)));
+        Assert.True(gate.IsSlow);
+        await gate.Run(EvalAsk.Asked, null, _ => Task.FromResult(Took(1)));
+        Assert.False(gate.IsSlow);
+    }
+
+    [Fact]
+    public async Task ExcelNotAnswering_IsSlow()
+    {
+        var gate = new EvalGate();
+        await gate.Run(EvalAsk.Automatic, null, _ => Task.FromResult(EvalResult.Refused(FormulaEvaluator.BusyRefusal)));
+        Assert.True(gate.IsSlow);
+    }
+}
+
+public class ReplaceRefusalTests
+{
+    [Theory]
+    [InlineData("=SUM(1,2|,3)+", true)] // doesn't read as a whole: the part read was cut short
+    [InlineData("=SUM(1,2|", true)]
+    [InlineData("=SCAN(0,A1:A3,LAMBDA(a,x,a+[x]))", true)] // another value at each step
+    [InlineData("=SCAN(0,[A1:A3],LAMBDA(a,x,a+x))", false)]
+    [InlineData("=SUM(1,2|,3)+1", false)]
+    public void OnlyAPartThatIsOneValueOfTheTextItself(string marked, bool refused)
+    {
+        var text = marked.Replace("[", "").Replace("]", "").Replace("|", "");
+        var start = marked.IndexOfAny(new[] { '[', '|' });
+        var end = marked.Contains("]") ? marked.IndexOf(']') - 1 : start;
+        var target = TargetLadder.Of(text, start, end, end)!.Target;
+        Assert.Equal(refused, ResultTargets.ReplaceRefusal(text, target) is not null);
+    }
 }
 
 public class NearPlacementTests
