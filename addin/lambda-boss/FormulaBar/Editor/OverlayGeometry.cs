@@ -74,4 +74,27 @@ internal static class OverlayGeometry
         var top = below + height <= area.Bottom || line.Top - area.Top < area.Bottom - line.Bottom ? below : Math.Max(area.Top, above);
         return new PixelRect(left, top, width, height);
     }
+
+    /// <summary>
+    ///     Where a window of up to this size waits out of sight, yet nearer to <paramref name="screen" />
+    ///     than to any other screen: Windows gives a window the scaling of the nearest one. Just below
+    ///     the screen, or on another side when a screen is there; null when all four are taken.
+    /// </summary>
+    public static (int X, int Y)? Waiting(PixelRect screen, IEnumerable<PixelRect> screens, int width, int height)
+    {
+        // Half a side at most: with its corner against a taller screen beside it, that one would be as near.
+        width = Math.Min(width, screen.Width / 2);
+        height = Math.Min(height, screen.Height / 2);
+        var sides = new[]
+        {
+            new PixelRect(screen.Left, screen.Bottom + 1, width, height),
+            new PixelRect(screen.Left, screen.Top - 1 - height, width, height),
+            new PixelRect(screen.Left - 1 - width, screen.Top, width, height),
+            new PixelRect(screen.Right + 1, screen.Top, width, height)
+        };
+        foreach (var side in sides)
+            if (!screens.Any(s => s.Left < side.Right && side.Left < s.Right && s.Top < side.Bottom && side.Top < s.Bottom))
+                return (side.Left, side.Top);
+        return null;
+    }
 }
