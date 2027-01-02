@@ -7,6 +7,7 @@ using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.OnSheet;
+using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.Commands;
 
@@ -286,7 +287,6 @@ internal static partial class FormulaBarCommand
             if (key is PointKey.NextSheet or PointKey.PreviousSheet)
             {
                 StepSheet(key == PointKey.NextSheet ? 1 : -1);
-                ReadActiveCell();
                 return;
             }
 
@@ -305,7 +305,6 @@ internal static partial class FormulaBarCommand
                 target.Select();
                 if (extend)
                     ((dynamic)cell).Activate();
-                ReadActiveCell();
             }
             finally
             {
@@ -314,18 +313,30 @@ internal static partial class FormulaBarCommand
             }
         };
 
-    /// <summary>The commit worked: make the move that asked for it. Macro context, inside <c>_ownSelection</c>.</summary>
-    private static void MoveAfterPointedCommit(object cell)
+    /// <summary>The formula is in: make the move that asked for it, and give the sheet it leads to the keyboard.</summary>
+    private static void MoveAfterPointedCommit(SourceCell source)
     {
         var then = _afterPointedCommit;
         _afterPointedCommit = null;
+        object? cell = null;
+        var own = _ownSelection;
+        _ownSelection = true;
         try
         {
-            then?.Invoke(cell);
+            cell = (object?)Resolve(source);
+            if (cell is null || then is null)
+                return;
+            then(cell);
+            ExcelEditCommit.FocusGrid(new IntPtr((int)((dynamic)_app!).Hwnd));
         }
         catch (Exception ex)
         {
             Logger.Error("FormulaBar/move after commit", ex);
+        }
+        finally
+        {
+            _ownSelection = own;
+            HiddenSheetEvaluator.Release(cell);
         }
     }
 
@@ -639,7 +650,6 @@ internal static partial class FormulaBarCommand
             range = (object)((dynamic)sheet).Range[address];
             if (CanSelect((dynamic)sheet, (dynamic)range))
                 ((dynamic)range).Select();
-            ReadActiveCell();
         }
         finally
         {
