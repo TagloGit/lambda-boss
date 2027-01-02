@@ -494,7 +494,7 @@ public partial class LetToLambdaWindow
         {
             if (LambdaSignatureParser.IsLambdaFormula(existingRefersTo))
             {
-                ShowNameInfo($"'{name}' already exists — Save will overwrite the existing LAMBDA." + Theme.Words("", " Ctrl+Enter to do that."));
+                ShowNameInfo($"'{name}' already exists — Save will overwrite the existing LAMBDA." + (Theme.Options.On ? " Ctrl+Enter to do that." : ""));
             }
             else
             {

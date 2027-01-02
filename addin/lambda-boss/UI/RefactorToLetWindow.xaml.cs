@@ -177,7 +177,8 @@ public partial class RefactorToLetWindow
     private void ShowFormulaRowsSoon()
     {
         _rowsLater ??= new DebouncedAction(TimeSpan.FromMilliseconds(120), () => ShowFormulaRows());
-        if (_result.SynthesisedLet.Length > 400)
+        // A row that is new has nothing to show yet.
+        if (_result.SynthesisedLet.Length > 400 && _rows.All(r => r.Code != null))
             _rowsLater.Trigger();
         else
             ShowFormulaRows();
@@ -269,7 +270,8 @@ public partial class RefactorToLetWindow
         foreach (var c in calcBindings)
             _calcRows.Add(new RefactorCalcBindingVm(c.Name, c.RewrittenRhs));
 
-        var show = calcBindings.Count > 0;
+        // In the formula they are its own lines.
+        var show = calcBindings.Count > 0 && !Theme.Options.InFormula;
         CalcBindingsHeader.Text = Theme.Words("Calculation bindings", "Steps");
         CalcBindingsHeader.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CalcBindingsBorder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;

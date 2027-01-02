@@ -448,6 +448,8 @@ public class UnnestStepRowVm : INotifyPropertyChanged
     /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
     public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
+    public double WrapHeight => Wrap == TextWrapping.Wrap ? 64 : double.PositiveInfinity;
+
     private CodeLine? _code;
 
     /// <summary>Its formula in colour, when names are edited in the formula.</summary>
