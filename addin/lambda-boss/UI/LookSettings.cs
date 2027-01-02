@@ -58,6 +58,8 @@ internal sealed class LookSettings : StackPanel
         Choice(grid, "Formula preview", "look-preview", LookOptions.Previews, s => s.FormulaPreview, (s, v) => s.FormulaPreview = v);
         Choice(grid, "Windows open", "look-place", LookOptions.Places, s => s.WindowPlace, (s, v) => s.WindowPlace = v);
 
+        Choice(grid, "Popup commands", "look-command-order", CommandOrder.Choices, s => s.CommandOrder, (s, v) => s.CommandOrder = v);
+
         var forget = new Button
         {
             Content = "Forget window sizes",

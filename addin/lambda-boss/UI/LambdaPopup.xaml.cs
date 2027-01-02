@@ -378,7 +378,7 @@ public partial class LambdaPopup
             return;
         }
 
-        if (RunRow(e))
+        if (RunRow(e) || TogglePin(e))
         {
             e.Handled = true;
             return;
@@ -572,7 +572,10 @@ public partial class LambdaPopup
     {
         if (_mode == PopupMode.Commands)
         {
-            CommandsList.ItemsSource = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            var found = SlashCommandFilter.Filter(_allCommands, rawQuery);
+            CommandsList.ItemsSource = Theme.Options.On && rawQuery.TrimStart('/').Length == 0
+                ? CommandOrder.Arrange(found, Settings.Current.CommandOrder, Settings.Current.PinnedCommands, Settings.Current.CommandUse)
+                : found;
             if (CommandsList.Items.Count > 0)
                 CommandsList.SelectedIndex = 0;
             ShowDetail();
@@ -751,8 +754,36 @@ public partial class LambdaPopup
 
     private void ExecuteSelectedCommand()
     {
-        if (CommandsList.SelectedItem is SlashCommand cmd)
-            cmd.Invoke();
+        if (CommandsList.SelectedItem is not SlashCommand cmd)
+            return;
+        // Next look is pressed over and over to try them, which says nothing about what is used.
+        if (Theme.Options.On && cmd.Name != PopupCommands.NextLook)
+        {
+            Settings.Current.CommandUse = CommandOrder.Used(Settings.Current.CommandUse, cmd.Name);
+            Settings.Current.Save();
+        }
+
+        cmd.Invoke();
+    }
+
+    /// <summary>Ctrl+P keeps the chosen command at the top of the list, or lets it go.</summary>
+    private bool TogglePin(KeyEventArgs e)
+    {
+        if (!Theme.Options.On || e.Key != Key.P || Keyboard.Modifiers != ModifierKeys.Control
+            || _mode != PopupMode.Commands || CommandsList.SelectedItem is not SlashCommand chosen)
+            return false;
+        Settings.Current.PinnedCommands = CommandOrder.TogglePin(Settings.Current.PinnedCommands, chosen.Name);
+        Settings.Current.Save();
+        var inList = CommandsList.IsKeyboardFocusWithin;
+        ApplyFilter(SearchBox.Text);
+        CommandsList.SelectedItem = CommandsList.Items.OfType<SlashCommand>().FirstOrDefault(c => c.Name == chosen.Name);
+        CommandsList.ScrollIntoView(CommandsList.SelectedItem);
+        if (inList)
+            SearchBox.Focus();
+        StatusText.Text = Settings.Current.PinnedCommands.Split(';').Contains(chosen.Name)
+            ? $"{chosen.Name} is pinned to the top. Ctrl+P lets it go."
+            : $"{chosen.Name} is no longer pinned.";
+        return true;
     }
 
     private IReadOnlyList<SlashCommand> BuildCommandRegistry() => new[]

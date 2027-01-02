@@ -247,6 +247,17 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string FormulaPreview { get; set; } = "own";
 
+    /// <summary>The popup's commands before typing: "listed" (always the same), "recent" or "used" (most used first).</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CommandOrder { get; set; } = "listed";
+
+    /// <summary>Commands kept at the top of the popup, and how often each was run: see <c>UI/CommandOrder.cs</c>.</summary>
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string PinnedCommands { get; set; } = "";
+
+    [JsonConverter(typeof(LooseTextConverter))]
+    public string CommandUse { get; set; } = "";
+
     /// <summary>"own" (as the look was designed), "light", "dark" or "windows" (follow Windows).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string LookColours { get; set; } = "own";
