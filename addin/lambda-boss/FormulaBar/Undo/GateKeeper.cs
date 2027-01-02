@@ -123,6 +123,9 @@ internal sealed class GateKeeper
     /// <summary>The reason of a <see cref="Drop" /> after a refused formula.</summary>
     public const string Refused = "refused";
 
+    /// <summary>Two threads took the keys, and which was typed first can't be told.</summary>
+    public const string OrderUnknown = "their order can't be told";
+
     /// <summary>Typed on after lost keys.</summary>
     public const string TypedOn = "typed on after lost keys";
     private const string ClickFailed = "after a click that couldn't be done";
@@ -146,6 +149,14 @@ internal sealed class GateKeeper
 
     private readonly IKeyWorld _world;
     private readonly HeldKeys _held = new();
+    private readonly KeyTurns _turnsOfKeys = new();
+
+    /// <summary>The letters kept since keeping began; so many of them have been played back.</summary>
+    private readonly List<KeyTurns.Typed> _told = new();
+    private int _toldPlayed;
+
+    /// <summary>Keys were lost because of their order: that of a Shift's press and release can't be told either.</summary>
+    private bool _isOrderLost;
 
     /// <summary>Keys being played back when a hold began again: typed before any in <see cref="_held" />.</summary>
     private readonly HeldKeys _heldAgain = new();
@@ -195,6 +206,7 @@ internal sealed class GateKeeper
 
     private volatile Mode _mode = Mode.Open;
     private int _since;
+    private int _since0;
     private int _batchLeft;
     private int _playBackLeft;
     private int _playedAt;
@@ -368,6 +380,8 @@ internal sealed class GateKeeper
         HoldNumber++;
         _asks = 0;
         _releasedInTurn = false;
+        if (_mode != Mode.Open)
+            _turnsOfKeys.Move(toExcel: !_fromExcel, _world.Now);
         _heldAgain.HandOver();
         _held.HandOver();
         HoldOn();
@@ -382,6 +396,7 @@ internal sealed class GateKeeper
         if (_mode != Mode.Holding)
             return;
         _fromExcel = false;
+        _turnsOfKeys.Move(toExcel: true, _world.Now);
         _heldAgain.HandOver();
         _held.HandOver();
     }
@@ -417,6 +432,12 @@ internal sealed class GateKeeper
             _upLooks = 0;
             _isAway = _isBack = _isClicked = false;
             _asks = 0;
+            _told.Clear();
+            _toldPlayed = 0;
+            _isOrderLost = false;
+            _since0 = _world.Now;
+            _turnsOfKeys.Begin(_fromExcel, _world.Now);
+            _turnsOfKeys.Move(toExcel: !_fromExcel, _world.Now);
         }
 
         _askedAt = null;
@@ -435,6 +456,7 @@ internal sealed class GateKeeper
     {
         if (_mode != Mode.Holding || HoldNumber != hold)
             return;
+        _turnsOfKeys.Arrived(_world.Now);
         if (dropWhy is not null)
             Drop(dropWhy);
         else if (_turn != 0 && (_turnGoes || _heldAgain.All(k => k.Up || CommitKeys.IsModifier(k.Vk))))
@@ -473,6 +495,8 @@ internal sealed class GateKeeper
             _fromExcel = !committing;
             _home = _world.Front == FrontWindow.Ours ? _world.Window : 0;
             HoldOn(); // no new number: a release still to come is then not too old to count
+            if (!committing)
+                _turnsOfKeys.Arrived(_world.Now); // the editor has the keyboard already
         }
         else
         {
@@ -779,6 +803,7 @@ internal sealed class GateKeeper
         {
             _isAstray = true;
             _fromExcel = false;
+            _turnsOfKeys.Move(toExcel: true, _playedAt);
             _held.HandOver();
             Wait(5);
         }
@@ -815,7 +840,17 @@ internal sealed class GateKeeper
         if (_mode == Mode.Holding || (_mode == Mode.PlayingBack && !ours))
         {
             if (!ours && !key.Up && IsLetter(key.Vk))
+            {
                 NoteWindow(0);
+                if (!IsOrderTold())
+                {
+                    _held.Add(key, _world.OnExcelThread == _fromExcel);
+                    Lose(0, OrderUnknown);
+                    _isOrderLost = true;
+                    return true;
+                }
+            }
+
             (ours ? _heldAgain : _held).Add(key, _world.OnExcelThread == _fromExcel);
             if (!key.Up && CommitKeys.IsLock(key.Vk) && !_turned.Remove(key.Vk))
                 _turned.Add(key.Vk);
@@ -899,6 +934,7 @@ internal sealed class GateKeeper
             if (_world.ExcelFreeAt - _regainedAt > 0)
             {
                 _askedAt = _regainedAt = null;
+                _turnsOfKeys.Arrived(_world.Now);
                 return false;
             }
 
@@ -949,6 +985,8 @@ internal sealed class GateKeeper
             return;
         _isTaking = true;
         _fromExcel = true;
+        _turnsOfKeys.Arrived(_world.Now);
+        _turnsOfKeys.Move(toExcel: false, _world.Now);
         _held.HandOver();
     }
 
@@ -1063,6 +1101,22 @@ internal sealed class GateKeeper
         _isClicked = true; // what comes after it is for where it leads
         _home = 0;
         Lose(_comingLetters, "another cell was clicked first");
+    }
+
+    /// <summary>The letter now taken has a place among those kept, and those already played back.</summary>
+    private bool IsOrderTold()
+    {
+        var onExcel = _world.OnExcelThread;
+        if (_world.WindowSince - _since0 > 0)
+            _turnsOfKeys.Loose(_world.WindowSince);
+        var key = _turnsOfKeys.Of(onExcel, onExcel ? _world.ExcelFreeAt : _world.OverlayFreeAt, _world.Now);
+        var isFirst = onExcel == _fromExcel;
+        // Kept ones of the other thread: as HeldKeys puts them.
+        var isTold = true;
+        for (var i = 0; i < _told.Count && isTold; i++)
+            isTold = _told[i].Excel == key.Excel || KeyTurns.IsBefore(_told[i], key) || (isFirst && i >= _toldPlayed && KeyTurns.IsBefore(key, _told[i]));
+        _told.Add(key);
+        return isTold;
     }
 
     /// <summary>It goes the way of the lost keys it was typed with: see <see cref="Lose" />.</summary>
@@ -1459,6 +1513,9 @@ internal sealed class GateKeeper
                 .Select(m => new KeyStroke(m, true)));
         }
 
+        if (_isOrderLost)
+            keys.AddRange(CommitKeys.DownAfter(_downAtFirst, held).Where(m => !_world.IsDown(m)).Select(m => new KeyStroke(m, true)));
+
         if (keys.Count > 0 && IsSwitching)
         {
             // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
@@ -1613,6 +1670,7 @@ internal sealed class GateKeeper
         _released.Clear();
         _heldAgain.Clear();
         _held.RemoveFirst(count);
+        _toldPlayed = _told.Count;
         _releaseAsked = false;
         _refusals = 0;
         _upLooks = 0;

@@ -779,12 +779,15 @@ public partial class KeyGateRandomTests
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == GateKeeper.Refused && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
-                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
+                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && !(why == GateKeeper.OrderUnknown && (_bookSince != 0 || _clicked || _moved > 0 || _isStrict == 0)) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why is GateKeeper.Refused or ClickFailed && !_wentElsewhere && Seen - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
                 _wrongDrop ??= "other keys than those typed since the refused Enter, or the click";
         }
+
+        /// <summary>1: keys whose order can't be told are only accepted after a change of window or with a click.</summary>
+        private static readonly int _isStrict = Environment.GetEnvironmentVariable("LAX") == "1" ? 0 : 1;
 
         private const string ClickFailed = "after a click that couldn't be done";
 
@@ -806,6 +809,7 @@ public partial class KeyGateRandomTests
         });
 
         public bool IsEntryOpen => _excelEdits || _opening || _editing;
+        private static readonly int FreeMs = int.Parse(Environment.GetEnvironmentVariable("FREE") ?? "30");
         public int ExcelFreeAt { get; private set; }
         public int OverlayFreeAt { get; private set; }
 
@@ -1527,7 +1531,7 @@ public partial class KeyGateRandomTests
                 else
                     _posts.Enqueue(() => _forwarded.Add(() =>
                     {
-                        if (_editing && !_committing)
+                        if (_editing && !_committing && !_gate.IsDropping)
                             Arrive(given, e.From);
                         else
                             _gate.LoseKey(key);
@@ -1979,9 +1983,10 @@ public partial class KeyGateRandomTests
 
             if (_queues[_running].Count == 0 && !(_running == Who.Overlay && _inHand is not null))
             {
-                if (_running == Who.Excel)
+                // By a timer, so not each time.
+                if (_running == Who.Excel && Now - ExcelFreeAt >= FreeMs)
                     ExcelFreeAt = Now;
-                else
+                else if (_running == Who.Overlay && Now - OverlayFreeAt >= FreeMs)
                     OverlayFreeAt = Now;
                 _gate.LookForPause();
             }
@@ -1989,6 +1994,7 @@ public partial class KeyGateRandomTests
             if (_queues[_running].Count == 0 && _looksDue.FindIndex(l => l.Who == _running && Now >= l.At) is var due and >= 0)
             {
                 _looksDue.RemoveAt(due);
+                NoteFree();
                 _gate.LookAgain();
                 return;
             }
@@ -2000,7 +2006,10 @@ public partial class KeyGateRandomTests
                 act();
             }
             else if (posts.Count > 0)
+            {
+                NoteFree();
                 posts.Dequeue()();
+            }
             else if (_queues[_running].Count > 0 && CanTake())
                 Take();
             else if (_running == Who.Excel)
@@ -2012,6 +2021,17 @@ public partial class KeyGateRandomTests
                 _clickTurn = null;
                 _gate.EndTurn(turn.Number, done: false);
             }
+        }
+
+        /// <summary>Our own work begins on a thread, and looks whether a key waits there.</summary>
+        private void NoteFree()
+        {
+            if (_queues[_running].Count > 0 || (_running == Who.Overlay && _inHand is not null))
+                return;
+            if (_running == Who.Excel)
+                ExcelFreeAt = Now;
+            else
+                OverlayFreeAt = Now;
         }
 
         private void Settle()
