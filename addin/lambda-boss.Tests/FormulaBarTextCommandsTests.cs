@@ -103,6 +103,14 @@ public class TokenOccurrencesTests
 
 public class RenameScopeTests
 {
+    [Fact]
+    public void Find_InAnUnfinishedFormula()
+    {
+        const string text = "=LET(qty,2,cost,qty*3,SUM(qty";
+        var target = RenameScope.Find(text, 6, out _);
+        Assert.Equal("=LET(n,2,cost,n*3,SUM(n", RenameScope.Apply(text, target!, "n", out _));
+    }
+
     private static string Rename(string text, string at, string newName, int into = 0)
     {
         var target = RenameScope.Find(text, text.IndexOf(at, StringComparison.Ordinal) + into, out var error);
@@ -175,7 +183,7 @@ public class RenameScopeTests
     {
         Assert.Null(RenameScope.Find("=SUM(A1:A5)", 6, out var error));
         Assert.NotNull(error);
-        Assert.Null(RenameScope.Find("=LET(x,1", 5, out error));
+        Assert.Null(RenameScope.Find("=LET(x,1,x+*)", 5, out error));
         Assert.NotNull(error);
     }
 }

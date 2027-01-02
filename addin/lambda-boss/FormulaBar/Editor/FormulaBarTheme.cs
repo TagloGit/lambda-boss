@@ -47,9 +47,48 @@ internal static class FormulaBarTheme
     private static readonly Brush String = Frozen(0xA3, 0x15, 0x15);
     private static readonly Brush Number = Frozen(0x09, 0x86, 0x58);
     private static readonly Brush Error = Frozen(0xD0, 0x00, 0x00);
-    private static readonly Brush Punctuation = Frozen(0x60, 0x60, 0x60);
+
+    /// <summary>Brackets by depth, as Excel colours them: the outermost pair black, then a cycle.</summary>
+    private static readonly Brush[] Brackets =
+    {
+        Frozen(0xC0, 0x39, 0x2B), Frozen(0x7B, 0x3F, 0xC4), Frozen(0x1E, 0x84, 0x49), Frozen(0xC2, 0x6A, 0x00),
+        Frozen(0x00, 0x6D, 0xB3), Frozen(0xB0, 0x2A, 0x7C)
+    };
+
+    // ---- the completion list and the argument tip
+    public static readonly FontFamily ListFont = new("Segoe UI");
+    public const double ListFontSize = 12;
+    public const double ListWidth = 620;
+    public const int ListRows = 10;
+    public const double TipWidth = 760;
+    public static readonly Brush ListBorder = Frozen(0xC6, 0xC6, 0xC6);
+    public static readonly Brush ListSelected = Frozen(0xD5, 0xE8, 0xDC);
+    public static readonly Brush ListDetail = Frozen(0x70, 0x70, 0x70);
+    public static readonly Brush ListKind = Frozen(0x9A, 0x9A, 0x9A);
+    public static readonly Brush ListThumb = Frozen(0xC8, 0xC8, 0xC8);
+    public static readonly Brush TipBackground = Frozen(0xFB, 0xFB, 0xF4);
+    public static readonly Brush ListTable = Frozen(0x1E, 0x84, 0x49);
+
+    /// <summary>A completion item's colour, the one it has in the text.</summary>
+    public static Brush BrushFor(Assist.CompletionKind kind) => kind switch
+    {
+        Assist.CompletionKind.LetName or Assist.CompletionKind.LambdaParameter => LetName,
+        Assist.CompletionKind.Native => Function,
+        Assist.CompletionKind.WorkbookLambda or Assist.CompletionKind.WorkbookName => DefinedName,
+        Assist.CompletionKind.Value => Number,
+        Assist.CompletionKind.Table or Assist.CompletionKind.TableColumn or Assist.CompletionKind.TablePart => ListTable,
+        Assist.CompletionKind.Sheet => Reference,
+        _ => ListDetail
+    };
 
     /// <summary>The foreground for a span, or null to leave the default.</summary>
+    public static Brush? BrushFor(FormulaSpan span) =>
+        span.Kind != FormulaSpanKind.Bracket ? BrushFor(span.Kind)
+        : span.Depth == 0 ? null
+        : span.Depth < 0 ? Error
+        : Brackets[(span.Depth - 1) % Brackets.Length];
+
+    /// <summary>The foreground for a kind of span, or null to leave the default.</summary>
     public static Brush? BrushFor(FormulaSpanKind kind) => kind switch
     {
         FormulaSpanKind.Function => Function,
@@ -59,7 +98,6 @@ internal static class FormulaBarTheme
         FormulaSpanKind.String => String,
         FormulaSpanKind.Number or FormulaSpanKind.Boolean or FormulaSpanKind.Array => Number,
         FormulaSpanKind.Error => Error,
-        FormulaSpanKind.Operator or FormulaSpanKind.Bracket => Punctuation,
         _ => null
     };
 

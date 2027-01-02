@@ -29,6 +29,11 @@ internal static class FormulaBarKeys
         new KeyEntry("Editing", "Esc", "Discard the edit (first closes the list, Ctrl+D or this sheet)"),
         new KeyEntry("Editing", "F2", "Arrow keys: point at cells (Enter mode), or move in the text (Edit mode)"),
         new KeyEntry("Editing", "F4", "Turn $ on and off: A1, $A$1, A$1, $A1"),
+        new KeyEntry("Editing", "Ctrl+Left, Ctrl+Right", "In Edit mode (F2): to the previous, next name, number, operator or bracket (Shift selects)"),
+        new KeyEntry("Editing", "Double-click", "Select the whole reference or name (A1:B5, Sales[Amount])"),
+        new KeyEntry("Editing", "Ctrl+Shift+A", "After a function's name or bracket: write its argument names"),
+        new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
+        new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
 
         new KeyEntry("Pointing", "Arrows", "Point at a cell; after a finished value, enter the formula and move"),
         new KeyEntry("Pointing", "Shift, Ctrl, PgUp, PgDn, Home", "Extend, jump to the edge, move by a page, as on the sheet"),
@@ -36,14 +41,11 @@ internal static class FormulaBarKeys
         new KeyEntry("Pointing", "Click or drag on cells or headers", "Point at them; Shift extends, Ctrl adds another"),
         new KeyEntry("Pointing", "Ctrl+PgUp, Ctrl+PgDn, sheet tabs", "Another sheet"),
 
-        new KeyEntry("Editing", "Ctrl+Shift+D", "Float or dock the editor"),
-        new KeyEntry("Editing", "F1, Ctrl+Shift+/", "This key sheet"),
-
-        new KeyEntry("Completion list", "Ctrl+Space", "Open the list"),
+        new KeyEntry("Completion list", "Ctrl+Space", "Open the list, also without typing (a table's columns, match_mode's values)"),
         new KeyEntry("Completion list", "Up, Down, PgUp, PgDn", "Move in the list"),
         new KeyEntry("Completion list", "Tab", "Insert the selected item"),
-        new KeyEntry("Completion list", "Enter", "Insert an item picked with the arrows; else close the list and write the cell"),
-        new KeyEntry("Completion list", "(", "Insert the selected function and its bracket"),
+        new KeyEntry("Completion list", "Enter", "Write the cell with what's typed (option accept: finish a half-typed word instead)"),
+        new KeyEntry("Completion list", "Click", "Insert the item"),
         new KeyEntry("Completion list", "Esc", "Close the list"),
 
         new KeyEntry("Results", "F9", "Evaluate the selection, else the call around the caret (a chain link first)"),

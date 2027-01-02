@@ -108,8 +108,8 @@ internal static partial class FormulaBarCommand
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
                         overlay.Start(xlMain);
-                        FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
-                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results);
+                        var assist = FormulaBar.Assist.FormulaBarAssist.Attach(overlay);
+                        TextCommands = FormulaBar.Commands.FormulaBarTextCommands.Attach(overlay, Results, assist);
                     }
                     catch (Exception ex)
                     {
@@ -972,6 +972,21 @@ internal static partial class FormulaBarCommand
         finally
         {
             HiddenSheetEvaluator.Release(selection);
+        }
+    }
+
+    /// <summary>A Range, not a shape or a chart.</summary>
+    private static bool IsRange(object selection)
+    {
+        try
+        {
+            dynamic d = selection;
+            _ = (string)d.Address(false, false);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

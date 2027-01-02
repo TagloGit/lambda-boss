@@ -22,6 +22,9 @@ internal enum FormulaSpanKind
 internal readonly record struct FormulaSpan(int Start, int Length, FormulaSpanKind Kind)
 {
     public int End => Start + Length;
+
+    /// <summary>A bracket's depth: 0 for the outermost pair, -1 for one without a partner (and for other spans).</summary>
+    public int Depth { get; init; } = -1;
 }
 
 /// <summary>
@@ -52,6 +55,7 @@ internal static class FormulaColoring
             return Array.Empty<FormulaSpan>();
 
         var letNames = DeclaredNames(tokens);
+        var depths = BracketDepths(tokens);
         var spans = new List<FormulaSpan>(tokens.Count);
         for (var i = 0; i < tokens.Count; i++)
         {
@@ -72,10 +76,25 @@ internal static class FormulaColoring
                 FormulaTokenType.Comma or FormulaTokenType.Operator => FormulaSpanKind.Operator,
                 _ => ClassifyName(tokens, i, letNames)
             };
-            spans.Add(new FormulaSpan(t.Start, length, kind));
+            spans.Add(new FormulaSpan(t.Start, length, kind) { Depth = depths[i] });
         }
 
         return spans;
+    }
+
+    /// <summary>Each round bracket token's depth; an unfinished formula's open ones count, a lone closing one is -1.</summary>
+    private static int[] BracketDepths(IReadOnlyList<FormulaToken> tokens)
+    {
+        var result = new int[tokens.Count];
+        var depth = 0;
+        for (var i = 0; i < tokens.Count; i++)
+            result[i] = tokens[i].Type switch
+            {
+                FormulaTokenType.LParen => depth++,
+                FormulaTokenType.RParen when depth > 0 => --depth,
+                _ => -1
+            };
+        return result;
     }
 
     private static FormulaSpanKind ClassifyName(IReadOnlyList<FormulaToken> tokens, int i, HashSet<string> letNames)
@@ -183,9 +202,10 @@ internal static class FormulaColoring
     /// <summary>The tokens of <paramref name="text"/>, completing an unfinished string or name; null if hopeless.</summary>
     internal static IReadOnlyList<FormulaToken>? TokenizeLeniently(string text)
     {
+        // What's open is known without asking the tokenizer: a refusal per key is slow.
         try
         {
-            return FormulaParser.Tokenize(text);
+            return FormulaParser.Tokenize(text + Assist.FormulaScan.Scan(text).LiteralCloser);
         }
         catch (FormatException)
         {
