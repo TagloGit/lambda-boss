@@ -30,6 +30,8 @@ internal enum PointerPhase
 internal static class FormulaBarMouseHook
 {
     private const int WhMouse = 7;
+    private const int WmNcLButtonDown = 0x00A1; // the title bar
+    private const int WmNcLButtonUp = 0x00A2;
     private const int WmMouseMove = 0x0200;
     private const int WmLButtonDown = 0x0201;
     private const int WmLButtonUp = 0x0202;
@@ -80,6 +82,8 @@ internal static class FormulaBarMouseHook
         {
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
                 KeyGate.NoteClick();
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmNcLButtonDown or WmNcLButtonUp)
+                KeyGate.NoteUserActs();
             if (code == 0 && _handler is { } handler)
             {
                 var keeping = KeyGate.IsKeeping;

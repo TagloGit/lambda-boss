@@ -106,6 +106,7 @@ internal sealed class FormulaBarOverlay : Window
     private static volatile Opening? _lastOpening; // given up, its edit gets no keys
     private static volatile bool _canTakeKeysFlag;
     private static volatile bool _committingFlag;
+    private static volatile bool _isInFlag;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -416,6 +417,15 @@ internal sealed class FormulaBarOverlay : Window
         _statusPasses = true;
     }
 
+    /// <summary>A message in an edit as well as outside one.</summary>
+    public void Tell(string message)
+    {
+        if (IsEditing)
+            SetStatus(message);
+        else
+            SetPassingStatus(message);
+    }
+
     /// <summary>A message with a link after it.</summary>
     public void SetStatus(string message, System.Windows.Documents.Inline link)
     {
@@ -485,6 +495,12 @@ internal sealed class FormulaBarOverlay : Window
 
     /// <summary>Any thread: the formula is on its way into the cell; Excel may be in its own edit.</summary>
     public static bool CommittingAnyThread => _committingFlag;
+
+    /// <summary>Any thread: the formula is on its way, and not in its cell yet.</summary>
+    public static bool GoingInAnyThread => _committingFlag && !_isInFlag;
+
+    /// <summary>Any thread: it is in, though the overlay hasn't heard of it yet.</summary>
+    public static void NoteIsIn() => _isInFlag = true;
 
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
@@ -922,6 +938,7 @@ internal sealed class FormulaBarOverlay : Window
             text = filtered.Replace("\r\n", "\n").Replace('\r', '\n');
         }
 
+        _isInFlag = false;
         _committing = true;
         _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
         UpdateFlags();

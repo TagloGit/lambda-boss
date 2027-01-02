@@ -240,6 +240,45 @@ public class DialogAnswerTests
         Assert.DoesNotContain(DialogAnswer.Act.No, Sent(editOpen: true, buttons: buttons, escCloses: false));
 }
 
+/// <summary>A close that comes before the formula entered is in its cell.</summary>
+public class CloseHoldTests
+{
+    [Theory]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, false, true, false)] // a macro's Workbook.Close
+    [InlineData(true, true, true, false)] // Windows is shutting down
+    [InlineData(true, false, false, false)] // another workbook's, or nothing on its way
+    public void HeldOnlyForTheUsersOwnFormula(bool usersOwn, bool endsSession, bool goingIn, bool held) =>
+        Assert.Equal(held, new CloseHold().Holds(usersOwn, endsSession, goingIn, 0));
+
+    [Fact]
+    public void ClosingAgain_IsHeldUntilTheFormulaIsIn()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, 0));
+        Assert.True(hold.Holds(true, false, true, 200));
+        Assert.True(hold.End());
+        Assert.False(hold.Holds(true, false, false, 300));
+        Assert.False(hold.End());
+    }
+
+    [Fact]
+    public void ACommitThatHangs_DoesntKeepExcelOpen()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, int.MaxValue - 100)); // the clock turns over
+        Assert.False(hold.Holds(true, false, true, unchecked(int.MaxValue - 100 + CloseHold.LongestMs)));
+    }
+
+    [Fact]
+    public void AnOldHold_DoesntCountForTheNextFormula()
+    {
+        var hold = new CloseHold();
+        Assert.True(hold.Holds(true, false, true, 0));
+        Assert.True(hold.Holds(true, false, true, 60000));
+    }
+}
+
 public class CommitRouteTests
 {
     private static readonly TypingLocale Uk = new(",", ".", false, true);

@@ -341,10 +341,35 @@ internal static class KeyGate
         return IntPtr.Zero;
     }
 
+    private static volatile int _userActed = Environment.TickCount - 60000;
+    private static volatile int _enterAt = Environment.TickCount - 60000;
+
+    /// <summary>The user pressed a key or a mouse button in Excel, or a window of it was told to close, just now. Excel's thread.</summary>
+    public static bool HasUserJustActed => Environment.TickCount - _userActed < 2000;
+
+    /// <summary>See <see cref="HasUserJustActed" />.</summary>
+    public static void NoteUserActs() => _userActed = Environment.TickCount;
+
+    /// <summary>An Enter or Tab is kept or on its way back, or the overlay's thread got one just now. Any thread.</summary>
+    public static bool IsEnterOnItsWay
+    {
+        get
+        {
+            if (FormulaBarOverlay.EditingAnyThread && Environment.TickCount - _enterAt < 1000)
+                return true;
+            using (Gate.Enter())
+                return Keeper.IsEnterKept;
+        }
+    }
+
     /// <summary>Called as Excel's thread is given a message, right after the keyboard hooks if it is a key.</summary>
     private static IntPtr OnMessage(int code, IntPtr wParam, IntPtr lParam)
     {
         const int removed = 1; // PM_REMOVE
+        // The taskbar's Close, say: no press of ours to see.
+        if (code == 0 && Marshal.ReadInt32(lParam, IntPtr.Size) is var message
+            && (message == 0x10 || (message == 0x112 && (Marshal.ReadIntPtr(lParam, 2 * IntPtr.Size).ToInt64() & 0xFFF0) == 0xF060)))
+            NoteUserActs();
         if (code == 0 && _emptyNext && (wParam.ToInt64() & removed) != 0
             && Marshal.ReadInt32(lParam, IntPtr.Size) is 0x100 or 0x101 or 0x104 or 0x105)
         {
@@ -381,6 +406,12 @@ internal static class KeyGate
                             return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
+
+                var down = (lParam.ToInt64() & 0x80000000L) == 0;
+                if (down && FormulaBarNative.GetCurrentThreadId() == _excelThread)
+                    NoteUserActs();
+                else if (down && wParam.ToInt64() is CommitKeys.VkReturn or CommitKeys.VkTab)
+                    _enterAt = Environment.TickCount;
 
                 if (!IsPlayBackScan(scan) && FormulaBarNative.GetCurrentThreadId() == _excelThread && ExcelEditCommit.IsTheirDialogUp)
                 {

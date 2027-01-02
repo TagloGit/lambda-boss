@@ -401,8 +401,40 @@ internal static partial class FormulaBarCommand
     /// </summary>
     private static void OnWorkbookBeforeClose(Excel.Workbook wb, ref bool cancel)
     {
+        if (cancel)
+            return;
+        if (HoldsClose(wb))
+        {
+            cancel = true;
+            return;
+        }
+
         ExcelEditCommit.NoteClosingOrSaving();
         RemoveHiddenSheet(wb);
+    }
+
+    private static readonly CloseHold CloseHold = new();
+
+    /// <summary>The formula entered last is for this workbook and not in yet: see <see cref="CloseHold" />.</summary>
+    private static bool HoldsClose(Excel.Workbook wb)
+    {
+        try
+        {
+            if (!FormulaBarOverlay.GoingInAnyThread && !KeyGate.IsEnterOnItsWay)
+                return false;
+            // No edit yet: the keys kept are for the cell in front.
+            var book = FormulaBarOverlay.EditSourceAnyThread?.Workbook ?? ActiveSource()?.Workbook;
+            if (!CloseHold.Holds(KeyGate.HasUserJustActed, FormulaBarNative.IsSessionEnding, book == wb.Name, Environment.TickCount))
+                return false;
+            Logger.Info("FormulaBar: the workbook was closed before the formula was in: it stays open");
+            Post(o => o.Tell("The workbook was closed before the formula was in its cell, so it stays open. Close it again once the formula is in."));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/hold a close", ex);
+            return false;
+        }
     }
 
     private static void OnWorkbookBeforeSave(Excel.Workbook wb, bool saveAsUi, ref bool cancel)
@@ -788,10 +820,14 @@ internal static partial class FormulaBarCommand
             switch (end)
             {
                 case CommitEnd.Written written:
+                    FormulaBarOverlay.NoteIsIn();
                     AfterCommit(written.Window, written.Request);
                     written.Last?.Invoke();
+                    if (CloseHold.End())
+                        Post(o => o.Tell("The formula is in. The workbook stayed open for it: close it again."));
                     break;
                 case CommitEnd.Refused refused:
+                    CloseHold.End();
                     Refuse(refused.Message);
                     break;
                 case CommitEnd.ExcelCloses:
