@@ -251,7 +251,7 @@ public sealed class GatherRowVmTests
     [Fact]
     public void RhsShown_FollowsTheFormula()
     {
-        var vm = new GatherRowVm(Row(Ref(1, 1), BindingRole.Step, rhs: "rate*2"));
+        var vm = new GatherRowVm(Row(Ref(1, 1), BindingRole.Step, rhs: "rate*2"), true);
         var raised = new List<string?>();
         vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
@@ -260,7 +260,7 @@ public sealed class GatherRowVmTests
         Assert.Equal("r*2", vm.RhsShown);
         Assert.Contains(nameof(GatherRowVm.RhsShown), raised);
 
-        var other = new GatherRowVm(Row(new FormulaRef(Cell("Sheet2", 1, 1)), rhs: "Sheet2!A1"));
+        var other = new GatherRowVm(Row(new FormulaRef(Cell("Sheet2", 1, 1)), rhs: "Sheet2!A1"), true);
         Assert.Equal("Sheet2!A1", other.RhsShown);
         other.ShowInFormula(null, new UI.Theming.CodeLine("", Array.Empty<string>()), true, false, false);
         Assert.Equal("Sheet2!A1", other.CellNote);
