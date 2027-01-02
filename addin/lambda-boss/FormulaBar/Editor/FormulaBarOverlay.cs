@@ -1087,10 +1087,30 @@ internal sealed class FormulaBarOverlay : Window
         if (source is not null)
         {
             KeyGate.Hold();
+            // Excel's thread gives the sheet the keyboard. Asked from here as well, at about the same time,
+            // Excel's window often came in front of ours.
             CancelRequested?.Invoke(source);
+            FocusExcelIfStillHere();
         }
+        else
+        {
+            FocusExcel();
+        }
+    }
 
-        FocusExcel();
+    /// <summary>Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit.</summary>
+    private void FocusExcelIfStillHere()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!IsActive || IsEditing || _committing)
+                return;
+            Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
+            FocusExcel();
+        };
+        timer.Start();
     }
 
     /// <summary>
