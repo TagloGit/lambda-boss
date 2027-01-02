@@ -414,6 +414,7 @@ internal sealed class FormulaBarOverlay : Window
     public void SetStatus(string? message)
     {
         _statusPasses = false;
+        _noticeAt = null;
         Status = message ?? "";
         _status.Text = _isNotSaved && IsEditing ? $"{Status} {SaveHold.NotSaved}".TrimStart() : Status;
         _status.Visibility = _status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -430,13 +431,44 @@ internal sealed class FormulaBarOverlay : Window
         _passesFrom = Environment.TickCount + 1000;
     }
 
-    /// <summary>A message in an edit as well as outside one.</summary>
+    /// <summary>
+    ///     A message the user has to act on, in an edit as well as outside one. There it stays for as long as
+    ///     <see cref="Notice" /> says, also on a cell where the bar is hidden.
+    /// </summary>
     public void Tell(string message)
     {
+        SetStatus(message);
         if (IsEditing)
-            SetStatus(message);
-        else
-            SetPassingStatus(message);
+            return;
+        _noticeAt = Environment.TickCount;
+        FollowNotice();
+    }
+
+    private int? _noticeAt;
+    private NoticeStrip? _notice;
+
+    /// <summary>Takes the message away once it's no longer due, and shows it under Excel's bar while ours is hidden.</summary>
+    private void FollowNotice()
+    {
+        try
+        {
+            if (_noticeAt is { } at && !Notice.IsDue(at, KeyGate.ExcelActedAt, Environment.TickCount))
+                SetStatus(null);
+            var bar = _noticeAt is null || IsVisible || !_barThere ? null : FormulaBarNative.RectOf(FormulaBarNative.FindFormulaBar(_xlMain));
+            if (bar is not { IsEmpty: false } rect)
+            {
+                if (_notice?.IsVisible == true)
+                    _notice.Hide();
+                return;
+            }
+
+            _notice ??= new NoticeStrip(new WindowInteropHelper(this).EnsureHandle());
+            _notice.ShowUnder(rect, _status.Text, VisualTreeHelper.GetDpi(this).DpiScaleY);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/notice", ex);
+        }
     }
 
     /// <summary>The save went through after all, without the formula.</summary>
@@ -582,6 +614,9 @@ internal sealed class FormulaBarOverlay : Window
         Theme.Changed -= OnOptionsChanged;
         _options?.Close();
         _keySheet.Close();
+        _notice?.Close();
+        _notice = null;
+        _noticeAt = null;
         _poll.Stop();
         _settle.Stop();
         _editingFlag = false;
@@ -1465,6 +1500,12 @@ internal sealed class FormulaBarOverlay : Window
     // ------------------------------------------------------------ following the bar
 
     private void Poll()
+    {
+        FollowBar();
+        FollowNotice();
+    }
+
+    private void FollowBar()
     {
         try
         {
