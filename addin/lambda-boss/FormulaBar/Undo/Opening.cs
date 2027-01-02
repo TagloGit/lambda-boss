@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace LambdaBoss.FormulaBar.Undo;
 
 /// <summary>
@@ -22,13 +24,21 @@ internal sealed class Opening
     private const int Failed = 4;
 
     private readonly Func<int> _now;
+    private readonly Func<double> _clock;
+    private readonly double _askedAt;
+    private double _startedAt = double.NaN;
+    private double _takingAt = double.NaN;
+    private double _keyboardAt = double.NaN;
     private int _lookedAt;
     private int _age;
     private int _state;
     private volatile bool _tookKeyboard;
 
-    public Opening(Func<int>? now = null)
+    /// <param name="clock">In ms, for the log only: finer than <paramref name="now" />.</param>
+    public Opening(Func<int>? now = null, Func<double>? clock = null)
     {
+        _clock = clock ?? (() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency);
+        _askedAt = _clock();
         _now = now ?? (() => Environment.TickCount);
         _lookedAt = _now();
     }
@@ -36,22 +46,43 @@ internal sealed class Opening
     /// <summary>For the log.</summary>
     public string State => Volatile.Read(ref _state) switch { Asked => "asked", Started => "started", Focusing => "taking the keyboard", Open => "open", _ => "failed" };
 
+    /// <summary>For the log: how long after the key the overlay had its turn, went for the keyboard, and had it.</summary>
+    public string Times => $"its turn {After(ref _startedAt)}, goes for the keyboard {After(ref _takingAt)}, has it {After(ref _keyboardAt)}";
+
+    private string After(ref double at)
+    {
+        var then = Volatile.Read(ref at);
+        return double.IsNaN(then) ? "never" : FormattableString.Invariant($"after {then - _askedAt:0.0} ms");
+    }
+
     public bool IsOpen => Volatile.Read(ref _state) == Open;
 
     /// <summary>Excel has the keys: nothing may go to this edit any more, even before the overlay has ended it.</summary>
     public bool IsGivenUp => Volatile.Read(ref _state) == Failed;
 
     /// <summary>The overlay begins. False: too late.</summary>
-    public bool Start() => Interlocked.CompareExchange(ref _state, Started, Asked) == Asked;
+    public bool Start()
+    {
+        Volatile.Write(ref _startedAt, _clock());
+        return Interlocked.CompareExchange(ref _state, Started, Asked) == Asked;
+    }
 
     /// <summary>The overlay is about to take the keyboard. False: too late, it may not.</summary>
-    public bool TakeKeyboard() => _tookKeyboard = Interlocked.CompareExchange(ref _state, Focusing, Started) == Started;
+    public bool TakeKeyboard()
+    {
+        Volatile.Write(ref _takingAt, _clock());
+        return _tookKeyboard = Interlocked.CompareExchange(ref _state, Focusing, Started) == Started;
+    }
 
     /// <summary>It took the keyboard, even if it didn't open: keys may wait for it.</summary>
     public bool TookKeyboard => _tookKeyboard;
 
     /// <summary>It has the keyboard, and is open.</summary>
-    public void Opened() => Interlocked.CompareExchange(ref _state, Open, Focusing);
+    public void Opened()
+    {
+        Volatile.Write(ref _keyboardAt, _clock());
+        Interlocked.CompareExchange(ref _state, Open, Focusing);
+    }
 
     /// <summary>The overlay couldn't open, and has undone what it began.</summary>
     public void Fail()
