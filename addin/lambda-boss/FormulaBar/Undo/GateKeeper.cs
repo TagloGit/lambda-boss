@@ -505,13 +505,18 @@ internal sealed class GateKeeper
     public const string OrderUnknown = "typed around a change of workbook: their order isn't known";
     private bool _keptByExcel;
     private bool _keptByOverlay;
-    private int _keptFrom;
+
+    // As the keeping began: the workbook in front, since when, and the formula's. Then whether the user has changed it.
+    private long _keptIn;
+    private int _keptInSince;
+    private long _keptHome;
+    private bool _hasChanged;
 
     /// <summary>A new keeping begins: not within one still going on.</summary>
     private void NoteHold()
     {
         if (_mode == Mode.Open)
-            _keptFrom = _world.Now;
+            (_keptIn, _keptInSince, _keptHome, _hasChanged) = (_world.LastWindow, _world.WindowSince, EditWindow, false);
     }
 
     /// <summary>Which of the threads keeps letters.</summary>
@@ -521,23 +526,38 @@ internal sealed class GateKeeper
             _keptByExcel = _keptByOverlay = false;
         _keptByExcel |= _world.OnExcelThread;
         _keptByOverlay |= !_world.OnExcelThread;
+        NoteChange();
+    }
+
+    /// <summary>
+    ///     Entered in another workbook, the formula brings its own back: that isn't the user's doing, and leaves no
+    ///     doubt about the order.
+    /// </summary>
+    private void NoteChange()
+    {
+        if (_world.WindowSince != _keptInSince && (_keptIn == _keptHome || _world.LastWindow != _keptHome))
+            _hasChanged = true;
     }
 
     /// <summary>
     ///     Both threads keep letters, and another workbook came in front meanwhile: each can have some from before
     ///     and some from after. Played back in the wrong order they can make a valid formula, with a wrong value.
     /// </summary>
-    private bool IsOrderUnknown => _keptByExcel && _keptByOverlay && _world.WindowSince - _keptFrom >= 0 && _held.Any(k => !k.Up && IsLetter(k.Vk));
+    private bool IsOrderUnknown()
+    {
+        NoteChange();
+        return _keptByExcel && _keptByOverlay && _hasChanged && _held.Any(k => !k.Up && IsLetter(k.Vk));
+    }
 
     public const string KeyLate = "it came to Excel as the overlay took the keyboard";
 
-    /// <summary>The same of Enter, Tab or Esc: nothing is missing from the entry.</summary>
-    public const string EnterLate = "an Enter, Tab or Esc " + KeyLate;
+    /// <summary>The same of an Enter: nothing is missing from the entry. An Esc or a Tab can have been for a suggestion.</summary>
+    public const string EnterLate = "an Enter: " + KeyLate;
 
     /// <summary>A key of an open entry that can't be put in its place: lost, and what is typed on with it.</summary>
     public void LoseKey(KeyStroke key)
     {
-        var why = Enters(key) ? EnterLate : KeyLate;
+        var why = key.Vk == CommitKeys.VkReturn ? EnterLate : KeyLate;
         _world.Dropped(new[] { key }, why);
         Lose(1, why);
     }
@@ -1504,7 +1524,7 @@ internal sealed class GateKeeper
 
         var front = _world.Front;
         var acts = keys.Count > 0 || click;
-        if (IsOrderUnknown)
+        if (IsOrderUnknown())
         {
             Drop(OrderUnknown);
             return;
