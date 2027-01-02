@@ -950,9 +950,10 @@ internal sealed class FormulaBarOverlay : Window
         _options.Activate();
     }
 
-    /// <summary>The options window goes and comes back with Excel's.</summary>
-    private void ShowOptionsWith(bool excelShown)
+    /// <summary>The options window goes and comes back with Excel's, whether or not the bar shows there (Protected View).</summary>
+    private void ShowOptionsWithExcel()
     {
+        var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
         if (_options is not { } window || window.IsVisible == excelShown)
             return;
         window.ShowActivated = false;
@@ -1120,7 +1121,7 @@ internal sealed class FormulaBarOverlay : Window
             }
 
             var excelShown = FormulaBarNative.IsWindowVisible(_xlMain) && !FormulaBarNative.IsIconic(_xlMain);
-            ShowOptionsWith(excelShown);
+            ShowOptionsWithExcel();
             if (IsFloating)
             {
                 _barThere = excelShown;
