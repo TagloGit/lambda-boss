@@ -120,7 +120,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Sheet (Ready, grid focused) | F2 | edit the active cell in the overlay, caret at the end |
 | Sheet | `=` | start a new formula in the overlay (`FormulaBarEqualsStartsEdit`) |
 | Editing | Enter, Shift+Enter | close open brackets, then Excel's own Enter: it writes, moves and wraps as set in Excel |
-| Editing | Tab, Shift+Tab | Excel's: write and move right or left (option `tab`: two spaces); in a list, or straight after a name, complete it |
+| Editing | Tab, Shift+Tab | Excel's: write and move right or left (option `tab`: two spaces); in a list, or inside a LET straight after a name, complete it |
 | Editing | Ctrl+Enter, Ctrl+Shift+Enter | Excel's: fill the selection, or an array formula (option `ctrl-enter`: new line) |
 | Editing | Alt+Enter | new line, always |
 | Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
@@ -233,24 +233,26 @@ played back. Clicks on the sheet during the write are swallowed.
 ### Committing (option `commit`)
 
 - **`excel` (default).** The overlay hands the text to Excel's own edit: clipboard, focus to the
-  grid, then one `SendInput` batch (F2, select all, Ctrl+V, the user's finishing key). 65–140 ms in
-  the VM. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
+  grid, F2, and once Excel is seen to be editing one `SendInput` batch (select all, Ctrl+V, the
+  user's finishing key). 65–140 ms in the VM. Undo, redo, moving and filling are Excel's. The user's clipboard is put back.
 - **Keys typed meanwhile** are held by a keyboard hook on both threads (`KeyGate`) and played back in
-  order. Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
+  order. Nothing is sent unless this Excel is in front, or while Alt or Win is down (the user may be
+  switching programs). Our own keys carry scan codes no keyboard sends, so the other hooks can tell them apart.
 - **When Excel objects**, its dialog is read and closed, its edit left, and the overlay comes back
   with the text and Excel's reason. Keys typed after that Enter are dropped. A circular reference is
   a warning, not a refusal: its dialog stays for the user. Excel's offer to correct a typo is shown
-  as a reason, not applied.
+  as a reason, not applied. Known limit: a validation warning that offers Yes or No is answered No.
 - **Written directly instead** (`CommitRoute`, logged): option `direct`, separators other than `,`
-  and `.`, R1C1, a number in a percent cell, or no clipboard or keyboard to be had. `DirectUndo`
+  and `.`, R1C1, a number in a percent cell, F2 not opening an edit (a macro has the key), or no clipboard or keyboard to be had. `DirectUndo`
   then offers Ctrl+Z and Ctrl+Y over the bar's own edits, 100 deep. Any other edit ends that list,
   as Excel clears it. An array formula written this way can't be undone.
 
 ### Evaluating without touching undo
 
 `SheetEvaluator` uses `Worksheet.Evaluate` when the shortened formula is at most 255 characters and
-nothing in it, or in the names it reads, is known to differ: `INDIRECT`, `CELL`, `@`, `[@…]`, an
-add-in's function, or a `#VALUE!` that a cell might show as `#CALC!`. The rest go to the hidden sheet,
+nothing in it, or in the names it reads, is known to differ: `INDIRECT`, `CELL`, `@`, `[@…]`,
+another workbook, an add-in's function; nor does the result hold `#REF!`, `#NAME?`, or a `#VALUE!`
+that a cell might show as `#CALC!`. The rest go to the hidden sheet,
 under the option `eval-undo`. With `ask` the result is `NeedsConfirm`, and the same request again
 within 5 s goes ahead; with nothing to undo it doesn't ask.
 

@@ -50,7 +50,13 @@ internal static class KeyGate
     private static int _batchLeft;
     private static int _playBackLeft;
     private static int _playedAt;
+
+    private const int SwitchLookMs = 20;
+    private static readonly Timer Again = new(_ => ReleaseIfAsked(), null, Timeout.Infinite, Timeout.Infinite);
     private static bool _releaseAsked;
+
+    /// <summary>When a release began to wait for Alt or Win to come up; null: none is waiting.</summary>
+    private static int? _switchingSince;
 
     private static FormulaBarNative.HookProc? _proc; // kept alive while installed
     private static IntPtr _excelHook;
@@ -91,6 +97,7 @@ internal static class KeyGate
         {
             _since = Environment.TickCount;
             _releaseAsked = false;
+            _switchingSince = null;
             _mode = Mode.Holding;
         }
     }
@@ -108,6 +115,13 @@ internal static class KeyGate
             else
                 PlayBackLocked();
         }
+    }
+
+    private static void ReleaseIfAsked()
+    {
+        lock (Gate)
+            if (_mode == Mode.Holding && _releaseAsked && _playBackLeft <= 0)
+                PlayBackLocked();
     }
 
     /// <summary>
@@ -134,13 +148,17 @@ internal static class KeyGate
 
     /// <summary>
     ///     Opens the gate and forgets everything. No key is pressed: the only ones sent let go of a
-    ///     modifier we pressed and the user has released since.
+    ///     modifier the user has released, which we pressed or whose release we kept.
     /// </summary>
     private static void GiveUpLocked()
     {
-        var up = CommitKeys.StillDownByUs(PressedByUs, Held).Where(IsDown).Select(m => new KeyStroke(m, true)).ToList();
+        var let = CommitKeys.StillDownByUs(PressedByUs, Held).Where(IsDown);
+        if (IsOurs(FormulaBarNative.GetForegroundWindow()))
+            let = let.Union(CommitKeys.UpsHeldBack(HeldAgain.Concat(Held)));
+        var up = let.Select(m => new KeyStroke(m, true)).ToList();
         _mode = Mode.Open;
         _releaseAsked = false;
+        _switchingSince = null;
         _playBackLeft = 0;
         HeldAgain.Clear();
         Held.Clear();
@@ -148,6 +166,7 @@ internal static class KeyGate
         if (up.Count > 0)
             Send(up, PlayBackScan);
         PressedByUs.Clear();
+        Again.Change(Timeout.Infinite, Timeout.Infinite);
     }
 
     /// <summary>
@@ -172,7 +191,7 @@ internal static class KeyGate
     {
         lock (Gate)
         {
-            if (front == IntPtr.Zero || FormulaBarNative.GetForegroundWindow() != front)
+            if (front == IntPtr.Zero || IsSwitching || FormulaBarNative.GetForegroundWindow() != front)
                 return false;
             Released.AddRange(released);
             Volatile.Write(ref _batchLeft, keys.Count);
@@ -184,11 +203,42 @@ internal static class KeyGate
     public static List<ushort> HeldModifiers() =>
         CommitKeys.Modifiers.Where(IsDown).ToList();
 
+    /// <summary>Modifiers let go while the gate held: Excel has to hear of it before the next key.</summary>
+    public static List<ushort> UpsHeldBack()
+    {
+        lock (Gate)
+            return CommitKeys.UpsHeldBack(HeldAgain.Concat(Held));
+    }
+
+    /// <summary>Alt or Win is down: letting it go, or any key with it, could act on another program.</summary>
+    public static bool IsSwitching => CommitKeys.Switching.Any(IsDown);
+
     public static bool IsDown(ushort vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private static void PlayBackLocked()
     {
         var keys = CommitKeys.PlayBack(Released, HeldAgain.Concat(Held).ToList());
+        keys.AddRange(CommitKeys.LeftDown(keys, Released, IsDown).Select(m => new KeyStroke(m, true)));
+        if (keys.Count > 0 && IsSwitching)
+        {
+            // Windows can think Alt or Win is down when it isn't (its release went to a locked screen).
+            var now = Environment.TickCount;
+            _switchingSince ??= now;
+            if (now - _switchingSince > ForgottenMs)
+            {
+                Logger.Info("FormulaBar: Alt or Win down for 10 s: the keyboard is the user's again");
+                GiveUpLocked();
+                return;
+            }
+
+            // Look again once it's up, and see then who is in front.
+            _releaseAsked = true;
+            _mode = Mode.Holding;
+            Again.Change(SwitchLookMs, Timeout.Infinite);
+            return;
+        }
+
+        _switchingSince = null;
         Released.Clear();
         HeldAgain.Clear();
         Held.Clear();
@@ -247,7 +297,10 @@ internal static class KeyGate
                     if (_mode == Mode.Holding && Environment.TickCount - _since > ForgottenMs)
                     {
                         Logger.Info("FormulaBar: keys held for 10 s: letting them go");
-                        PlayBackLocked();
+                        if (IsSwitching)
+                            GiveUpLocked();
+                        else
+                            PlayBackLocked();
                     }
 
                     var ours = scan == PlayBackScan;

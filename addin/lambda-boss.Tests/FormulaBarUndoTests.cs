@@ -35,13 +35,17 @@ public class CommitKeysTests
     }
 
     [Fact]
-    public void OpenEdit_HeldAlt_DoesNotComeUpAlone()
+    public void UpsHeldBack_AreModifiersWhoseLastStrokeIsUp()
     {
-        var keys = CommitKeys.OpenEdit(new[] { Alt });
-        Assert.Equal(new[]
-        {
-            Down(CommitKeys.VkNothing), Up(CommitKeys.VkNothing), Up(Alt), Down(CommitKeys.VkF2), Up(CommitKeys.VkF2)
-        }, keys);
+        Assert.Equal(new[] { Ctrl },
+            CommitKeys.UpsHeldBack(new[] { Up(Ctrl), Up(CommitKeys.VkReturn), Up(Shift), Down(Shift) }));
+    }
+
+    [Fact]
+    public void LeftDown_IsAModifierLetGoInAnotherProgram()
+    {
+        var keys = new[] { Down(Ctrl), Down(A), Up(A), Down(Alt), Down(Shift) };
+        Assert.Equal(new[] { Alt }, CommitKeys.LeftDown(keys, new[] { Ctrl }, vk => vk == Shift));
     }
 
     [Fact]
