@@ -452,6 +452,7 @@ internal static class FormulaBarCommand
         // Typed on at once, =SUM( would put SUM( on the sheet: keep it until the overlay has the keyboard.
         KeyGate.Hold();
         FormulaBarOverlay.Opening();
+        KeyGate.ReleaseOnceOpen();
         Post(o =>
         {
             try
@@ -461,7 +462,6 @@ internal static class FormulaBarCommand
             finally
             {
                 FormulaBarOverlay.Opened();
-                KeyGate.Release();
             }
         });
         return true;
@@ -755,7 +755,19 @@ internal static class FormulaBarCommand
             ExcelAsyncUtil.QueueAsMacro(ReadActiveCell); // once the user has answered it
         else
             ReadActiveCell();
-        Post(_ => KeyGate.Release());
+        ReleaseToExcel();
+    }
+
+    /// <summary>
+    ///     Plays the kept keys back to Excel, once the overlay has taken those still waiting for it
+    ///     (below input in priority): released sooner, such a key would come after later ones.
+    /// </summary>
+    private static void ReleaseToExcel()
+    {
+        if (_dispatcher is { HasShutdownStarted: false } dispatcher)
+            dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(KeyGate.Release));
+        else
+            KeyGate.Release();
     }
 
     /// <summary>
@@ -839,7 +851,7 @@ internal static class FormulaBarCommand
             finally
             {
                 _ownSelection = false;
-                KeyGate.Release();
+                ReleaseToExcel();
             }
         });
 

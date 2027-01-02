@@ -325,8 +325,11 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public static void Opening() => _openingFlag = true;
 
-    /// <summary>The overlay has opened, or couldn't.</summary>
+    /// <summary>The overlay has the keyboard, or couldn't open.</summary>
     public static void Opened() => _openingFlag = false;
+
+    /// <summary>Any thread: between <see cref="Opening" /> and <see cref="Opened" />.</summary>
+    public static bool OpeningAnyThread => _openingFlag;
 
     /// <summary>Any thread: the cell being edited (pointing qualifies references against it).</summary>
     public static SourceCell? EditSourceAnyThread => _editSourceFlag;
@@ -415,10 +418,7 @@ internal sealed class FormulaBarOverlay : Window
     public bool BeginEdit(string? initialText, bool caretAtEnd)
     {
         if (Source is null)
-        {
-            _openingFlag = false;
             return false;
-        }
 
         if (!IsEditing)
         {
@@ -434,7 +434,6 @@ internal sealed class FormulaBarOverlay : Window
             EditStarted?.Invoke(this, EventArgs.Empty);
         }
 
-        _openingFlag = false;
         if (initialText is not null)
         {
             Editor.Document.Text = initialText;
