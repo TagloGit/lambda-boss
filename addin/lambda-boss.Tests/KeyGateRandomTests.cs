@@ -62,6 +62,20 @@ public class KeyGateRandomTests
 
     private const int KnownMoves = 4; // of 6000; 9 of 20,000, with a click in every third play-back
 
+    /// <summary>
+    ///     Excel's thread, then the overlay's, then Excel's again: the last keys stay last. Some of these still go
+    ///     wrong, mostly where the user leaves an open formula; those known are allowed.
+    /// </summary>
+    [Fact]
+    public void KeysForTheOtherWorkbook_DontGetBetweenTheFormulas()
+    {
+        const int known = 20;
+        Assert.Null(new Typing(1037, tellsTies: true, toGrid: true).Run()); // was entered with only "="
+        var wrong = Enumerable.Range(1, 6000).Select(seed => new Typing(seed, tellsTies: true, toGrid: true).Run())
+            .Count(f => f is not null && (f.StartsWith("KEYS") || f.StartsWith("HOLE") || f.StartsWith("DROPPED other")));
+        Assert.True(wrong <= known, $"{wrong} of 6000 with keys missing or out of place, {known} known");
+    }
+
     private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0, bool moves = false)
     {
         string? Fault(int seed, bool tellsTies) =>
@@ -508,6 +522,7 @@ public class KeyGateRandomTests
         private readonly record struct Typed(ushort Vk, bool Shift, bool Ctrl, bool Alt, bool Caps);
 
         private readonly bool _tellsTies;
+        private readonly bool _toGrid;
         private readonly Random _random;
         private readonly GateKeeper _gate;
         private readonly StringBuilder _log = new();
@@ -609,9 +624,11 @@ public class KeyGateRandomTests
         /// <param name="books">Another workbook of this Excel comes in front during commits.</param>
         /// <param name="moves">A click on the title bar takes the keyboard from the overlay during play-backs. Left out: with AltGr.</param>
         /// <param name="thereAndBack">See <see cref="ThereAndBackBetweenWorkbooks_SeldomGoesWrong" />.</param>
+        /// <param name="toGrid">After a change of workbook the other one's grid has the keyboard, not the overlay.</param>
         /// <param name="tellsTies">In a commit, the gate hears which of a key and a click on the same tick came first. No real one can.</param>
-        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false, bool tellsTies = false)
+        public Typing(int seed, bool swallows = false, bool gaps = false, bool books = false, bool thereAndBack = false, bool moves = false, bool tellsTies = false, bool toGrid = false)
         {
+            _toGrid = toGrid;
             _tellsTies = tellsTies;
             _moves = moves;
             _books = books;
@@ -628,7 +645,7 @@ public class KeyGateRandomTests
 
         public int Now { get; private set; } = 1000;
         public bool OnExcelThread => _running == Who.Excel;
-        public bool IsCommitting => _committing;
+        public bool IsCommitting => _committing && !_isTypedFirst;
 
         /// <summary>The time Windows gives a key or a click: no finer than this.</summary>
         private int Ticks => Now - Now % 15;
@@ -830,6 +847,8 @@ public class KeyGateRandomTests
                 return;
             _switchedKeeping = AreKeysWaiting;
             BookInFront(3 - _book);
+            if (_toGrid && _front == Who.Overlay)
+                _front = _ours = Who.Excel;
             _goesBackTo = 0;
             Note($"workbook {_book} in front");
         }
@@ -1200,11 +1219,14 @@ public class KeyGateRandomTests
                 _noFrontUntil = Now + _random.Next(12);
         }
 
+        /// <summary>See tellsTies: the key now taken was typed before the click it shares a tick with.</summary>
+        private bool _isTypedFirst;
+
         private int MadeOf(Event key)
         {
-            var typedFirst = _tellsTies && _committing && _running == Who.Overlay
-                             && !_queues[Who.Excel].Any(c => c.IsClick && c.Made == key.Made && c.Number < key.Number);
-            return typedFirst ? key.Made - 1 : key.Made;
+            _isTypedFirst = _tellsTies && _committing && _running == Who.Overlay
+                            && !_queues[Who.Excel].Any(c => c.IsClick && c.Made == key.Made && c.Number < key.Number);
+            return key.Made;
         }
 
         /// <summary>

@@ -3,9 +3,9 @@ using System.Collections;
 namespace LambdaBoss.FormulaBar.Undo;
 
 /// <summary>
-///     Keys kept while the keyboard goes from one thread to the other, in the order typed. A key the
-///     first thread takes was typed before every key the second one takes, even when it comes later
-///     (the first was busy).
+///     Keys kept while the keyboard goes from one thread to the other, in the order typed. Of two whose
+///     times don't tell, the one the first thread takes was typed first, even when it comes later (the
+///     first was busy).
 /// </summary>
 internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
 {
@@ -22,12 +22,26 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
     /// <summary>The keyboard changes hands again: every key so far was typed before.</summary>
     public void HandOver() => _fromFirst = _keys.Count;
 
-    /// <param name="made">See <see cref="AddClick" />.</param>
+    /// <summary>
+    ///     In its place by the time it was made: the keyboard can have gone back and forth (the user went to another
+    ///     workbook while the overlay was opening). Only on the same tick does the thread decide.
+    /// </summary>
+    /// <param name="made">See <see cref="AddClick" />. Null: not known, so the thread decides.</param>
     public void Add(KeyStroke key, bool onFirstThread, (int At, bool MayOvertake)? made = null)
     {
-        var at = onFirstThread ? _fromFirst++ : _keys.Count;
+        var at = onFirstThread ? _fromFirst : _keys.Count;
+        if (made is { } its)
+        {
+            while (at > 0 && _made[at - 1] is { } before && before.At - its.At > 0)
+                at--;
+            while (at < _keys.Count && _made[at] is { } after && after.At - its.At < 0)
+                at++;
+        }
+
         _keys.Insert(at, key);
         _made.Insert(at, made);
+        // What the first thread takes next was made after this one.
+        _fromFirst = onFirstThread ? Math.Max(_fromFirst, at) + 1 : at < _fromFirst ? _fromFirst + 1 : _fromFirst;
     }
 
     /// <summary>
@@ -42,7 +56,7 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
         while (madeAt is { } click && at > 0 && _made[at - 1] is { } key && (key.At - click > 0 || (key.At == click && key.MayOvertake)))
             at--;
         _keys.Insert(at, CommitKeys.Click);
-        _made.Insert(at, null);
+        _made.Insert(at, madeAt is { } its ? (its, false) : null);
         _fromFirst = _keys.Count;
     }
 
