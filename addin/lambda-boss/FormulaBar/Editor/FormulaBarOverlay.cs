@@ -1087,8 +1087,8 @@ internal sealed class FormulaBarOverlay : Window
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             var scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
             var grow = IsEditing || HasExtras() || Editor.FontSize > FormulaBarTheme.FontSize;
-            if (IsEditing && _editPlace is { IsEmpty: false } cell)
-                barRect = OverlayGeometry.AtCell(cell, OverlayGeometry.ToPixels(TextWidthDips(), scale), barRect.Left, barRect.Right);
+            if (IsEditing && _editPlace is { IsEmpty: false } cell && FormulaBarNative.RectOf(_xlMain) is { } excel)
+                barRect = OverlayGeometry.AtCell(cell, OverlayGeometry.ToPixels(TextWidthDips(), scale), excel.Left, excel.Right);
             var target = OverlayGeometry.Docked(barRect, ContentHeightDips(), scale, grow, FormulaBarNative.WorkAreaBottom(hwnd));
             if (_lastRect != target)
             {

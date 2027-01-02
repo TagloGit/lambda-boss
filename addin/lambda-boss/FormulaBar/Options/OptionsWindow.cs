@@ -48,6 +48,7 @@ internal sealed class OptionsWindow : Window
         AutomationProperties.SetAutomationId(_off, "TurnOff");
         var close = new Button { Content = "Close", IsCancel = true, MinWidth = 80, Padding = new Thickness(10, 3, 10, 3) };
         close.Click += (_, _) => Close();
+        AutomationProperties.SetAutomationId(close, "CloseOptions");
         var bottom = new DockPanel { Margin = new Thickness(14, 8, 14, 12) };
         DockPanel.SetDock(close, Dock.Right);
         _offNote = new TextBlock
@@ -155,7 +156,7 @@ internal sealed class OptionsWindow : Window
             var changed = FormulaBarOptions.All.Count(FormulaBarOptions.IsChanged);
             var preset = BarPresets.All.First(p => p.Id == FormulaBarOptions.Preset).Label;
             note.Text = changed == 0
-                ? $"Everything is as {preset} sets it."
+                ? "All as the preset sets them."
                 : $"{changed} changed from {preset}, in bold. Choosing a preset drops them.";
             reset.Visibility = changed == 0 ? Visibility.Collapsed : Visibility.Visible;
         });
@@ -214,7 +215,7 @@ internal sealed class OptionsWindow : Window
         var link = new Hyperlink(new Run(text)) { Foreground = FormulaBarTheme.CardLink };
         link.Click += (_, _) => act();
         AutomationProperties.SetAutomationId(link, id);
-        return new TextBlock(link);
+        return new TextBlock(link) { HorizontalAlignment = HorizontalAlignment.Left };
     }
 
     private Control Toggle(BarOption option)
