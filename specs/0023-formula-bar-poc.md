@@ -215,7 +215,7 @@ taste decides, both ways exist behind an option.
   but pins go when the edit ends. `line` has no pins.
 - **Excel's habit.** There F9 replaces the text and Ctrl+Z or Esc brings it back. Here F9 changes nothing,
   so the first Ctrl+Z or Esc after it only closes the result (`ResultClosing`), also one still on its
-  way; held down, it does no more. A value that came by itself never takes the Esc. Where F9 replaces,
+  way ("Working out the value…" after 300 ms); held down, it does no more. A value that came by itself never takes the Esc. Where F9 replaces,
   Ctrl+Z brings the formula back.
 - **Undo.** Each evaluation says who wants it (`EvalGate`): the value at the caret is worked out only
   if that is free, whatever the options say; what follows by itself (pins, steps, `)`) never counts as
