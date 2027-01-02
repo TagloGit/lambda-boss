@@ -711,7 +711,7 @@ internal sealed class FormulaBarOverlay : Window
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
         else
-            StayInFront("cell shown");
+            StayInFront();
         UpdateFlags();
         if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
@@ -1090,10 +1090,30 @@ internal sealed class FormulaBarOverlay : Window
         if (source is not null)
         {
             KeyGate.Hold(entering: true);
+            // Excel's thread gives the sheet the keyboard. Asked from here as well, at about the same time,
+            // Excel's window often came in front of ours.
             CancelRequested?.Invoke(source);
+            FocusExcelIfStillHere();
         }
+        else
+        {
+            FocusExcel();
+        }
+    }
 
-        FocusExcel();
+    /// <summary>Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit.</summary>
+    private void FocusExcelIfStillHere()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!IsActive || IsEditing || _committing)
+                return;
+            Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
+            FocusExcel();
+        };
+        timer.Start();
     }
 
     /// <summary>
@@ -1418,7 +1438,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_xlMain != IntPtr.Zero)
             FormulaBarNative.SetForegroundWindow(_xlMain);
-        StayInFront("at once");
+        StayInFront();
     }
 
     private void RefocusIfMouseUp()
@@ -1606,30 +1626,27 @@ internal sealed class FormulaBarOverlay : Window
             Show();
         }
 
-        StayInFront("poll");
+        StayInFront();
         UpdateFlags();
     }
 
     /// <summary>
-    ///     When an edit ends and Excel gets the keyboard, its window often comes in front of ours, though it
-    ///     owns it: Excel's own bar covered ours then, and the options window was gone.
+    ///     Excel's window can come in front of ours, though it owns it, when two threads bring it to the front at
+    ///     about the same time: Excel's own bar covered ours then, and the options window was gone.
     /// </summary>
-    private void StayInFront(string when)
+    private void StayInFront()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain) || !FormulaBarNative.IsBehind(hwnd, _xlMain))
+        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain))
             return;
-        FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
-        Logger.Info($"DIAG behind Excel, {when}; in front again: {!FormulaBarNative.IsBehind(hwnd, _xlMain)}");
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (FormulaBarNative.IsBehind(hwnd, _xlMain))
+            FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
     }
 
     private void HideByPoll()
     {
         if (IsVisible)
-        {
-            Logger.Info($"DIAG hide: barThere {_barThere}, excelEditing {FormulaBarKeyHook.ExcelEditingAnyThread}, view {_view}, editing {IsEditing}");
             Hide();
-        }
         _lastRect = null;
         UpdateFlags();
     }
