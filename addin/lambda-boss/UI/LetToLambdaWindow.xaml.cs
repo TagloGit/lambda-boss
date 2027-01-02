@@ -150,6 +150,8 @@ public partial class LetToLambdaWindow
     private readonly ObservableCollection<LetInputRow> _rows;
     private readonly bool _isStateStep;
     private readonly bool _stepsReadCells;
+    private readonly IReadOnlyList<(string Input, LetCell Cell)> _cells = Array.Empty<(string, LetCell)>();
+    private readonly string _absoluteNote;
     private string _foldName = "";
     private bool _madeRoom;
 
@@ -171,6 +173,8 @@ public partial class LetToLambdaWindow
         InitializeComponent();
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.ReadableWhenOff(SaveButton);
+        RowKeys.Attach(InputsList, LambdaNameBox, nameLast: true);
+        _absoluteNote = OptionalWarningText.Text;
         RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => NameErrorText.Visibility == Visibility.Visible);
         Ui.SetKey(CancelButton, "Esc");
         var layout = new DialogLayout(new DialogParts
@@ -209,6 +213,32 @@ public partial class LetToLambdaWindow
                 IsStateStepRow = stateStep != null,
                 SourceIndex = i
             }));
+
+        // A cell that a step reads itself stays as it is in the LAMBDA unless it is made an input.
+        if (Theme.Options.On && stateStep == null)
+        {
+            // A name that stands nowhere in the formula, so that it can't be taken for another there.
+            var taken = new HashSet<string>(parsed.Bindings.SelectMany(b => NameMarks.Words(b.RhsText).Prepend(b.Name))
+                .Concat(NameMarks.Words(parsed.Body)), StringComparer.OrdinalIgnoreCase);
+            var number = 1;
+            string Free()
+            {
+                while (!taken.Add($"input_{number}") || resolveExistingRefersTo($"input_{number}") != null)
+                    number++;
+                return $"input_{number}";
+            }
+
+            _cells = LetCells.In(parsed).Select(c => (Free(), c)).ToList();
+            foreach (var (input, cell) in _cells)
+                _rows.Add(new LetInputRow
+                {
+                    BindingName = input,
+                    ParamName = input,
+                    RhsPreview = cell.Cell + (cell.ReadBy == null ? ", read by the result" : $", read by {cell.ReadBy}"),
+                    DefaultExpression = cell.Cell,
+                    SourceIndex = _rows.Count
+                });
+        }
 
         foreach (var row in _rows)
             row.PropertyChanged += Row_PropertyChanged;
@@ -343,6 +373,9 @@ public partial class LetToLambdaWindow
     {
         var anyAbsolutized = _stepsReadCells || _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
+        var left = _cells.Where(c => _rows.Any(r => r.BindingName == c.Input && !r.Keep)).Select(c => c.Cell.Cell).ToList();
+        OptionalWarningText.Text = left.Count == 0 ? _absoluteNote
+            : $"Every call will read {string.Join(", ", left)} itself, whichever row it is in. Tick {(left.Count == 1 ? "it" : "one")} above to make it an input.";
         if (!anyAbsolutized || _madeRoom || !IsVisible)
             return;
         _madeRoom = true;
@@ -600,6 +633,7 @@ public partial class LetToLambdaWindow
     private LambdaGenerationRequest Request()
     {
         var inputs = _rows
+            .Where(r => r.Keep || _cells.All(c => c.Input != r.BindingName))
             .Select(r => new InputChoice(
                 r.BindingName,
                 r.ParamName.Trim(),
@@ -613,7 +647,9 @@ public partial class LetToLambdaWindow
                 _rows.First(r => r.Badge == LetInputRow.StateBadge).BindingName,
                 _rows.FirstOrDefault(r => r.Badge == LetInputRow.InputBadge)?.BindingName)
             : null;
-        return new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), _parsed, inputs, roles);
+        var let = _cells.Where(c => _rows.Any(r => r.BindingName == c.Input && r.Keep))
+            .Aggregate(_parsed, (made, c) => LetCells.WithInput(made, c.Input, c.Cell.Cell));
+        return new LambdaGenerationRequest(LambdaNameBox.Text.Trim(), let, inputs, roles);
     }
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)

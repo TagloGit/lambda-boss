@@ -18,6 +18,8 @@ public static class ThemeKeys
     public const string Border = "Lb.Border";
     public const string FieldBorder = "Lb.FieldBorder";
     public const string FocusBorder = "Lb.FocusBorder";
+    /// <summary>Behind text chosen in a box, drawn see-through.</summary>
+    public const string TextSelection = "Lb.TextSelection";
 
     // ---- colours: text
     public const string Text = "Lb.Text";
@@ -92,7 +94,7 @@ public static class ThemeKeys
     /// <summary>Every colour key: a palette must give each one.</summary>
     public static readonly IReadOnlyList<string> Colours = new[]
     {
-        Window, Surface, Field, FieldInset, Border, FieldBorder, FocusBorder,
+        Window, Surface, Field, FieldInset, Border, FieldBorder, FocusBorder, TextSelection,
         Text, Muted, Faint, Off, Heading, Name, Info, Hint,
         Error, FieldError, Warning, WarningSurface, WarningBorder, Success, NoteText,
         Accent, OnAccent, Badge, BadgeText, Button, ButtonBorder,
