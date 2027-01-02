@@ -91,7 +91,6 @@ public partial class SettingsWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (Commands.T534.Closing) return;
         e.Cancel = true;
         Hide();
     }
