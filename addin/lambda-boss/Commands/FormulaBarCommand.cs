@@ -822,7 +822,8 @@ internal static partial class FormulaBarCommand
         var fill = request.Fills ? app.ActiveWindow.RangeSelection : null;
         IntPtr window = OwnWindow(cell, out bool isActive);
         // The user can have gone to another workbook since: then Excel's window and selection are that one's.
-        if (!isActive || OtherWorkbookInFront(cell) is not null || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
+        // Another window on the same workbook has an active cell of its own, so the keys aren't for that either.
+        if (!isActive || window != _editWindow || OtherWorkbookInFront(cell) is not null || (fill is not null && (string)fill.Worksheet.Parent.Name != source.Workbook))
             return WriteFromElsewhere(cell, request, window);
 
         if (fill is not null)
@@ -924,7 +925,7 @@ internal static partial class FormulaBarCommand
     {
         if (request.Fills && _editSelection is { } noted && noted.Source == request.Source)
             request = request with { Fill = cell.Worksheet.Range[noted.Address] };
-        return WriteInstead(request, window, "another workbook is in front", tell: true);
+        return WriteInstead(request, window, "another window of Excel is in front", tell: true);
     }
 
     /// <summary>The direct route: writes the cell, with our own undo. Macro context.</summary>
