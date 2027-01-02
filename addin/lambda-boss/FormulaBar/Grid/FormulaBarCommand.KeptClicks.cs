@@ -226,9 +226,9 @@ internal static partial class FormulaBarCommand
         _ownSelection = true;
         try
         {
-            var done = NearBottom(click.Y, click.Grid) && SheetTabs.NameAt(click.X, click.Y) is { } tab
+            var done = BringToFront(click.Grid) || (NearBottom(click.Y, click.Grid) && SheetTabs.NameAt(click.X, click.Y) is { } tab
                 ? ShowTab(tab, click.Grid) is not null
-                : SelectCells(click);
+                : SelectCells(click));
             if (!done)
                 return false;
             ExcelEditCommit.FocusGrid(new IntPtr((int)((dynamic)_app!).Hwnd));
@@ -256,8 +256,6 @@ internal static partial class FormulaBarCommand
             book = (object)((dynamic)sheet).Parent;
             string bookName = ((dynamic)book).Name;
             string sheetName = ((dynamic)sheet).Name;
-            if (!string.Equals(ActiveBookName(), bookName, StringComparison.OrdinalIgnoreCase))
-                ActivateBook(bookName);
             using var view = new SheetView(sheet, window);
             _dragRows = _dragColumns = false;
             PointBlock? start = null;

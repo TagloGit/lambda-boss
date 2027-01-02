@@ -32,6 +32,7 @@ internal static partial class FormulaBarCommand
     private static bool _sheetSwitched;
 
     private static bool _dragging;
+    private static bool _dragEnding;
     private static bool _dragRows;
     private static bool _dragColumns;
     private static IntPtr _dragGrid;
@@ -368,14 +369,17 @@ internal static partial class FormulaBarCommand
                     kept.To = (x, y);
                     return true;
                 case PointerPhase.Up:
-                    if (_dragging && FormulaBarKeyHook.IsExcelReady())
-                        DragTo(x, y);
+                    if (_dragging && !FollowDrag(x, y))
+                    {
+                        FinishDragLater(x, y);
+                        return true;
+                    }
+
                     EndDrag();
                     Post(o => o.FinishPointing());
                     return true;
                 case PointerPhase.Move:
-                    if (_dragging && FormulaBarKeyHook.IsExcelReady())
-                        DragTo(x, y);
+                    FollowDrag(x, y);
                     return true;
             }
 
@@ -412,22 +416,23 @@ internal static partial class FormulaBarCommand
             return true;
         object? window = null;
         object? sheet = null;
-        object? book = null;
         try
         {
             window = WindowOf(grid);
             if (window is null)
                 return false;
-            sheet = (object)((dynamic)window).ActiveSheet;
-            book = (object)((dynamic)sheet).Parent;
-            if (!string.Equals(ActiveBookName(), (string)((dynamic)book).Name, StringComparison.OrdinalIgnoreCase))
+            if (!IsActive(window))
                 return true; // no cell is found in a window that isn't active
+            sheet = (object)((dynamic)window).ActiveSheet;
             using var view = new SheetView(sheet, window);
             return view.CellAt(x, y) is not null || OnOutline(view, x, y, grid) || HeaderAt(view, x, y) is not null;
         }
+        catch (COMException)
+        {
+            return true; // Excel is at work and doesn't say: looked at again in its turn
+        }
         finally
         {
-            HiddenSheetEvaluator.Release(book);
             HiddenSheetEvaluator.Release(sheet);
             HiddenSheetEvaluator.Release(window);
         }
@@ -438,6 +443,8 @@ internal static partial class FormulaBarCommand
         if (FormulaBarOverlay.EditSourceAnyThread is not { } source || _app is null)
             return false;
         FreshPointing();
+        if (BringToFront(grid))
+            return true;
         if (NearBottom(y, grid) && SheetTabs.NameAt(x, y) is { } tab)
         {
             OnTabClicked(tab, grid);
@@ -445,6 +452,30 @@ internal static partial class FormulaBarCommand
         }
 
         return PressOnSheet(x, y, grid, source, shift, ctrl);
+    }
+
+    private static void BackToSource(SourceCell source)
+    {
+        BringToFront(_editWindow);
+        SelectOn(source.Workbook, source.Sheet, source.Address);
+    }
+
+    /// <summary>The first click on a window that isn't active only activates it, as in Excel: the edit goes on.</summary>
+    private static bool BringToFront(IntPtr grid)
+    {
+        object? window = null;
+        try
+        {
+            window = WindowOf(grid);
+            if (window is null || IsActive(window))
+                return false;
+            ActivateWindow(window);
+            return true;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(window);
+        }
     }
 
     /// <summary>The tab strip is the grid window's last rows of pixels: only there is a tab asked for.</summary>
@@ -465,10 +496,6 @@ internal static partial class FormulaBarCommand
             book = (object)((dynamic)sheet).Parent;
             string bookName = ((dynamic)book).Name;
             string sheetName = ((dynamic)sheet).Name;
-            // Another workbook's window comes to the front first: Excel finds no cell in one that isn't.
-            // Its own first click does only that; here the same click points too.
-            if (!string.Equals(ActiveBookName(), bookName, StringComparison.OrdinalIgnoreCase))
-                ActivateBook(bookName);
             using var view = new SheetView(sheet, window);
 
             _dragRows = _dragColumns = false;
@@ -487,7 +514,10 @@ internal static partial class FormulaBarCommand
             if (!GridPointing.LiveAnyThread && GridPointing.SpotAnyThread == PointSpot.Finished)
             {
                 var target = CellNames.Address(block.Box, false);
-                CommitThen(_ => SelectOn(bookName, sheetName, target));
+                if (new IntPtr((int)((dynamic)window).Hwnd) == _editWindow)
+                    CommitThen(_ => SelectOn(bookName, sheetName, target));
+                else // from another window Excel goes back to the formula's own, and the click is spent
+                    CommitThen(_ => BackToSource(source));
                 return true;
             }
 
@@ -593,7 +623,7 @@ internal static partial class FormulaBarCommand
         _dragTimerProc = null;
         if (_dragging && GetCapture() == _dragGrid)
             ReleaseCapture();
-        _dragging = false;
+        _dragging = _dragEnding = false;
         _dragCell = null;
         if (_dragTurn == 0)
             return;
@@ -611,7 +641,7 @@ internal static partial class FormulaBarCommand
     {
         try
         {
-            if (!_dragging)
+            if (!_dragging || _dragEnding)
                 return;
             if (!FormulaBarOverlay.EditingAnyThread)
             {
@@ -624,14 +654,55 @@ internal static partial class FormulaBarCommand
                 EndDrag(); // it came up where no one told us
                 Post(o => o.FinishPointing());
             }
-            else if (FormulaBarKeyHook.IsExcelReady() && GetCursorPos(out var at))
-                DragTo(at.X, at.Y, scroll: true);
+            else if (GetCursorPos(out var at))
+                FollowDrag(at.X, at.Y, scroll: true);
         }
         catch (Exception ex)
         {
             EndDrag();
             Logger.Error("FormulaBar/drag", ex);
         }
+    }
+
+    /// <summary>In the hook or on the timer: not while Excel is at work, the next move or tick does it.</summary>
+    private static bool FollowDrag(int x, int y, bool scroll = false)
+    {
+        if (!_dragging || !FormulaBarKeyHook.IsExcelReady())
+            return false;
+        try
+        {
+            DragTo(x, y, scroll);
+            return true;
+        }
+        catch (COMException)
+        {
+            return false; // Ready, but recalculating: it takes no calls
+        }
+    }
+
+    /// <summary>The button came up while Excel was at work: where counts, so the drag ends when it is free.</summary>
+    private static void FinishDragLater(int x, int y)
+    {
+        _dragEnding = true;
+        ExcelAsyncUtil.QueueAsMacro(() =>
+        {
+            if (!_dragEnding)
+                return; // ended otherwise
+            try
+            {
+                if (ExcelGate.Allows("the end of a drag"))
+                    DragTo(x, y);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("FormulaBar/end of drag", ex);
+            }
+            finally
+            {
+                EndDrag();
+                Post(o => o.FinishPointing());
+            }
+        });
     }
 
     private static void DragTo(int x, int y, bool scroll = false)
@@ -697,40 +768,37 @@ internal static partial class FormulaBarCommand
 
     // ------------------------------------------------------------ windows
 
-    private static string ActiveBookName()
+    private static bool IsActive(object window)
     {
-        object? book = null;
+        object? active = null;
         try
         {
-            book = (object?)((dynamic)_app!).ActiveWorkbook;
-            return book is null ? "" : (string)((dynamic)book).Name;
+            active = (object?)((dynamic)_app!).ActiveWindow;
+            return active is not null && (int)((dynamic)active).Hwnd == (int)((dynamic)window).Hwnd;
         }
         finally
         {
-            HiddenSheetEvaluator.Release(book);
+            HiddenSheetEvaluator.Release(active);
         }
     }
 
-    private static void ActivateBook(string name)
+    private static void ActivateWindow(object window)
     {
-        if (!ExcelGate.Allows("another workbook"))
+        if (!ExcelGate.Allows("another window"))
             return;
-        object? book = null;
         var own = _ownSelection;
         _ownSelection = true;
         try
         {
-            book = (object)((dynamic)_app!).Workbooks[name];
-            ((dynamic)book).Activate();
+            ((dynamic)window).Activate();
         }
         catch (Exception ex)
         {
-            Logger.Error("FormulaBar/activate workbook", ex);
+            Logger.Error("FormulaBar/activate window", ex);
         }
         finally
         {
             _ownSelection = own;
-            HiddenSheetEvaluator.Release(book);
         }
     }
 

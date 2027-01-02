@@ -41,6 +41,9 @@ internal static partial class FormulaBarCommand
     /// <summary>What was selected when the edit began: Ctrl+Enter writes into all of it (main thread).</summary>
     private static (SourceCell Source, string Address)? _editSelection;
 
+    /// <summary>The Excel window the edit began in (main thread).</summary>
+    private static IntPtr _editWindow;
+
     /// <summary>The feature started at some point this session (its RCWs may be waiting for the finalizer).</summary>
     private static bool _everStarted;
 
@@ -1071,7 +1074,10 @@ internal static partial class FormulaBarCommand
         {
             _editSelection = null;
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
+            {
+                _editWindow = new IntPtr((int)((dynamic)_app!).Hwnd);
                 _editSelection = (source, SelectionAddress());
+            }
         }
         catch (Exception ex)
         {

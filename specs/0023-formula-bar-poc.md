@@ -220,7 +220,9 @@ what the editor does:
   exactly one spill is `K2#`.
 - **F4** changes the cell at the caret (one end of a range), or all in the selection to the state after the
   first one's. Excel then selects it, except at the end of the text.
-- Another workbook is absolute: `[Book3]Sheet1!$D$4`.
+- Another workbook is absolute: `[Book3]Sheet1!$D$4`. The first click on a window that
+  isn't active only brings it to the front, and the edit goes on; the next one points. After a finished
+  formula that one enters it, and Excel goes back to the formula's own workbook.
 - **Sheet tabs** answer Active Accessibility as page tabs (role 37) under "Sheet Tabs", inside `EXCEL7`.
   The hook asks for the name, swallows the click and shows the sheet through COM.
 
