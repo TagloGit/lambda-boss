@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace LambdaBoss.UI.Theming;
 
@@ -29,6 +30,14 @@ internal sealed class DialogParts
     /// <summary>What you will get.</summary>
     public FrameworkElement? Result { get; init; }
 
+    /// <summary>It opens almost empty and fills as you work: room for that from the start, as it never resizes itself.</summary>
+    public bool Grows { get; init; }
+
+    /// <summary>The least height of the list and of the result.</summary>
+    public double EditRoom(double usual) => Grows ? Math.Max(usual, 190 * Theme.Options.TextScale) : usual;
+
+    public double ResultRoom(double usual) => Grows ? Math.Max(usual, 210 * Theme.Options.TextScale) : usual;
+
     public FrameworkElement Footer { get; init; } = null!;
 
     /// <summary>The boxes round lists, which <see cref="LookLayout.Minimal" /> does without.</summary>
@@ -51,16 +60,34 @@ internal sealed class DialogLayout
     private readonly List<RowDefinition> _rows;
     private readonly List<(FrameworkElement Element, int Row)> _children;
     private readonly List<(FrameworkElement Element, double Max)> _caps;
+    private readonly List<(FrameworkElement Element, double Max)> _contextCaps;
     private readonly List<Grid> _made = new();
     private LookLayout _layout;
+
+    /// <summary>Holds the list and the result one above the other. Null in panes and in the classic look.</summary>
+    private Grid? _stack;
 
     public DialogLayout(DialogParts parts)
     {
         _parts = parts;
         _rows = parts.Root.RowDefinitions.ToList();
         _children = parts.Root.Children.Cast<FrameworkElement>().Select(e => (e, Grid.GetRow(e))).ToList();
+        _contextCaps = parts.Context.Select(c => (c.Value, c.Value.MaxHeight)).ToList();
         _caps = parts.Capped.Select(e => (e, e.MaxHeight)).ToList();
-        parts.Root.Loaded += (_, _) => Balance();
+        parts.Root.Loaded += (_, _) =>
+        {
+            Balance();
+            RelaxLater();
+        };
+    }
+
+    /// <summary>Call once the window has its height.</summary>
+    private void RelaxLater()
+    {
+        // The room it opens with decides its height. After that it may shrink, so that on a small
+        // screen nothing is pushed out of sight.
+        if (_parts.Grows)
+            _parts.Root.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Relax));
     }
 
     /// <summary>
@@ -69,7 +96,7 @@ internal sealed class DialogLayout
     /// </summary>
     private void Balance()
     {
-        if (_layout == LookLayout.Classic || _parts.Result == null || _made.Count > 0)
+        if (_stack == null || _parts.Result == null)
             return;
         var width = Math.Max(100, _parts.Root.ActualWidth);
         double Needs(FrameworkElement e)
@@ -78,15 +105,24 @@ internal sealed class DialogLayout
             return Math.Max(40, e.DesiredSize.Height);
         }
 
-        double edit = Needs(_parts.Edit), result = Needs(_parts.Result);
+        double edit = _parts.EditRoom(Needs(_parts.Edit)), result = _parts.ResultRoom(Needs(_parts.Result));
         // A very long one doesn't starve the other.
         edit = Math.Min(edit, result * 3);
         result = Math.Min(result, edit * 2);
-        var rows = _parts.Root.RowDefinitions;
+        var rows = _stack.RowDefinitions;
         rows[Grid.GetRow(_parts.Edit)].Height = Star(edit);
         rows[Grid.GetRow(_parts.Result)].Height = Star(result);
         _parts.Edit.InvalidateMeasure();
         _parts.Result.InvalidateMeasure();
+    }
+
+    private void Relax()
+    {
+        if (_layout == LookLayout.Classic || _parts.Edit.Parent is not Grid holder || holder == _parts.Root)
+            return;
+        holder.RowDefinitions[Grid.GetRow(_parts.Edit)].MinHeight = _stack == null ? 120 : 56;
+        if (_stack != null && _parts.Result != null)
+            _stack.RowDefinitions[Grid.GetRow(_parts.Result)].MinHeight = 80;
     }
 
     public void Arrange(LookLayout layout)
@@ -99,6 +135,7 @@ internal sealed class DialogLayout
         foreach (var grid in _made)
             grid.Children.Clear();
         _made.Clear();
+        _stack = null;
         var root = _parts.Root;
         root.Children.Clear();
         root.RowDefinitions.Clear();
@@ -114,7 +151,7 @@ internal sealed class DialogLayout
                 root.Children.Add(element);
             }
 
-            foreach (var (element, max) in _caps)
+            foreach (var (element, max) in _caps.Concat(_contextCaps))
                 element.MaxHeight = max;
             return;
         }
@@ -122,32 +159,66 @@ internal sealed class DialogLayout
         foreach (var (element, _) in _caps)
             element.MaxHeight = double.PositiveInfinity;
 
+        // A long formula shows a few lines more than the classic window had room for.
+        foreach (var (element, max) in _contextCaps)
+            element.MaxHeight = max * 1.6;
+
         switch (layout)
         {
-            case LookLayout.Form:
-                Form(root);
+            case LookLayout.Form or LookLayout.Side or LookLayout.Minimal:
+                Form(root, minimal: layout == LookLayout.Minimal);
                 break;
             case LookLayout.Panes when _parts.Result != null:
                 Panes(root);
                 break;
             default:
-                Column(root, minimal: layout == LookLayout.Minimal);
+                Column(root);
                 break;
         }
 
-        if (root.IsLoaded)
-            Balance();
+        if (!root.IsLoaded)
+            return;
+        Balance();
+        RelaxLater();
     }
 
-    private void Form(Grid root)
+    /// <summary>
+    ///     A grid for everything but the buttons, which keep a row of their own below it: however
+    ///     much there is to show, they stay in the window.
+    /// </summary>
+    private Grid Stack(Grid root)
     {
+        root.RowDefinitions.Add(new RowDefinition { Height = Star(1) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var stack = Made();
+        stack.ClipToBounds = true;
+        Cell(stack, 0, 0, 1);
+        Cell(_parts.Footer, 1, 0, 1);
+        root.Children.Add(stack);
+        root.Children.Add(_parts.Footer);
+        return _stack = stack;
+    }
+
+    private void Form(Grid window, bool minimal)
+    {
+        var root = Stack(window);
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = Star(1) });
+        if (minimal)
+        {
+            var title = new TextBlock { Text = _parts.Title, Margin = new Thickness(0, 0, 0, 8) };
+            title.SetResourceReference(TextBlock.ForegroundProperty, ThemeKeys.Muted);
+            title.SetResourceReference(TextBlock.FontSizeProperty, ThemeKeys.SizeNote);
+            Add(root, title, GridLength.Auto, 3);
+        }
+
         foreach (var e in _parts.Lead)
             Add(root, e, GridLength.Auto, 3);
-        foreach (var (label, value, _) in _parts.Context)
+        foreach (var (label, value, keep) in _parts.Context)
         {
+            if (minimal && !keep)
+                continue;
             // Beside its box, a label has no use for the gaps it has above one: a copy stands in.
             var beside = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
             beside.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text") { Source = label });
@@ -160,12 +231,11 @@ internal sealed class DialogLayout
         }
 
         Add(root, _parts.EditLabel, GridLength.Auto, 3);
-        Add(root, _parts.Edit, Star(3), 3, 56);
+        Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)
             Add(root, e, GridLength.Auto, 3);
         if (_parts.Result != null)
-            Add(root, _parts.Result, Star(2), 3, 80);
-        Add(root, _parts.Footer, GridLength.Auto, 3);
+            Add(root, _parts.Result, Star(2), 3, _parts.ResultRoom(80));
     }
 
     /// <summary>What you change on the left; what it came from and what you get on the right.</summary>
@@ -181,7 +251,7 @@ internal sealed class DialogLayout
         foreach (var e in _parts.Lead)
             Add(left, e, GridLength.Auto);
         Add(left, _parts.EditLabel, GridLength.Auto);
-        Add(left, _parts.Edit, Star(1), min: 120);
+        Add(left, _parts.Edit, Star(1), min: _parts.Grows ? 250 * Theme.Options.TextScale : 120);
         foreach (var e in _parts.Extras)
             Add(left, e, GridLength.Auto);
 
@@ -202,34 +272,23 @@ internal sealed class DialogLayout
         root.Children.Add(_parts.Footer);
     }
 
-    private void Column(Grid root, bool minimal)
+    private void Column(Grid window)
     {
-        if (minimal)
-        {
-            var title = new TextBlock { Text = _parts.Title, Margin = new Thickness(0, 0, 0, 8) };
-            title.SetResourceReference(TextBlock.ForegroundProperty, ThemeKeys.Muted);
-            title.SetResourceReference(TextBlock.FontSizeProperty, ThemeKeys.SizeNote);
-            Add(root, title, GridLength.Auto);
-        }
-
+        var root = Stack(window);
         foreach (var e in _parts.Lead)
             Add(root, e, GridLength.Auto);
-        foreach (var (label, value, keep) in _parts.Context)
+        foreach (var (label, value, _) in _parts.Context)
         {
-            if (minimal && !keep)
-                continue;
-            if (!minimal)
-                Add(root, label, GridLength.Auto);
+            Add(root, label, GridLength.Auto);
             Add(root, value, GridLength.Auto);
         }
 
         Add(root, _parts.EditLabel, GridLength.Auto);
-        Add(root, _parts.Edit, Star(3), min: 56);
+        Add(root, _parts.Edit, Star(3), min: _parts.EditRoom(56));
         foreach (var e in _parts.Extras)
             Add(root, e, GridLength.Auto);
         if (_parts.Result != null)
-            Add(root, _parts.Result, Star(2), min: 80);
-        Add(root, _parts.Footer, GridLength.Auto);
+            Add(root, _parts.Result, Star(2), min: _parts.ResultRoom(80));
     }
 
     private Grid Made()

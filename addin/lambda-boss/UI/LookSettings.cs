@@ -55,6 +55,7 @@ internal sealed class LookSettings : StackPanel
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         Choice(grid, "Code font", "look-code-font", CodeFonts.Where(installed.Contains).Select(f => (f, f)),
             s => s.CodeFont.Length == 0 ? LookOptions.DefaultCodeFont : s.CodeFont, (s, v) => s.CodeFont = v);
+        Choice(grid, "Formula preview", "look-preview", LookOptions.Previews, s => s.FormulaPreview, (s, v) => s.FormulaPreview = v);
         Choice(grid, "Windows open", "look-place", LookOptions.Places, s => s.WindowPlace, (s, v) => s.WindowPlace = v);
 
         var forget = new Button

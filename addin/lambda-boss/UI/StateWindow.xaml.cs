@@ -56,7 +56,8 @@ public partial class StateWindow
             Edit = EditFrame,
             Extras = new FrameworkElement[] { OptionsPanel, MessageText },
             Result = PreviewBox,
-            Footer = Footer
+            Footer = Footer,
+            Grows = true
         });
         LookFrame.Attach(this, "state", l => LookFrame.DialogSize(l), l =>
         {

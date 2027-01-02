@@ -150,6 +150,7 @@ public partial class LetToLambdaWindow
     private readonly ObservableCollection<LetInputRow> _rows;
     private readonly bool _isStateStep;
     private string _foldName = "";
+    private bool _madeRoom;
 
     /// <summary>
     ///     Creates the dialog. <paramref name="resolveExistingRefersTo" />
@@ -333,6 +334,11 @@ public partial class LetToLambdaWindow
     {
         var anyAbsolutized = _rows.Any(r => (r.Keep && r.IsOptional) || !r.Keep);
         OptionalWarningText.Visibility = anyAbsolutized ? Visibility.Visible : Visibility.Collapsed;
+        if (!anyAbsolutized || _madeRoom || !IsVisible)
+            return;
+        _madeRoom = true;
+        OptionalWarningText.Measure(new Size(Math.Max(100, Root.ActualWidth), double.PositiveInfinity));
+        LookFrame.MakeRoom(this, OptionalWarningText.DesiredSize.Height);
     }
 
     /// <summary>
