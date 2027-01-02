@@ -46,6 +46,23 @@ public class KeyGateRandomTests
 
     private const int KnownMoves = 3; // of 6000; 6 of 20,000, with a click in every third play-back
 
+    /// <summary>A key that can't be put in its place: the formula's next Enter is kept once, so it isn't entered with a hole.</summary>
+    [Fact]
+    public void AKeyThatCameTooLate_KeepsTheNextEnter()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.LoseKey(new KeyStroke('5', false));
+        world.Now += 5000;
+        gate.LookForPause();
+        gate.LookForPause();
+        Assert.True(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "its Enter is kept");
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, true), ours: false), "");
+        world.Now += 5000;
+        gate.LookForPause();
+        Assert.False(gate.Takes(new KeyStroke(CommitKeys.VkReturn, false), ours: false), "the second one is meant");
+    }
+
     private static void AllGoRight(bool gaps, bool books = false, bool thereAndBack = false, int allowed = 0, bool moves = false)
     {
         var faults = Enumerable.Range(1, 6000).Select(seed => (seed, fault: new Typing(seed, gaps: gaps, books: books, thereAndBack: thereAndBack, moves: moves).Run())).Where(r => r.fault is not null).ToList();

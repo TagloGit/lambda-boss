@@ -486,6 +486,15 @@ internal sealed class GateKeeper
         Lose(0, ClickLate);
     }
 
+    public const string KeyLate = "it came to Excel as the overlay took the keyboard";
+
+    /// <summary>A key of an open entry that can't be put in its place: lost, and what is typed on with it.</summary>
+    public void LoseKey(KeyStroke key)
+    {
+        _world.Dropped(new[] { key }, KeyLate);
+        Lose(1, KeyLate);
+    }
+
     /// <summary>Was the click now taken made before the user left for another program, by coming back, or after that?</summary>
     /// <param name="left">When another program was last seen to come in front; null: never.</param>
     /// <param name="back">When ours was again; null: not yet.</param>
