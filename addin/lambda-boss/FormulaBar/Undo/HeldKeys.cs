@@ -34,6 +34,18 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
         _fromFirst++;
     }
 
+    public void RemoveFirst(int count)
+    {
+        _keys.RemoveRange(0, count);
+        _fromFirst = Math.Max(0, _fromFirst - count);
+    }
+
+    public void RemoveLast()
+    {
+        _keys.RemoveAt(_keys.Count - 1);
+        _fromFirst = Math.Min(_fromFirst, _keys.Count);
+    }
+
     /// <summary>Only what Shift, Ctrl, Alt, Win and the locks did stays.</summary>
     public void RemoveLetters()
     {

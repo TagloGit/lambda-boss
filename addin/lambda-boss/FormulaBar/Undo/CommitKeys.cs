@@ -14,7 +14,10 @@ internal enum FinishKey
     CtrlEnter,
 
     /// <summary>A legacy array formula over the selection.</summary>
-    CtrlShiftEnter
+    CtrlShiftEnter,
+
+    /// <summary>An arrow or a click on the sheet: written with Enter, then the selection goes where that leads.</summary>
+    Pointed
 }
 
 /// <summary>One key going down or up.</summary>
@@ -47,6 +50,9 @@ internal static class CommitKeys
     /// <summary>Each physical modifier key, to see which are held.</summary>
     public static readonly ushort[] Modifiers =
         { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
+
+    /// <summary>A click kept among the keys: the left button's own code, which no key has.</summary>
+    public static readonly KeyStroke Click = new(0x01, false);
 
     /// <summary>Caps Lock, Num Lock, Scroll Lock: each press turns it over, kept by the gate or not.</summary>
     public static readonly ushort[] Locks = { 0x14, 0x90, 0x91 };
@@ -191,7 +197,8 @@ internal static class CommitKeys
         var now = new HashSet<ushort>(down);
         var others = new HashSet<ushort>();
         var keys = new List<KeyStroke>();
-        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up)))
+        var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
+        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up) || (typed && turned.Contains(l))))
         {
             if (isDown(l))
                 keys.Add(new KeyStroke(l, true)); // pressed while down it would only repeat
@@ -201,7 +208,6 @@ internal static class CommitKeys
             keys.Add(new KeyStroke(l, true));
         }
 
-        var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
         foreach (var m in ShiftAndCtrl)
             if (typed ? released.Contains(m) || down.Contains(m) != isDown(m) || held.Any(k => k.Vk == m)
                 : released.Contains(m) && down.Contains(m) && !isDown(m))

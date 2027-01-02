@@ -123,11 +123,12 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Editing | Tab, Shift+Tab | Excel's: write and move right or left (option `tab`: two spaces); in a list, or inside a LET straight after a name, complete it |
 | Editing | Ctrl+Enter, Ctrl+Shift+Enter | Excel's: fill the selection, or an array formula (option `ctrl-enter`: new line) |
 | Editing | Alt+Enter | new line, always |
-| Editing | Ctrl+Left/Right (+Shift), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
+| Editing | Ctrl+Left/Right (+Shift; in Edit mode), Ctrl+Backspace/Delete | by formula token: a name or reference, a number, an operator, a bracket |
 | Editing | double-click | select the whole reference or name (`A1:B5`, `Sales[Amount]`) |
 | Editing | Ctrl+Shift+A | after a function's name or bracket, write its argument names |
 | Editing | Esc | discard the edit and the unpinned card |
-| Editing | click / drag on cells | pointing: type the reference |
+| Editing | click / drag on cells | pointing: type the reference (see "Pointing" below) |
+| Editing | F2, F4 | Enter or Edit mode; cycle the $ signs |
 | Editing | Ctrl+Shift+D | float or dock (any time the overlay has focus) |
 | Overlay | F1, Ctrl+Shift+/ | key sheet (Esc closes it) |
 | List open | Ctrl+Space | open the list (also with it closed) |
@@ -146,7 +147,7 @@ The overlay's keys after the polish round (#543). The same list is `FormulaBarKe
 | Text | Ctrl+Shift+R | rename box (its Enter applies, Esc cancels; it has the keyboard, the text keys are off) |
 | Text | Ctrl+D | next occurrence (Esc ends; Backspace/Delete act on all) |
 | Text | Ctrl+Shift+[, Ctrl+Shift+] | fold, unfold at the caret (read-only too) |
-| Text | Ctrl+Shift+Up, Ctrl+Shift+Down | chain, expand |
+| Text | Ctrl+Shift+Up, Ctrl+Shift+Down | chain, expand (in Edit mode: else they point) |
 | Steppers | Alt+Left/Right, Alt+Home/End | step the fold at the caret (previous, next, first, last), also with `steppers` off |
 | Debugger | Ctrl+Shift+G | panel; docked, it closes when the edit ends and reopens on the next edit |
 | Read-only floating, focused | Enter, F2 / Esc | edit / keyboard back to Excel |
@@ -160,13 +161,11 @@ on the workbook's names (≤300 ms) it commits once they arrive, with the move t
 **Not bound:** Ctrl+Shift+U stays Excel's (grow the bar) when the grid has focus and does nothing in
 the overlay; F1 on the grid stays Excel's help. AvalonEdit's own Ctrl+D (delete line) is never
 reached while editing (the text commands take Ctrl+D first) and is inert read-only. Mid-edit keys
-that reach the grid: text, Backspace, Delete, Enter, Shift+Enter, Esc and Tab go to the overlay;
-Ctrl/Alt shortcuts stay Excel's (see Doubts).
+that reach the grid all go to the overlay, shortcuts too; only Alt (the ribbon's keys) stays Excel's.
 
 ## Doubts
 
 - EXCEL.EXE sometimes stayed alive after a scripted Quit. With the polish round's shutdown releases, 3/3 Quit cycles after an evaluation exited when the test script also released its own Range/Pane RCWs; runs where the script held them lingered. Most likely the harness, not the add-in, but not proven on a real PC.
-- Mid-edit, the first click on a sheet tab is eaten by Excel (click again, or Ctrl+PgDn).
 
 - Undo: an evaluation that needs the hidden sheet clears Excel's undo stack (second pass: most no longer need it).
 - Volatile functions recalculate on each evaluation; a protected workbook can't take the sheet.
@@ -175,11 +174,7 @@ Ctrl/Alt shortcuts stay Excel's (see Doubts).
 - The evaluation runs at the source cell's address on `__lbeval`, so ROW()/COLUMN()/`@` match the
   source cell, but `INDIRECT`/`OFFSET` with text addresses resolve on the hidden sheet.
 - A LAMBDA reached through an alias, IF or a defined name shows `#CALC!`, not "function".
-- Mid-edit, the first click on a sheet tab is sometimes eaten by Excel: click again. Replaying it
-  (`PostMessage` after 250 ms without SheetActivate, #556) didn't reach the tab in the VM, and could
-  double a slow "+" new-sheet click; dropped.
-- Mid-edit, Ctrl shortcuts (Ctrl+V/X/Z) still reach Excel if the grid gets focus; the ribbon
-  stays live and acts on the selected cell.
+- Mid-edit, the ribbon stays live and acts on the selected cell.
 
 ## Second pass: good enough to leave on (from 1 Jan 2027)
 
@@ -205,6 +200,53 @@ taste decides, both ways exist behind an option.
   1,093 in 95 ms. The same keys typed one by one took 1.3 s and 10.7 s. An unbalanced formula opens
   Excel's correction dialog, so brackets are closed first. No UI Automation value pattern on the bar.
 - The evaluator test add-in can be built without CI: `ExcelDna64.xll` with a `.dna` of C# source.
+
+### Pointing (`FormulaBar/Grid/`, measured in Excel with real keys and clicks, 1 Jan)
+
+Excel stays in Ready mode, so its Enter, Edit and Point modes are rebuilt. What Excel does, and so
+what the editor does:
+
+- **Where a reference can go:** after an operator, a comma, `(`, `;`, `{`, `:`, `@` or a space. After
+  anything finished (`=A1`, `=SUM(B2:B5`, `=1`) an arrow or a click on the sheet **enters the formula**
+  and moves on. F2 twice, Backspace or Delete fix the pointed reference, so the next arrow enters it too.
+- Typing `=` starts in Enter mode; F2 or a click in the text goes to Edit. Pointing with the mouse
+  from Edit mode leaves it in Enter mode.
+- Plain arrows move from the anchor, Shift moves the other corner. `=B11:` then an arrow makes a range.
+- On another sheet the arrows start from the first cell in view. After any change of sheet Excel names the
+  sheet for the rest of the edit, also the formula's own (`=Sheet1!C3`). A tab click writes `Sheet2!`
+  at once; Ctrl+PgDn doesn't.
+- **Tables** (Excel's `GenerateTableRefs` option): `Tbl[Qty]`, `Tbl[@Qty]`, and `[@Qty]` or `[Qty]` from
+  a cell in the table or just right of it. Two areas with Ctrl are always plain addresses. A block that is
+  exactly one spill is `K2#`.
+- **F4** changes the cell at the caret (one end of a range), or all in the selection to the state after the
+  first one's. Excel then selects it, except at the end of the text.
+- Another workbook is absolute: `[Book3]Sheet1!$D$4`. The first click on a window that
+  isn't active only brings it to the front, and the edit goes on; the next one points. After a finished
+  formula that one enters it, and Excel goes back to the formula's own workbook.
+- **Sheet tabs** answer Active Accessibility as page tabs (role 37) under "Sheet Tabs", inside `EXCEL7`.
+  The hook asks for the name, swallows the click and shows the sheet through COM.
+
+The editor asks Excel's thread for each pointing key and doesn't wait, unless another key is typed before
+the answer: then up to 250 ms. After that typing goes on and the reference is put in its place when it
+comes. Enter waits for it, and after 5 s says why nothing was written. An arrow or any other key that acts on
+the text (F4, Backspace, Ctrl+Z) waits too, with every key and click after it.
+
+An arrow or a click that enters the formula goes through Excel's own edit like Enter (`FinishKey.Pointed`).
+The move is made once the formula is in, then the cell it leads to is read, then the keys typed meanwhile are
+played back.
+
+**Clicks keep their place among the keys.** Every press on the sheet during an edit goes behind the keys typed
+before it: the editor may have taken a comma and not have put it in yet, and the click would enter the formula
+without it. So the gate closes at the click (`GateKeeper.KeepClick`), the editor finishes what it has, and what
+is typed from then on waits for the click. The same while keys are kept already (the editor is opening, the
+formula is being written, a key waits for Excel). Where the button went is kept too. In its turn a press
+points, or, once the edit has ended, selects what Excel's own click or drag would have. One that can't be
+done then (a right or double click, Ctrl, a group button, Excel in an edit of its own) is dropped together with
+the keys after it: they were meant for where it led. It counts as a missing key: see "No formula with a hole in
+it" below. That also stops the arrow or click that would enter the formula. Not stopped: a click in an edit of
+Excel's own.
+
+Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, so a total counts it.
 
 ### Results on demand
 
