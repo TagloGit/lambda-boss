@@ -25,11 +25,20 @@ internal static class CommitRoute
             return locale.ListSeparator != "," || locale.DecimalSeparator != "." ? "the separators aren't , and ." : null;
         }
 
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+        if (!IsNumber(text))
             return null;
         if (locale.DecimalSeparator != ".")
             return "the decimal separator isn't .";
         // 1.5 typed in a percent cell means 1.5%, but the overlay shows 150% as 1.5.
         return numberFormat.Contains("%") ? "a number in a percent cell" : null;
     }
+
+    /// <summary>
+    ///     Text to be read in the user's own way when written directly: Formula2 takes 01/02/2027 as 2 January.
+    /// </summary>
+    public static bool IsLocal(string text) =>
+        text.Length > 0 && !text.StartsWith("=", StringComparison.Ordinal) && !IsNumber(text);
+
+    private static bool IsNumber(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 }

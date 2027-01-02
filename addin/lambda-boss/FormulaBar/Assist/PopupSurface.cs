@@ -40,7 +40,7 @@ internal sealed class PopupSurface
 
         Point Screen(double x, double y) => view.PointToScreen(new Point(x, y));
         var below = Screen(0, bottom + tipHeight + listHeight).Y <= FormulaBarNative.WorkAreaBottom(source.Handle)
-                    || Screen(0, top - tipHeight - listHeight).Y < 0;
+                    || Screen(0, top - tipHeight - listHeight).Y < FormulaBarNative.WorkArea(source.Handle).Top;
         var scale = source.CompositionTarget.TransformToDevice.M22;
         tip?.ShowAt(Screen(X(tipOffset), below ? bottom + Gap : top - tipHeight), scale);
         list?.ShowAt(Screen(X(listOffset), below ? bottom + Gap + tipHeight : top - tipHeight - listHeight - Gap), scale);

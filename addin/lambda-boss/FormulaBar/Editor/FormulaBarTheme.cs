@@ -44,6 +44,17 @@ internal static class FormulaBarTheme
     public static Brush BracketLone => Get<Brush>();
     public static Brush ButtonForeground => Get<Brush>();
 
+    /// <summary>The quiet Enter, Edit or Point at the right of the text.</summary>
+    public static Brush ModeForeground => Get<Brush>();
+    public static double ModeFontSize => Get<double>();
+
+    /// <summary>Excel's own colours for the ranges a formula uses, in its order (read off the screen).</summary>
+    public static readonly Brush[] Ranges =
+        new[] { "#326AC7", "#C0353E", "#8157B7", "#007C20", "#B03E84", "#B64900", "#267392" }.Select(BarLook.Solid).ToArray();
+
+    /// <summary>How strongly a range is tinted inside its outline.</summary>
+    public const double RangeTint = 0.1;
+
     /// <summary>Text in a window that gives no colour of its own, and in the panels under the formula.</summary>
     public static Brush WindowText => Get<Brush>();
     public static Brush PanelText => Get<Brush>();

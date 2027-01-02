@@ -14,7 +14,10 @@ internal enum FinishKey
     CtrlEnter,
 
     /// <summary>A legacy array formula over the selection.</summary>
-    CtrlShiftEnter
+    CtrlShiftEnter,
+
+    /// <summary>An arrow or a click on the sheet: written with Enter, then the selection goes where that leads.</summary>
+    Pointed
 }
 
 /// <summary>One key going down or up.</summary>
@@ -47,6 +50,9 @@ internal static class CommitKeys
     /// <summary>Each physical modifier key, to see which are held.</summary>
     public static readonly ushort[] Modifiers =
         { VkLShift, VkRShift, VkLControl, VkRControl, VkLMenu, VkRMenu, VkLWin, VkRWin };
+
+    /// <summary>A click kept among the keys: the left button's own code, which no key has.</summary>
+    public static readonly KeyStroke Click = new(0x01, false);
 
     /// <summary>Caps Lock, Num Lock, Scroll Lock: each press turns it over, kept by the gate or not.</summary>
     public static readonly ushort[] Locks = { 0x14, 0x90, 0x91 };
@@ -125,7 +131,7 @@ internal static class CommitKeys
         return keys;
     }
 
-    private static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
+    public static List<KeyStroke> LetGo(IEnumerable<ushort> heldKeys) =>
         heldKeys.Select(k => new KeyStroke(k, true)).ToList();
 
     /// <summary>
@@ -144,6 +150,19 @@ internal static class CommitKeys
         for (var i = modifiers.Length - 1; i >= 0; i--)
             keys.Add(new KeyStroke(modifiers[i], true));
     }
+
+    /// <summary>Shift, Ctrl, Alt or Win, whichever side; 0 for any other key.</summary>
+    public static ushort KindOf(ushort vk) => vk switch
+    {
+        VkShift or VkLShift or VkRShift => VkShift,
+        VkControl or VkLControl or VkRControl => VkControl,
+        VkMenu or VkLMenu or VkRMenu => VkMenu,
+        VkLWin or VkRWin => VkLWin,
+        _ => 0
+    };
+
+    /// <summary>Which side's key Windows takes a key of ours for.</summary>
+    public static ushort Sided(ushort vk) => vk switch { VkShift => VkLShift, VkControl => VkLControl, VkMenu => VkLMenu, _ => vk };
 
     public static readonly ushort[] ShiftAndCtrl = { VkLShift, VkRShift, VkLControl, VkRControl };
 
@@ -178,7 +197,8 @@ internal static class CommitKeys
         var now = new HashSet<ushort>(down);
         var others = new HashSet<ushort>();
         var keys = new List<KeyStroke>();
-        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up)))
+        var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
+        foreach (var l in Locks.Where(l => held.Any(k => k.Vk == l && !k.Up) || (typed && turned.Contains(l))))
         {
             if (isDown(l))
                 keys.Add(new KeyStroke(l, true)); // pressed while down it would only repeat
@@ -188,7 +208,6 @@ internal static class CommitKeys
             keys.Add(new KeyStroke(l, true));
         }
 
-        var typed = held.Any(k => !k.Up && !IsModifier(k.Vk));
         foreach (var m in ShiftAndCtrl)
             if (typed ? released.Contains(m) || down.Contains(m) != isDown(m) || held.Any(k => k.Vk == m)
                 : released.Contains(m) && down.Contains(m) && !isDown(m))
