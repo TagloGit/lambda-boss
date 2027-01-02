@@ -719,6 +719,8 @@ internal sealed class FormulaBarOverlay : Window
         // At once: waiting for the next look at the bar would show the last cell's formula on this one.
         if (IsVisible != (IsFloating || view != CellView.Excels))
             Poll();
+        else
+            StayInFront();
         UpdateFlags();
         if (changed && _statusPasses && Environment.TickCount - _passesFrom >= 0)
             SetStatus(null);
@@ -1113,11 +1115,42 @@ internal sealed class FormulaBarOverlay : Window
         if (source is not null)
         {
             KeyGate.Hold(entering: true);
+            // Excel's thread gives the sheet the keyboard. Asked from here as well, at about the same time,
+            // Excel's window often came in front of ours.
             CancelRequested?.Invoke(source);
+            FocusExcelIfStillHere();
+        }
+        else
+        {
+            FocusExcel();
+        }
+    }
+
+    /// <summary>
+    ///     Excel is busy, or couldn't go back to the cell: the keyboard mustn't stay here without an edit. Below
+    ///     500 ms, as keys typed after Esc are kept for at least that long. One timer, started again by each Esc:
+    ///     an earlier one could ask just as Excel's thread does.
+    /// </summary>
+    private void FocusExcelIfStillHere()
+    {
+        if (_stillHere is null)
+        {
+            _stillHere = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _stillHere.Tick += (_, _) =>
+            {
+                _stillHere.Stop();
+                if (!IsActive || IsEditing || _committing || _menu.IsOpen || Keyboard.FocusedElement is TextBox)
+                    return;
+                Logger.Info("FormulaBar: 400 ms after Esc the bar still had the keyboard: given to Excel from here");
+                FocusExcel();
+            };
         }
 
-        FocusExcel();
+        _stillHere.Stop();
+        _stillHere.Start();
     }
+
+    private DispatcherTimer? _stillHere;
 
     /// <summary>
     ///     The edit opened on a cell that isn't the active one (a click before the bar had caught up):
@@ -1248,13 +1281,13 @@ internal sealed class FormulaBarOverlay : Window
             RequestLayout();
     }
 
-    /// <summary>Opens the options window, or closes it.</summary>
+    /// <summary>Opens the options window, brings it to the front, or closes it when it is the one in front.</summary>
     public void ToggleOptions()
     {
-        if (_options is null)
-            OpenOptions();
-        else
+        if (_options is { IsActive: true })
             _options.Close();
+        else
+            OpenOptions();
     }
 
     /// <summary>Opens the options window, or brings it to the front. The edit goes on.</summary>
@@ -1441,6 +1474,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (_xlMain != IntPtr.Zero)
             FormulaBarNative.SetForegroundWindow(_xlMain);
+        StayInFront();
     }
 
     private void RefocusIfMouseUp()
@@ -1628,7 +1662,21 @@ internal sealed class FormulaBarOverlay : Window
             Show();
         }
 
+        StayInFront();
         UpdateFlags();
+    }
+
+    /// <summary>
+    ///     Excel's window can come in front of ours, though it owns it, when two threads bring it to the front at
+    ///     about the same time: Excel's own bar covered ours then, and the options window was gone.
+    /// </summary>
+    private void StayInFront()
+    {
+        if (!IsVisible || _xlMain == IntPtr.Zero || !FormulaBarNative.IsWindow(_xlMain))
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (FormulaBarNative.IsBehind(hwnd, _xlMain))
+            FormulaBarNative.PutInFrontOf(hwnd, _xlMain);
     }
 
     private void HideByPoll()
