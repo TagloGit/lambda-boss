@@ -83,6 +83,9 @@ internal static class FormulaBarMouseHook
                     var info = Marshal.PtrToStructure<MouseHookStruct>(lParam);
                     var onGrid = info.HitTestCode == HtClient
                                  && FormulaBarNative.ClassOf(info.Hwnd) == FormulaBarNative.SheetGridClass;
+                    // Excel's own edit is writing the formula: a click now would point in it.
+                    if (onGrid && !_dragging && FormulaBarOverlay.CommittingAnyThread && msg is >= WmLButtonDown and <= WmRButtonDblClk)
+                        return new IntPtr(1);
                     switch (msg)
                     {
                         case WmLButtonDown or WmLButtonDblClk when onGrid:
@@ -129,7 +132,7 @@ internal static class FormulaBarMouseHook
         return FormulaBarNative.CallNextHookEx(_hook, code, wParam, lParam);
     }
 
-    private static bool PrimaryButtonDown()
+    internal static bool PrimaryButtonDown()
     {
         var vk = GetSystemMetrics(SmSwapButton) != 0 ? VkRButton : VkLButton;
         return (GetAsyncKeyState(vk) & 0x8000) != 0;

@@ -49,6 +49,8 @@ internal sealed class SheetView : ISheetView, IDisposable
         return cell.MergeCells is true ? BoxOf((object)Keep((object)cell.MergeArea)) : new CellBox(row, column, row, column);
     }
 
+    public bool AnyMerged(CellBox block) => Block(block).MergeCells is not false; // null: some are
+
     public (int Row, int Column) Edge(int row, int column, int dr, int dc)
     {
         var direction = dr > 0 ? -4121 : dr < 0 ? -4162 : dc > 0 ? -4161 : -4159;

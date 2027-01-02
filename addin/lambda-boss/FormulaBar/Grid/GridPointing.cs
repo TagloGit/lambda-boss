@@ -1,13 +1,16 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 using ICSharpCode.AvalonEdit;
+using ICSharpCode.AvalonEdit.Document;
 
 using LambdaBoss.Commands;
 using LambdaBoss.Common;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Options;
+using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.FormulaBar.OnSheet;
 
@@ -27,6 +30,15 @@ internal sealed class GridPointing
     private bool _endKey;
     private bool _extendKey;
     private PointRequest? _pending;
+
+    // An answer that took too long: where it goes when it comes.
+    private PointRequest? _late;
+    private TextAnchor? _lateStart;
+    private TextAnchor? _lateEnd;
+
+    // Enter was pressed before that answer: the commit waits for it.
+    private FinishKey? _waiting;
+    private readonly DispatcherTimer _patience;
 
     // Mirrors for Excel's thread.
     private static volatile int _editNumber;
@@ -58,18 +70,19 @@ internal sealed class GridPointing
         System.Windows.Automation.AutomationProperties.SetAutomationId(_modeLabel, "EditMode");
         DockPanel.SetDock(_modeLabel, Dock.Right);
         overlay.SidePanel.Children.Add(_modeLabel);
+        _patience = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _patience.Tick += (_, _) => StopWaiting("Excel is still busy finding the cells you pointed at, so nothing was written yet. Press Enter again in a moment.");
 
         overlay.EditStarted += (_, _) =>
         {
             _editNumber++;
-            _pending = null;
+            Forget();
             _endKey = _extendKey = false;
             SetMode(enter: false);
         };
         overlay.EditEnded += (_, _) =>
         {
-            _pending?.Cancel();
-            _pending = null;
+            Forget();
             Refresh();
         };
         overlay.PreviewKeyDown += OnWindowKeyDown;
@@ -82,7 +95,11 @@ internal sealed class GridPointing
         };
         _editor.TextArea.Caret.PositionChanged += (_, _) => Refresh();
         _editor.TextArea.SelectionChanged += (_, _) => Refresh();
-        _editor.TextChanged += (_, _) => Refresh();
+        _editor.TextChanged += (_, _) =>
+        {
+            _endKey = false;
+            Refresh();
+        };
     }
 
     private static bool ArrowsPoint => FormulaBarOptions.Is(FormulaBarOptions.Arrows, "excel");
@@ -140,7 +157,8 @@ internal sealed class GridPointing
     {
         try
         {
-            if (!_overlay.IsEditing || e.Handled || IsModifier(e))
+            // Only the formula's own keys: the rename and watch boxes are in this window too.
+            if (!_overlay.IsEditing || e.Handled || IsModifier(e) || !_editor.TextArea.IsKeyboardFocusWithin)
                 return;
             var mods = Keyboard.Modifiers;
             var key = KeyOf(e);
@@ -153,6 +171,8 @@ internal sealed class GridPointing
             }
 
             Settle();
+            if (key != Key.End)
+                _endKey = false;
             if (key == Key.Space && (mods is ModifierKeys.Control or ModifierKeys.Shift) && _overlay.PointedIsLive && ArrowsPoint)
             {
                 e.Handled = true;
@@ -249,11 +269,10 @@ internal sealed class GridPointing
     {
         var sheetStep = key is PointKey.NextSheet or PointKey.PreviousSheet;
         var live = _pending is not null || _overlay.PointedIsLive;
-        if (!live && (!_enterMode || !ArrowsPoint))
-        {
-            if (!sheetStep)
-                return !ctrl && !shift && ToEndOfText(key);
-        }
+        if (!sheetStep && (!ArrowsPoint || (!live && !_enterMode)))
+            return !ctrl && !shift && ToEndOfText(key);
+        if (_late is not null)
+            return true; // where this one starts isn't known yet
 
         if (key is PointKey.Left or PointKey.Right or PointKey.Up or PointKey.Down)
             ctrl |= _endKey;
@@ -312,24 +331,107 @@ internal sealed class GridPointing
     }
 
     /// <summary>
-    ///     Writes the answer to the last pointing key. Called when it arrives, or before the next key:
-    ///     then it waits a little if Excel hasn't answered. Excel's thread never waits for this one.
+    ///     Writes the answer to the last pointing key. Called before the next key: it waits a little if
+    ///     Excel hasn't answered, then lets the typing go on and remembers where the answer belongs.
+    ///     Excel's thread never waits for this one.
     /// </summary>
     public void Settle()
     {
         if (_pending is not { } request)
             return;
-        if (!request.Wait())
+        _pending = null;
+        if (request.Wait())
         {
-            Logger.Info($"FormulaBar: Excel didn't answer {request.Key} in {PointRequest.MostWaitMs} ms; dropped");
-            request.Cancel();
-            _pending = null;
+            Write(request);
             return;
         }
 
-        _pending = null;
+        var document = _editor.Document;
+        var (start, end) = _overlay.PointedIsLive && request.Live
+            ? (_overlay.PointedStart, _editor.CaretOffset)
+            : (_editor.SelectionLength > 0 ? _editor.SelectionStart : _editor.CaretOffset,
+                _editor.SelectionLength > 0 ? _editor.SelectionStart + _editor.SelectionLength : _editor.CaretOffset);
+        _late = request;
+        _lateStart = document.CreateAnchor(start);
+        _lateEnd = document.CreateAnchor(end);
+        // What is typed here comes after the reference.
+        _lateStart.MovementType = _lateEnd.MovementType = AnchorMovementType.BeforeInsertion;
+        _overlay.ForgetPointed();
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = end;
+        Logger.Info($"FormulaBar: Excel didn't answer {request.Key} in {PointRequest.MostWaitMs} ms; its reference follows");
+    }
+
+    /// <summary>Excel has answered a pointing key.</summary>
+    public void OnAnswered(PointRequest request)
+    {
+        if (request == _pending)
+        {
+            Settle();
+            return;
+        }
+
+        if (request != _late || _lateStart is not { } start || _lateEnd is not { } end)
+            return;
+        _late = null;
+        var placed = !start.IsDeleted && !end.IsDeleted && end.Offset >= start.Offset && request.Reference is not null;
+        if (placed)
+            _editor.Document.Replace(start.Offset, end.Offset - start.Offset, request.Reference!);
+        if (_waiting is not { } finish)
+            return;
+        if (!placed)
+        {
+            StopWaiting("Excel couldn't give the cells you pointed at, so nothing was written. Point at them again.");
+            return;
+        }
+
+        _waiting = null;
+        _patience.Stop();
+        _overlay.FinishWaitingCommit(finish);
+    }
+
+    /// <summary>
+    ///     Before a commit: true when it has to wait for a reference still to come. It then goes on by
+    ///     itself, or says why not; what is typed meanwhile is kept for the next cell.
+    /// </summary>
+    public bool KeepsWaiting(FinishKey finish)
+    {
+        Settle();
+        if (_late is null)
+            return false;
+        _waiting = finish;
+        KeyGate.Hold();
+        _patience.Stop();
+        _patience.Start();
+        return true;
+    }
+
+    private void StopWaiting(string why)
+    {
+        _patience.Stop();
+        if (_waiting is null)
+            return;
+        _waiting = null;
+        KeyGate.Drop();
+        _overlay.SetStatus(why);
+    }
+
+    private void Write(PointRequest request)
+    {
         if (request.Reference is { } reference && _overlay.IsEditing)
             _overlay.InsertPointedReference(reference);
+    }
+
+    private void Forget()
+    {
+        _pending?.Cancel();
+        _late?.Cancel();
+        _pending = _late = null;
+        _patience.Stop();
+        if (_waiting is null)
+            return;
+        _waiting = null;
+        KeyGate.Release();
     }
 
     // ------------------------------------------------------------ F4

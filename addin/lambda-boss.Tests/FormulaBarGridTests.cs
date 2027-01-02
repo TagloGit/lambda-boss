@@ -196,6 +196,14 @@ public class PointMovesTests
         public bool RowHidden(int row) => row == 16;
         public bool ColumnHidden(int column) => false;
 
+        public int MergeQuestions { get; private set; }
+
+        public bool AnyMerged(CellBox b)
+        {
+            MergeQuestions++;
+            return b.Top <= 9 && b.Bottom >= 8 && b.Left <= 12 && b.Right >= 11;
+        }
+
         public CellBox MergeOf(int row, int column) =>
             row is 8 or 9 && column is 11 or 12 ? new CellBox(8, 11, 9, 12) : new CellBox(row, column, row, column);
 
@@ -248,6 +256,18 @@ public class PointMovesTests
         }
 
         Assert.Equal(expected, CellNames.Address(at.Box, false));
+    }
+
+    [Fact]
+    public void Going_into_merged_cells_gives_their_first_cell() =>
+        Assert.Equal(PointBlock.At(8, 11), PointMoves.Apply(PointBlock.At(9, 10), PointKey.Right, false, false, new Sheet()));
+
+    [Fact]
+    public void A_block_without_merged_cells_is_asked_about_once()
+    {
+        var sheet = new Sheet();
+        PointMoves.WithMerges(new CellBox(20, 1, 400, 9), sheet);
+        Assert.Equal(1, sheet.MergeQuestions);
     }
 
     [Fact]

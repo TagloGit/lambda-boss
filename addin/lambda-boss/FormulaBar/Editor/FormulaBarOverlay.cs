@@ -72,6 +72,7 @@ internal sealed class FormulaBarOverlay : Window
     // Mirrors for Excel's thread (the key hook and the selection handler read them).
     private static volatile bool _editingFlag;
     private static volatile bool _canTakeKeysFlag;
+    private static volatile bool _committingFlag;
     private static volatile SourceCell? _editSourceFlag;
     private static long _handleFlag;
 
@@ -324,6 +325,9 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Any thread: the overlay's window handle, or zero (for detaching it at shutdown).</summary>
     public static IntPtr HandleAnyThread => new(Interlocked.Read(ref _handleFlag));
 
+    /// <summary>Any thread: the formula is on its way into the cell; Excel may be in its own edit.</summary>
+    public static bool CommittingAnyThread => _committingFlag;
+
     /// <summary>Any thread: F2 or = would be taken (the overlay is showing a cell and not editing).</summary>
     public static bool CanTakeKeysAnyThread => _canTakeKeysFlag;
 
@@ -451,6 +455,7 @@ internal sealed class FormulaBarOverlay : Window
     public void CommitFailed(string message)
     {
         _committing = false;
+        UpdateFlags();
         SetStatus(message);
         Activate();
         Keyboard.Focus(Editor.TextArea);
@@ -466,6 +471,7 @@ internal sealed class FormulaBarOverlay : Window
     {
         if (!IsEditing || _committing)
             return;
+        Pointing?.Settle(); // a key pressed before this click comes first
         if (PointingOverride?.Invoke(reference) == true)
         {
             _refocusWhenMouseUp = true;
@@ -510,6 +516,9 @@ internal sealed class FormulaBarOverlay : Window
         _pointed is { } p && Editor.SelectionLength == 0 && Editor.CaretOffset == p.End && p.End <= Editor.Document.TextLength
         && Editor.Document.GetText(p.Start, p.Text.Length) == p.Text;
 
+    /// <summary>Where the reference being pointed at starts, or -1.</summary>
+    internal int PointedStart => PointedIsLive ? _pointed!.Start : -1;
+
     internal string? PointedText => _pointed?.Text;
 
     /// <summary>The reference last pointed at is text like any other from now on.</summary>
@@ -550,6 +559,8 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>
     public void FinishPointing()
     {
+        if (_committing)
+            return;
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
@@ -564,6 +575,7 @@ internal sealed class FormulaBarOverlay : Window
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);
+        Pointing?.Settle();
         switch (key)
         {
             case ForwardedKey.Text when !string.IsNullOrEmpty(text):
@@ -600,7 +612,7 @@ internal sealed class FormulaBarOverlay : Window
 
     private void Commit(FinishKey finish)
     {
-        if (_committing || Source is null)
+        if (_committing || Source is null || Pointing?.KeepsWaiting(finish) == true)
             return;
         _finish = finish;
         CommitStarting?.Invoke(this, EventArgs.Empty);
@@ -613,11 +625,21 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         _committing = true;
+        _refocusWhenMouseUp = false; // the keyboard is Excel's until the formula is in
+        UpdateFlags();
         SetStatus(null);
         // Typed from here on is for the next cell: kept until Excel has the keyboard.
         KeyGate.Hold();
         var unchanged = text == _shownText.Replace("\r\n", "\n").Replace('\r', '\n');
         CommitRequested?.Invoke(new CommitRequest(text, Source, finish, unchanged));
+    }
+
+    /// <summary>The reference an Enter waited for is in: commit now, or (a filter says no) give the keys back.</summary>
+    internal void FinishWaitingCommit(FinishKey finish)
+    {
+        Commit(finish);
+        if (!_committing)
+            KeyGate.Release();
     }
 
     private void Cancel()
@@ -767,6 +789,7 @@ internal sealed class FormulaBarOverlay : Window
         _editingFlag = IsEditing;
         _editSourceFlag = IsEditing ? Source : null;
         _canTakeKeysFlag = !IsEditing && Source is not null && IsVisible;
+        _committingFlag = IsEditing && _committing;
     }
 
     // ------------------------------------------------------------ following the bar

@@ -220,7 +220,12 @@ what the editor does:
   The hook asks for the name, swallows the click and shows the sheet through COM.
 
 The editor asks Excel's thread for each pointing key and doesn't wait, unless another key is typed before
-the answer: then up to 250 ms.
+the answer: then up to 250 ms. After that typing goes on and the reference is put in its place when it
+comes. Enter waits for it, and after 5 s says why nothing was written.
+
+An arrow or a click that enters the formula goes through Excel's own edit like Enter (`FinishKey.Pointed`).
+The move is made once the formula is in, then the cell it leads to is read, then the keys typed meanwhile are
+played back. Clicks on the sheet during the write are swallowed.
 
 ### Committing (option `commit`)
 

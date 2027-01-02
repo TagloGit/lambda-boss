@@ -57,8 +57,8 @@ internal static class FormulaBarKeys
         new KeyEntry("Text", "Ctrl+Shift+R", "Rename the name at the caret (Enter applies, Esc cancels)"),
         new KeyEntry("Text", "Ctrl+D", "Add the next occurrence; type over them all (Esc ends)"),
         new KeyEntry("Text", "Ctrl+Shift+[, Ctrl+Shift+]", "Fold, unfold at the caret (also read-only)"),
-        new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain"),
-        new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls"),
+        new KeyEntry("Text", "Ctrl+Shift+Up", "Write the call at the caret as a dot chain (in Edit mode, F2: else it points)"),
+        new KeyEntry("Text", "Ctrl+Shift+Down", "Expand the chain to nested calls (in Edit mode)"),
 
         new KeyEntry("Steppers, debugger", "Alt+Left, Alt+Right", "Previous, next step of the fold at the caret"),
         new KeyEntry("Steppers, debugger", "Alt+Home, Alt+End", "First, last step"),

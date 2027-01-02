@@ -8,6 +8,7 @@ using LambdaBoss.FormulaBar;
 using LambdaBoss.FormulaBar.Debugger;
 using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
+using LambdaBoss.FormulaBar.OnSheet;
 using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.FormulaBar.Results;
 using LambdaBoss.FormulaBar.Undo;
@@ -257,8 +258,12 @@ internal static partial class FormulaBarCommand
                 string sheet = ws.Name;
                 string book = ws.Parent.Name;
                 var reference = PointingText.FormatReference(address, book, sheet, source.Workbook, source.Sheet);
-                Logger.Info($"FormulaBar: selection changed mid-edit to {reference}: pointed, overlay takes the keyboard back");
-                Post(o => o.InsertPointedReference(reference));
+                var open = GridPointing.LiveAnyThread || GridPointing.SpotAnyThread == PointSpot.Open;
+                Logger.Info($"FormulaBar: selection changed mid-edit to {reference}: {(open ? "pointed" : "no place for a reference")}, overlay takes the keyboard back");
+                if (open)
+                    Post(o => o.InsertPointedReference(reference));
+                else
+                    Post(o => o.FinishPointing());
                 return;
             }
 

@@ -34,6 +34,9 @@ internal interface ISheetView
     /// <summary>The cell's merged area, or the cell itself.</summary>
     CellBox MergeOf(int row, int column);
 
+    /// <summary>Some of the block's cells are merged.</summary>
+    bool AnyMerged(CellBox block);
+
     /// <summary>Where Ctrl+arrow goes from a cell.</summary>
     (int Row, int Column) Edge(int row, int column, int dr, int dc);
 
@@ -97,7 +100,11 @@ internal static class PointMoves
             PointKey.End when ctrl => sheet.LastUsed,
             _ => (row, column)
         };
-        return extend ? at with { CursorRow = r, CursorColumn = c } : PointBlock.At(r, c);
+        if (extend)
+            return at with { CursorRow = r, CursorColumn = c };
+        // Merged cells are their first cell: the others are empty.
+        var into = sheet.MergeOf(r, c);
+        return PointBlock.At(into.Top, into.Left);
     }
 
     private static (int Row, int Column) Arrow(PointBlock at, int row, int column, int dr, int dc, bool ctrl, bool extend, ISheetView sheet)
@@ -138,23 +145,37 @@ internal static class PointMoves
         while ((long)(box.Rows + box.Columns) * 2 <= MostCells)
         {
             var grown = box;
-            void Take(int r, int c)
+
+            // Halves the strip until only merged cells are left: one question when there are none.
+            void Take(CellBox strip)
             {
-                var m = sheet.MergeOf(r, c);
-                grown = new CellBox(Math.Min(grown.Top, m.Top), Math.Min(grown.Left, m.Left), Math.Max(grown.Bottom, m.Bottom), Math.Max(grown.Right, m.Right));
+                if (!sheet.AnyMerged(strip))
+                    return;
+                if (strip.Rows == 1 && strip.Columns == 1)
+                {
+                    var m = sheet.MergeOf(strip.Top, strip.Left);
+                    grown = new CellBox(Math.Min(grown.Top, m.Top), Math.Min(grown.Left, m.Left), Math.Max(grown.Bottom, m.Bottom), Math.Max(grown.Right, m.Right));
+                }
+                else if (strip.Rows > strip.Columns)
+                {
+                    var middle = (strip.Top + strip.Bottom) / 2;
+                    Take(strip with { Bottom = middle });
+                    Take(strip with { Top = middle + 1 });
+                }
+                else
+                {
+                    var middle = (strip.Left + strip.Right) / 2;
+                    Take(strip with { Right = middle });
+                    Take(strip with { Left = middle + 1 });
+                }
             }
 
-            for (var c = box.Left; c <= box.Right; c++)
-            {
-                Take(box.Top, c);
-                Take(box.Bottom, c);
-            }
-
-            for (var r = box.Top; r <= box.Bottom; r++)
-            {
-                Take(r, box.Left);
-                Take(r, box.Right);
-            }
+            if (!sheet.AnyMerged(box))
+                break;
+            Take(box with { Bottom = box.Top });
+            Take(box with { Top = box.Bottom });
+            Take(box with { Right = box.Left });
+            Take(box with { Left = box.Right });
 
             if (grown == box)
                 break;

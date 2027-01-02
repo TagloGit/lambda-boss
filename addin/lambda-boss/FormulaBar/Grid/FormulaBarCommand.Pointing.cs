@@ -76,7 +76,7 @@ internal static partial class FormulaBarCommand
             finally
             {
                 request.Finish(reference);
-                Post(o => o.Pointing?.Settle());
+                Post(o => o.Pointing?.OnAnswered(request));
             }
         });
 
@@ -527,7 +527,14 @@ internal static partial class FormulaBarCommand
             if (!_dragging)
                 return;
             if (!FormulaBarOverlay.EditingAnyThread)
+            {
                 EndDrag();
+            }
+            else if (!FormulaBarMouseHook.PrimaryButtonDown())
+            {
+                EndDrag(); // it came up where no one told us
+                Post(o => o.FinishPointing());
+            }
             else if (FormulaBarKeyHook.IsExcelReady() && GetCursorPos(out var at))
                 DragTo(at.X, at.Y, scroll: true);
         }
