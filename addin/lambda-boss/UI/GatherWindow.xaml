@@ -294,7 +294,7 @@
                                                FontFamily="{DynamicResource Lb.CodeFont}"
                                                FontSize="{DynamicResource Lb.Size.Note}"
                                                Foreground="{Binding RhsBrush}"
-                                               TextWrapping="{Binding Wrap}" MaxHeight="64"
+                                               TextWrapping="{Binding Wrap}" MaxHeight="{Binding WrapHeight}"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
                                                ToolTip="{Binding Rhs}" />

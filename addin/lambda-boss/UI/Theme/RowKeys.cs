@@ -48,13 +48,14 @@ internal static class RowKeys
     }
 
     /// <summary>Enter in a box that has something in it presses the button, as Ctrl+Enter does.</summary>
-    public static void EnterPresses(TextBox box, ButtonBase button)
+    /// <param name="warned">True while there is a warning to read, such as a name that is taken: then only Ctrl+Enter saves.</param>
+    public static void EnterPresses(TextBox box, ButtonBase button, Func<bool> warned)
     {
         box.PreviewKeyDown += (_, e) =>
         {
             // Not a key still held from the popup, nor on an empty box: a second Enter would save unseen.
             if (!Theme.Options.On || e.Key != Key.Enter || e.IsRepeat || Keyboard.Modifiers != ModifierKeys.None
-                || box.Text.Trim().Length == 0 || !button.IsEnabled)
+                || box.Text.Trim().Length == 0 || !button.IsEnabled || warned())
                 return;
             e.Handled = true;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

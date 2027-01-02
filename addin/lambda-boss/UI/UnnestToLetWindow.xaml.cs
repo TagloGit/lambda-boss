@@ -164,6 +164,18 @@ public partial class UnnestToLetWindow
         CodeLine.SetOf(FormulaTail, Line("    " + _result.Body!.Replace("\n", "\n    ") + (bare ? "" : "\n)")));
     }
 
+    // Colouring every line again at each letter holds up typing once the formula is long.
+    private DebouncedAction? _rowsLater;
+
+    private void ShowFormulaRowsSoon()
+    {
+        _rowsLater ??= new DebouncedAction(TimeSpan.FromMilliseconds(120), () => ShowFormulaRows());
+        if (_result.SynthesisedLet.Length > 400)
+            _rowsLater.Trigger();
+        else
+            ShowFormulaRows();
+    }
+
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
         SavedFormula = null;
@@ -317,7 +329,7 @@ public partial class UnnestToLetWindow
             _suppressRecompute = false;
         }
 
-        ShowFormulaRows();
+        ShowFormulaRowsSoon();
         RefreshStatusText();
         UpdateSelectAllState();
     }

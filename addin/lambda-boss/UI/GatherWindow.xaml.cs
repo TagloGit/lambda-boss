@@ -152,7 +152,7 @@ public partial class GatherWindow
         Ui.SetKey(SaveButton, "Ctrl+Enter");
         Ui.SetKey(CancelButton, "Esc");
         RowKeys.Attach(BindingsList, LambdaNameBox);
-        RowKeys.EnterPresses(LambdaNameBox, SaveButton);
+        RowKeys.EnterPresses(LambdaNameBox, SaveButton, () => LambdaNameStatus.Visibility == Visibility.Visible);
         Ui.SetPlaceholder(LambdaNameBox, "Leave empty for a LET, or name a LAMBDA");
         var (original, _) = FormulaView.Over(OriginalFormulaText);
         var (_, preview) = FormulaView.Over(PreviewText);
@@ -1580,6 +1580,8 @@ public class GatherRowVm : INotifyPropertyChanged
     /// </summary>
     /// <summary>A long formula takes another line rather than being cut, in the looks.</summary>
     public TextWrapping Wrap => Theme.Words("", "wrap").Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+
+    public double WrapHeight => Wrap == TextWrapping.Wrap ? 64 : double.PositiveInfinity;
 
     public string RhsShown => RoleEnum == BindingRole.Input && !IsSlice && !IsExpansion && Value != null && ShowsValues
         ? Rhs == Address ? Value : RhsLine + " = " + Value

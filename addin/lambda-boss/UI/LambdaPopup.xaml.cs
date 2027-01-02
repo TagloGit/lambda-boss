@@ -319,8 +319,8 @@ public partial class LambdaPopup
             return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var row = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 : -1;
-        // A command keeps its number when pins or the order move it.
-        if (row >= 0 && _mode == PopupMode.Commands)
+        // A command keeps its number when pins or the order move it. Classic shows no numbers, so there it is the row.
+        if (row >= 0 && !Theme.Options.Look.IsClassic && _mode == PopupMode.Commands)
             row = ActiveList.Items.OfType<SlashCommand>().ToList().FindIndex(c => c.AltKey == Ui.AltKey(row));
         if (row < 0 || row >= ActiveList.Items.Count)
             return false;

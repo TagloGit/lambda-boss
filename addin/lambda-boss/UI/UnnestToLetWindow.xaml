@@ -145,7 +145,7 @@
                                                FontSize="{DynamicResource Lb.Size.Note}"
                                                VerticalAlignment="Center"
                                                Margin="8,0,0,0"
-                                               TextWrapping="{Binding Wrap}" MaxHeight="64"
+                                               TextWrapping="{Binding Wrap}" MaxHeight="{Binding WrapHeight}"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding Rhs}" />
                                     <!-- ReSharper restore Xaml.BindingWithContextNotResolved -->

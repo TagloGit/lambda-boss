@@ -171,6 +171,18 @@ public partial class RefactorToLetWindow
         CodeLine.SetOf(FormulaTail, Line(split ? whole.Substring(head.Length) : "\n" + whole));
     }
 
+    // Colouring every line again at each letter holds up typing once the formula is long.
+    private DebouncedAction? _rowsLater;
+
+    private void ShowFormulaRowsSoon()
+    {
+        _rowsLater ??= new DebouncedAction(TimeSpan.FromMilliseconds(120), () => ShowFormulaRows());
+        if (_result.SynthesisedLet.Length > 400)
+            _rowsLater.Trigger();
+        else
+            ShowFormulaRows();
+    }
+
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
         SavedFormula = null;
@@ -430,7 +442,7 @@ public partial class RefactorToLetWindow
         // promotables update can rewire the per-VM property handlers.
         UpdatePromotables(newResult.Promotables);
 
-        ShowFormulaRows();
+        ShowFormulaRowsSoon();
 
         // Refresh the summary now that _result + _promotables reflect the
         // engine's latest output (the earlier validation pass ran against
