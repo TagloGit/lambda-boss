@@ -106,7 +106,7 @@ engine-heavy round, from Tim's recorded runs (Debug 1.5–9.5 min a level in R4 
 | 24 | Autocomplete with signatures | built | #553 | non-focus list, LET names first, opens after a 250 ms pause; Tab completes | ~0.5 |
 | 25 | Value of a chain link | built | #554 | F9 / Ctrl+Click on a link | with #5 |
 | 26 | Chain off a LAMBDA parameter + stepper | built, unproven together | #554, #555 | both parts work; not driven together | with #7 |
-| 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names, else writes as typed | with #23 |
+| 27 | Transpile on Enter | built | #554 | waits ≤300 ms for this edit's names; without them the edit stays open and says so, and a second Enter writes it as typed | with #23 |
 | 28 | Chain ⇄ Expand | built | #549, #554 | Ctrl+Shift+Up proven; Down unit-tested | with #23 |
 | 29 | Pipe slot per function | built, unproven in UI | #549 | TEXTJOIN slot 3; REDUCE/SCAN/FIND/SEARCH 2 (our guess); ghost drops the piped argument | with #23 |
 

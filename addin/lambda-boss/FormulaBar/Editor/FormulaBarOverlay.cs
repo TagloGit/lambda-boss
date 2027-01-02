@@ -437,7 +437,9 @@ internal sealed class FormulaBarOverlay : Window
         _xlMain = xlMain;
         try
         {
-            new WindowInteropHelper(this).Owner = xlMain;
+            var window = new WindowInteropHelper(this) { Owner = xlMain };
+            if (window.Handle != IntPtr.Zero && KeyGate.IsOurs(FormulaBarNative.GetForegroundWindow()))
+                FormulaBarNative.Raise(window.Handle); // the new owner has just come in front of it
         }
         catch (Exception ex)
         {
@@ -445,6 +447,18 @@ internal sealed class FormulaBarOverlay : Window
         }
 
         _lastRect = null;
+    }
+
+    /// <summary>
+    ///     Another Excel window came in front while editing (one click on it, as in Excel's own bar,
+    ///     does only that): the edit goes on there, and what's typed next is still for it.
+    /// </summary>
+    public void FollowMidEdit(IntPtr xlMain)
+    {
+        if (!IsEditing || _committing)
+            return;
+        SetExcelWindow(xlMain);
+        FinishPointing();
     }
 
     // ------------------------------------------------------------ showing (#22)
@@ -806,8 +820,8 @@ internal sealed class FormulaBarOverlay : Window
 
     private void RefocusIfMouseUp()
     {
-        if (!_refocusWhenMouseUp || !IsEditing)
-            return;
+        if (!_refocusWhenMouseUp || !IsEditing || _committing)
+            return; // while the formula is being written, Excel needs the keyboard
         if (IsMouseDown())
             return; // still dragging a range on the sheet: taking focus now would end Excel's drag
         _refocusWhenMouseUp = false;
