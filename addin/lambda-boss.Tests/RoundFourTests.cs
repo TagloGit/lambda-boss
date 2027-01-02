@@ -21,6 +21,8 @@ public class RoundFourTests
     [InlineData("=LET(a, SUM(B:B)+LOG10(5), a)")]
     [InlineData("=LET(a, \"B2\"&Table1[B2], a)")]
     [InlineData("=LET(a, B2, a+1)")]
+    [InlineData("=LET(a, YTD2024+XFE1+A0, a)")]
+    [InlineData("=LET(a, SUM('Jan 1:Dec 1'!B2), a)")]
     public void These_hold_no_single_cell_outside_the_inputs(string formula) =>
         Assert.Empty(LetCells.In(LetParser.Parse(formula)));
 

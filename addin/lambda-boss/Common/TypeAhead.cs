@@ -22,6 +22,7 @@ internal static class TypeAhead
 
     private static readonly AutoResetEvent Posted = new(false);
     private static Window? _catcher;
+    private static Dispatcher? _listening;
     private static IntPtr _hwnd;
     private static IntPtr _excel;
     private static DateTime _until;
@@ -39,20 +40,9 @@ internal static class TypeAhead
         if (!Theme.Options.On || excelHwnd == IntPtr.Zero || _holding)
             return;
         var dispatcher = Dispatcher.CurrentDispatcher;
-        if (_catcher == null)
+        if (_listening != dispatcher)
         {
-            _catcher = new Window
-            {
-                Title = "", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1, Height = 1
-            };
-            _hwnd = new WindowInteropHelper(_catcher).EnsureHandle();
-            // The real window has come up, or something else was clicked.
-            _catcher.Deactivated += (_, _) => dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (GetForegroundWindow() != _hwnd)
-                    _catcher?.Hide();
-            }));
+            _listening = dispatcher;
             dispatcher.Hooks.OperationPosted += (_, _) =>
             {
                 if (!_holding || !OnExcelsThread)
@@ -62,6 +52,23 @@ internal static class TypeAhead
                 Posted.Set();
             };
         }
+
+        // A new one each time, closed when it is done with: a dialog gives the keyboard back to the
+        // window that had it when the dialog opened, and must not find this one to give it to.
+        _catcher?.Close();
+        var catcher = new Window
+        {
+            Title = "", WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1, Height = 1
+        };
+        _catcher = catcher;
+        _hwnd = new WindowInteropHelper(catcher).EnsureHandle();
+        // The real window has come up, or something else was clicked.
+        catcher.Deactivated += (_, _) => dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_catcher == catcher && GetForegroundWindow() != _hwnd)
+                Drop();
+        }));
 
         _excel = excelHwnd;
         _until = DateTime.UtcNow.AddMilliseconds(LongestWaitMs);
@@ -91,11 +98,21 @@ internal static class TypeAhead
         dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(GiveBack));
     }
 
+    /// <summary>From Excel's thread, before it shows a message of its own: Excel has the keyboard when this returns.</summary>
+    public static void BeforeMessage(Dispatcher? dispatcher)
+    {
+        if (_catcher == null || dispatcher == null || dispatcher.HasShutdownStarted || !OnExcelsThread)
+            return;
+        _opening = true;
+        dispatcher.Invoke(DispatcherPriority.Send, new Action(GiveBack));
+    }
+
     /// <summary>The window thread is ending, and its windows with it.</summary>
     public static void Forget()
     {
         _holding = false;
         _catcher = null;
+        _listening = null;
         _hwnd = IntPtr.Zero;
     }
 
@@ -122,11 +139,19 @@ internal static class TypeAhead
     private static void GiveBack()
     {
         _holding = false;
-        if (_catcher is not { IsVisible: true })
+        if (_catcher == null)
             return;
         if (GetForegroundWindow() == _hwnd)
             SetForegroundWindow(_excel);
-        _catcher.Hide();
+        Drop();
+    }
+
+    private static void Drop()
+    {
+        var catcher = _catcher;
+        _catcher = null;
+        _hwnd = IntPtr.Zero;
+        catcher?.Close();
     }
 
     [DllImport("user32.dll")]

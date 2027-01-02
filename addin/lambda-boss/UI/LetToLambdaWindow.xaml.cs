@@ -217,11 +217,13 @@ public partial class LetToLambdaWindow
         // A cell that a step reads itself stays as it is in the LAMBDA unless it is made an input.
         if (Theme.Options.On && stateStep == null)
         {
-            var taken = new HashSet<string>(parsed.Bindings.Select(b => b.Name), StringComparer.OrdinalIgnoreCase);
+            // A name that stands nowhere in the formula, so that it can't be taken for another there.
+            var taken = new HashSet<string>(parsed.Bindings.SelectMany(b => NameMarks.Words(b.RhsText).Prepend(b.Name))
+                .Concat(NameMarks.Words(parsed.Body)), StringComparer.OrdinalIgnoreCase);
             var number = 1;
             string Free()
             {
-                while (!taken.Add($"input_{number}"))
+                while (!taken.Add($"input_{number}") || resolveExistingRefersTo($"input_{number}") != null)
                     number++;
                 return $"input_{number}";
             }

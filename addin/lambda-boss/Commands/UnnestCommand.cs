@@ -122,6 +122,7 @@ internal static class UnnestCommand
     {
         try
         {
+            ShowLambdaPopupCommand.KeysBeforeMessage();
             MessageBox.Show(message, "Lambda Boss", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch

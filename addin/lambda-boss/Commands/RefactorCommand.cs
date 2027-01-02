@@ -123,6 +123,7 @@ internal static class RefactorCommand
     {
         try
         {
+            ShowLambdaPopupCommand.KeysBeforeMessage();
             MessageBox.Show(message, "Lambda Boss", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch

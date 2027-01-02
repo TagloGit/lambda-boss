@@ -15,7 +15,7 @@ internal sealed record LetCell(string Cell, string? ReadBy);
 /// </summary>
 internal static class LetCells
 {
-    private static readonly Regex OneCell = new(@"^((?:'(?:[^']|'')+'|[^'!:\[\]]+)!)?(\$?)([A-Za-z]{1,3})(\$?)([0-9]{1,7})$");
+    private static readonly Regex OneCell = new(@"^((?:'(?:[^':]|'')+'|[^'!:\[\]]+)!)?(\$?)([A-Za-z]{1,3})(\$?)([0-9]{1,7})$");
 
     public static IReadOnlyList<LetCell> In(ParsedLet parsed)
     {
@@ -89,7 +89,7 @@ internal static class LetCells
                 || (token.End < text.Length && text[token.End] == '#'))
                 continue;
             var match = OneCell.Match(token.Text);
-            if (match.Success && (fixedToo || match.Groups[2].Length == 0 || match.Groups[4].Length == 0))
+            if (match.Success && LetToLambdaBuilder.IsGridCell(match.Groups[3].Value + match.Groups[5].Value) && (fixedToo || match.Groups[2].Length == 0 || match.Groups[4].Length == 0))
                 found.Add((match.Groups[1].Value + match.Groups[3].Value.ToUpperInvariant() + match.Groups[5].Value, token.Start, token.End));
         }
 

@@ -210,6 +210,9 @@ public static class ShowLambdaPopupCommand
     /// <summary>From Excel's thread, last thing in such a command, whether or not a window came.</summary>
     internal static void KeysOver() => TypeAhead.Over(_windowDispatcher);
 
+    /// <summary>From Excel's thread, before a message box: it opens over Excel, with the keyboard.</summary>
+    internal static void KeysBeforeMessage() => TypeAhead.BeforeMessage(_windowDispatcher);
+
     private static IntPtr _holdFirst;
 
     /// <summary>
