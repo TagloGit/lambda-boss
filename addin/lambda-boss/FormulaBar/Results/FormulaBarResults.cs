@@ -388,8 +388,8 @@ internal sealed class FormulaBarResults
         return true;
     }
 
-    private static string PausedText(double ms) =>
-        $"not read again: it took {(ms / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s. F9 shows it.";
+    private static string PausedText(double ms, string which = "the last") =>
+        $"not read again: {which} took {(ms / 1000).ToString("0.0", CultureInfo.InvariantCulture)} s. F9 shows it.";
 
     // ------------------------------------------------------------ evaluating
 
@@ -727,7 +727,7 @@ internal sealed class FormulaBarResults
             pin.Start = at;
             pin.TextLength = text.Length;
             if (Gate.IsSlow || pin.Ms > EvalGate.SlowMs)
-                pin.Card.MarkOld(PausedText(Math.Max(pin.Ms, Gate.LastMs)));
+                pin.Card.MarkOld(pin.Ms > EvalGate.SlowMs ? PausedText(pin.Ms, "it") : PausedText(Gate.LastMs));
             else
                 Refresh(pin, new EvalTarget(text, at, at + pin.Expression.Length), source, run);
         }
