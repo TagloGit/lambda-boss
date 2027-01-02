@@ -567,6 +567,36 @@ internal sealed class GateKeeper
         _turnOf.Do(_turn);
     }
 
+    private const int StallTicks = 50;
+    private (int Hold, int Sends) _stallMark;
+    private int _sends;
+    private int _stalls;
+
+    /// <summary>Why keys were given up that nothing took, though both threads were free.</summary>
+    public const string Stalled = "nothing took them for 5 s";
+
+    /// <summary>
+    ///     Every 100 ms, on Excel's thread when it comes round: keys kept for 5 s without being sent on are given
+    ///     up, with the message. Not counted: another program in front, a click's turn and a held Alt, which have
+    ///     limits of their own, and <paramref name="busy" />.
+    /// </summary>
+    /// <param name="busy">A commit runs, a dialog is the user's to answer, or the overlay's thread doesn't come round (a slow first edit).</param>
+    public void LookForStall(bool busy)
+    {
+        if (IsIdle || busy || _turn != 0 || _world.Front != FrontWindow.Ours || IsSwitching || _stallMark != (HoldNumber, _sends))
+        {
+            _stallMark = (HoldNumber, _sends);
+            _stalls = 0;
+            return;
+        }
+
+        if (++_stalls < StallTicks)
+            return;
+        _stalls = 0;
+        _world.Log($"FormulaBar: keys kept for 5 s: {State}");
+        GiveUp(Stalled);
+    }
+
     /// <summary>A release that had to wait looks again.</summary>
     public void LookAgain()
     {
@@ -1425,6 +1455,7 @@ internal sealed class GateKeeper
         Played(first.Count);
         _mode = Mode.PlayingBack;
         _playedAt = _world.Now;
+        _sends++;
         _playedToExcel = _world.OnExcelThread;
         _isAstray = false;
         _passed = 0;

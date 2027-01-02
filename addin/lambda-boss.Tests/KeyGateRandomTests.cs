@@ -243,6 +243,27 @@ public class KeyGateRandomTests
         Assert.Equal(comesBack ? 0 : 4, world.LostKeys);
     }
 
+    /// <summary>The release never comes, whatever the reason: the user is told, and the keyboard is theirs.</summary>
+    [Fact]
+    public void KeysThatNothingTakes_AreGivenUpAfterFiveSeconds()
+    {
+        var world = new StillWorld();
+        var gate = new GateKeeper(world);
+        gate.Hold();
+        gate.Takes(new KeyStroke('A', false), ours: false);
+        world.Front = FrontWindow.Other;
+        for (var i = 0; i < 200; i++)
+            gate.LookForStall(busy: false); // the user is away
+        world.Front = FrontWindow.Ours;
+        for (var i = 0; i < 200; i++)
+            gate.LookForStall(busy: true);
+        for (var i = 0; i < 49; i++)
+            gate.LookForStall(busy: false);
+        Assert.Equal((0, false), (world.LostKeys, gate.IsIdle));
+        gate.LookForStall(busy: false);
+        Assert.Equal((1, true), (world.LostKeys, gate.IsIdle));
+    }
+
     private sealed class StillWorld : IKeyWorld
     {
         public int Now { get; set; } = 1000;
@@ -471,6 +492,8 @@ public class KeyGateRandomTests
         private int _busyUntil;
         private int _excelRan = 1000;
         private int _excelBack = 1000;
+        private int _overlayRan = 1000;
+        private int _stallAt;
         private bool _editing;
         private bool _committing;
         private bool _opening;
@@ -1696,6 +1719,14 @@ public class KeyGateRandomTests
                 _clickWaits = false;
                 _gate.NoteClick();
                 return;
+            }
+
+            if (_running == Who.Overlay)
+                _overlayRan = Now;
+            else if (Now - _stallAt >= 100)
+            {
+                _stallAt = Now;
+                _gate.LookForStall(_committing || Now - _overlayRan > 500);
             }
 
             if (_queues[_running].Count == 0 && !(_running == Who.Overlay && _inHand is not null))

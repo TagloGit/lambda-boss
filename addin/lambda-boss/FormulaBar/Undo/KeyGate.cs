@@ -750,6 +750,11 @@ internal static class KeyGate
         NoteFront();
         if (onExcel)
             NoteLongHold();
+        else
+            _overlayRan = Environment.TickCount;
+        if (onExcel && IsKeeping)
+            using (Gate.Enter())
+                Keeper.LookForStall(ExcelEditCommit.IsRunning || ExcelEditCommit.IsTheirDialogUp || Environment.TickCount - _overlayRan > 500);
         if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
             return;
         if (onExcel)
@@ -765,6 +770,7 @@ internal static class KeyGate
             Keeper.LookForPause();
     }
 
+    private static volatile int _overlayRan;
     private static int _holdSeen = -1;
     private static int _holdSince;
     private static bool _holdSaid;
