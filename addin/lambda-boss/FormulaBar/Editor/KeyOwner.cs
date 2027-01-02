@@ -13,18 +13,41 @@ internal enum KeyOwner
     Nobody
 }
 
+/// <summary>A window that has the focus or is in front.</summary>
+internal enum WindowKind
+{
+    None,
+    Sheet,
+    ExcelMain,
+
+    /// <summary>The overlay.</summary>
+    Editor,
+
+    /// <summary>Another window of the overlay's thread: options, a result, a popup.</summary>
+    EditorThread,
+    OtherProgram,
+
+    /// <summary>Excel's own: a dialog, the ribbon, a pane.</summary>
+    Other
+}
+
 internal static class KeyOwners
 {
     /// <summary>
-    ///     The keyboard can go to the overlay between Windows giving Excel the key and our looking. Left to
-    ///     Excel it would begin an edit of the cell there, and replace what is in it without a word.
+    ///     The focus can move between Windows giving Excel the key and our looking. Left to Excel, a key meant for
+    ///     the formula would begin an edit of the cell there, and replace what is in it without a word.
     /// </summary>
-    /// <param name="onGrid">The sheet has the focus, or nothing for a moment.</param>
-    /// <param name="onEditor">The overlay has it by now, or no window at all is in front.</param>
+    /// <param name="dialog">Excel shows one.</param>
     /// <param name="isCaughtUp">The overlay has taken every key typed before. Else this one would go in front of those.</param>
-    public static KeyOwner Of(bool onGrid, bool onEditor, bool isCaughtUp) =>
-        onGrid ? KeyOwner.Editor
-        : !onEditor ? KeyOwner.Excel
-        : isCaughtUp ? KeyOwner.Editor
-        : KeyOwner.Nobody;
+    public static KeyOwner Of(WindowKind focus, WindowKind front, bool dialog, bool isCaughtUp)
+    {
+        var isNowhere = focus is WindowKind.None or WindowKind.ExcelMain;
+        if (focus == WindowKind.Sheet || (isNowhere && front == WindowKind.ExcelMain && !dialog))
+            return KeyOwner.Editor;
+        if (focus == WindowKind.Editor || front == WindowKind.Editor || (focus == WindowKind.None && front == WindowKind.None))
+            return isCaughtUp ? KeyOwner.Editor : KeyOwner.Nobody;
+        if (focus == WindowKind.EditorThread || front == WindowKind.EditorThread)
+            return KeyOwner.Nobody;
+        return isNowhere && front is WindowKind.None or WindowKind.OtherProgram && !dialog ? KeyOwner.Nobody : KeyOwner.Excel;
+    }
 }

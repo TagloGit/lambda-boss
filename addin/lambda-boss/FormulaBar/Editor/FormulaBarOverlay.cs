@@ -975,13 +975,25 @@ internal sealed class FormulaBarOverlay : Window
     /// </summary>
     public void ForwardPress(int virtualKey)
     {
-        if (!IsEditing)
+        if (IsTooLate(virtualKey))
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);
         if (PresentationSource.FromVisual(Editor.TextArea) is { } source)
             InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount,
                 KeyInterop.KeyFromVirtualKey(virtualKey)) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+    }
+
+    /// <summary>
+    ///     An Enter or Esc forwarded just before has ended the formula: typed into the old one, the key would vanish,
+    ///     and what follows it would end in the cells. Before the keyboard is taken: Excel needs it for its edit.
+    /// </summary>
+    private bool IsTooLate(int virtualKey)
+    {
+        if (IsEditing && !_committing)
+            return false;
+        Undo.KeyGate.LoseKey((ushort)virtualKey);
+        return true;
     }
 
     /// <summary>The pointing gesture ended (mouse up): take the keyboard back.</summary>
@@ -1007,9 +1019,9 @@ internal sealed class FormulaBarOverlay : Window
     ///     An editing key that reached Excel's grid while editing (focus had gone to Excel): the
     ///     overlay takes the keyboard back and applies the key, so Excel never acts on it.
     /// </summary>
-    public void ForwardKey(ForwardedKey key, string? text)
+    public void ForwardKey(ForwardedKey key, string? text, int virtualKey)
     {
-        if (!IsEditing)
+        if (IsTooLate(virtualKey))
             return;
         Activate();
         Keyboard.Focus(Editor.TextArea);

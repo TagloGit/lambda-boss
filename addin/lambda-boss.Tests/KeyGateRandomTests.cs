@@ -762,7 +762,7 @@ public class KeyGateRandomTests
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
             if (!(why == GateKeeper.Refused && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0))
-                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
+                && !(why is "the play-back never came" or "another program got them" && _wentElsewhere) && why is not (ClickFailed or GateKeeper.ClickLate or GateKeeper.KeyLate or GateKeeper.EnterLate) && !(why == GateKeeper.KeyboardTaken && (_moved > 2 || _overlayBusyUntil > Now - 3000)) && !(why == "the overlay didn't open" && _lostClick) && !(why == "another window came in front" && _switchedBook) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why is GateKeeper.Refused or ClickFailed && !_wentElsewhere && Seen - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
@@ -1489,7 +1489,8 @@ public class KeyGateRandomTests
             if (_toGrid && _running == Who.Excel && _editing && !_committing && e.From == From.User)
             {
                 var onEditor = _front == Who.Overlay || _random.Next(3) == 0; // it took the keyboard just now
-                var owner = KeyOwners.Of(!onEditor, onEditor, OverlayFreeAt - _wentAt >= 0 && Now - OverlayFreeAt <= 300);
+                var owner = KeyOwners.Of(onEditor ? WindowKind.Editor : WindowKind.Sheet, onEditor ? WindowKind.Editor : WindowKind.ExcelMain, false,
+                    OverlayFreeAt - _wentAt > 0 && Now - OverlayFreeAt <= 300);
                 if (onEditor)
                     Focus(Who.Overlay);
                 if (owner == KeyOwner.Excel)
@@ -1503,7 +1504,13 @@ public class KeyGateRandomTests
                 if (owner == KeyOwner.Nobody)
                     _gate.LoseKey(key);
                 else
-                    _posts.Enqueue(() => Arrive(given, e.From));
+                    _posts.Enqueue(() =>
+                    {
+                        if (_editing && !_committing)
+                            Arrive(given, e.From);
+                        else
+                            _gate.LoseKey(key);
+                    });
                 return;
             }
 
