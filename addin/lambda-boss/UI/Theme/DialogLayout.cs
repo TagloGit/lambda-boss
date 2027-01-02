@@ -41,6 +41,9 @@ internal sealed class DialogParts
     /// <summary>The list can show the formula itself, which leaves nothing for the result or the original to add.</summary>
     public bool CanShowFormula { get; init; }
 
+    /// <summary>The heading over the list holds something to use, so it stays when the list is the formula.</summary>
+    public bool KeepEditLabel { get; init; }
+
     public bool InFormula => CanShowFormula && Theme.Options.InFormula;
 
     public FrameworkElement Footer { get; init; } = null!;
@@ -235,7 +238,7 @@ internal sealed class DialogLayout
             root.Children.Add(value);
         }
 
-        if (!_parts.InFormula)
+        if (!_parts.InFormula || _parts.KeepEditLabel)
             Add(root, _parts.EditLabel, GridLength.Auto, 3);
         Add(root, _parts.Edit, Star(3), 3, _parts.EditRoom(56));
         foreach (var e in _parts.Extras)

@@ -69,7 +69,8 @@ public sealed record UnnestResult(
     string OriginalFormula,
     IReadOnlyList<UnnestStepRow> Steps,
     string SynthesisedLet,
-    UnnestDiagnostic? Diagnostic = null);
+    UnnestDiagnostic? Diagnostic = null,
+    string? Body = null);
 
 /// <summary>A refusal reason — the slash command surfaces the message instead of opening the dialog.</summary>
 public sealed record UnnestDiagnostic(

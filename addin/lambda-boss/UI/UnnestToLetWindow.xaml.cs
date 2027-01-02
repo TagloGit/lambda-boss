@@ -68,9 +68,15 @@ public partial class UnnestToLetWindow
             Footer = Footer,
             Status = StatusText,
             Frames = new[] { EditFrame },
-            Capped = new FrameworkElement[] { EditFrame }
+            Capped = new FrameworkElement[] { EditFrame },
+            CanShowFormula = true,
+            KeepEditLabel = true
         });
-        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), layout.Arrange);
+        LookFrame.Attach(this, "unnest", l => LookFrame.DialogSize(l), l =>
+        {
+            layout.Arrange(l);
+            Arrange();
+        });
         _result = initial;
         _recompute = recompute;
 
@@ -79,6 +85,8 @@ public partial class UnnestToLetWindow
 
         BuildRowsFromSteps(initial.Steps);
         StepsList.ItemsSource = _rows;
+        StepsList.GotKeyboardFocus += (_, e) => ShowFormulaRows((e.NewFocus as FrameworkElement)?.DataContext as UnnestStepRowVm);
+        ShowFormulaRows();
         preview?.Follow(StepsList, row => (row as UnnestStepRowVm)?.Name);
 
         NoStepsText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -102,6 +110,52 @@ public partial class UnnestToLetWindow
     {
         foreach (var row in _rows)
             row.Restyle();
+    }
+
+    private DataTemplate? _tableRow;
+    private UnnestStepRowVm? _at;
+
+    private void Arrange()
+    {
+        _tableRow ??= StepsList.ItemTemplate;
+        var rows = Theme.Options.InFormula ? (DataTemplate)Resources["FormulaRow"] : _tableRow;
+        if (!ReferenceEquals(StepsList.ItemTemplate, rows))
+            StepsList.ItemTemplate = rows;
+        StepsHeading.Text = Theme.Options.InFormula ? "" : "Steps";
+        ShowFormulaRows();
+    }
+
+    /// <summary>
+    ///     With names edited in the formula: each step's line in colour, and the formula's start and end
+    ///     round them. <paramref name="at" /> is the row the keyboard came to.
+    /// </summary>
+    private void ShowFormulaRows(UnnestStepRowVm? at = null)
+    {
+        _at = at ?? _at;
+        // The frame asks before the constructor has set the fields, and the constructor asks again.
+        if (_result == null || StepsList.ItemsSource == null)
+            return;
+        var on = Theme.Options.InFormula;
+        FormulaHead.Visibility = FormulaTail.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (!on)
+            return;
+        var names = _rows.Where(r => r.Include).Select(r => r.Name).ToList();
+        CodeLine Line(string text) => new(text, names,
+            _at is { Include: true } && text.IndexOf(_at.Name, StringComparison.OrdinalIgnoreCase) >= 0 ? _at.Name : null);
+        foreach (var row in _rows)
+            row.Code = Line(row.Rhs + ",");
+        // With every step put back there is no LET.
+        var bare = names.Count == 0;
+        if (_result.Body == null)
+        {
+            // Some of it has no row: the whole formula goes under the rows that there are.
+            FormulaHead.Visibility = Visibility.Collapsed;
+            CodeLine.SetOf(FormulaTail, Line("\n" + _result.SynthesisedLet));
+            return;
+        }
+
+        CodeLine.SetOf(FormulaHead, Line(bare ? "=" : "=LET("));
+        CodeLine.SetOf(FormulaTail, Line("    " + _result.Body!.Replace("\n", "\n    ") + (bare ? "" : "\n)")));
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
@@ -257,6 +311,7 @@ public partial class UnnestToLetWindow
             _suppressRecompute = false;
         }
 
+        ShowFormulaRows();
         RefreshStatusText();
         UpdateSelectAllState();
     }
@@ -368,6 +423,21 @@ public class UnnestStepRowVm : INotifyPropertyChanged
 
     public string Key { get; }
     public string BadgeText { get; }
+
+    private CodeLine? _code;
+
+    /// <summary>Its formula in colour, when names are edited in the formula.</summary>
+    public CodeLine? Code
+    {
+        get => _code;
+        internal set
+        {
+            if (_code is { } was && value is { } now && was.Text == now.Text && was.Marked == now.Marked && was.Names.SequenceEqual(now.Names))
+                return;
+            _code = value;
+            OnPropertyChanged();
+        }
+    }
 
     public string Name
     {

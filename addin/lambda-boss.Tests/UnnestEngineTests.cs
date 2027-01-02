@@ -836,4 +836,28 @@ public class UnnestEngineTests
         Assert.Equal(origin, step.Origin);
         Assert.True(step.Include);
     }
+
+    /// <summary>#584: a dialog that shows the rows and the body as the formula shows what Save writes.</summary>
+    [Theory]
+    [InlineData("=ROUND(SQRT(SUM(A1:A10)), 2)")]
+    [InlineData("=ABS(MAX(LOG(A1), MIN(B1, C1)))")]
+    [InlineData("=LET(a, SUM(A1:A3)*2, b, MAX(a, MIN(B1, B2)), ROUND(a+SQRT(b), 1))")]
+    [InlineData("=LET(a, A1, b, a+1, b*2)")]
+    public void RowsAndBodyAreTheFormula(string formula)
+    {
+        static string Bare(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c)));
+        static void Same(UnnestResult r)
+        {
+            var kept = r.Steps.Where(s => s.Include).ToList();
+            var shown = kept.Count == 0
+                ? "=" + r.Body
+                : "=LET(" + string.Concat(kept.Select(s => $"{s.Name},{s.Rhs},")) + r.Body + ")";
+            Assert.Equal(Bare(r.SynthesisedLet), Bare(shown));
+        }
+
+        var first = UnnestEngine.Unnest(formula);
+        Same(first);
+        for (var skip = 0; skip <= first.Steps.Count; skip++)
+            Same(UnnestEngine.Recompute(formula, first.Steps.Select((s, i) => new UnnestRowState(s.Key, s.Name, i != skip && skip < first.Steps.Count)).ToList()));
+    }
 }
