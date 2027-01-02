@@ -749,6 +749,29 @@ internal static class KeyGate
             Keeper.LoseClick();
     }
 
+    /// <summary>A key of the formula's that can't be put in its place.</summary>
+    public static void LoseKey(ushort vk)
+    {
+        using (Gate.Enter())
+            Keeper.LoseKey(new KeyStroke(vk, false));
+    }
+
+    private const int CaughtUpMs = 3 * FreeMs;
+
+    /// <summary>
+    ///     The overlay's thread has come round with no key waiting, just now and since this workbook came in
+    ///     front: what was typed before is in the formula. Any thread.
+    /// </summary>
+    public static bool IsOverlayCaughtUp
+    {
+        get
+        {
+            var since = NoteWindow().Since;
+            var free = _overlayFree;
+            return free - since >= 0 && Environment.TickCount - free <= CaughtUpMs;
+        }
+    }
+
     private static void NoteFront()
     {
         var front = FormulaBarNative.GetForegroundWindow();

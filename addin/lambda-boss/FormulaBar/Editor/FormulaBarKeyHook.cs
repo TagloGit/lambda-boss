@@ -205,7 +205,7 @@ internal static class FormulaBarKeyHook
         {
             // HC_ACTION, a key going down (bit 31 clear), not an auto-repeat (bit 30 clear).
             if (code == 0 && (lParam.ToInt64() & 0x80000000L) == 0 && FormulaBarOverlay.EditingAnyThread
-                && _forward is { } forward && IsOnGridOrNowhere())
+                && _forward is { } forward && OwnerNow() is var owner and not KeyOwner.Excel)
             {
                 // Mid-edit, the grid has the keyboard: editing keys belong to the overlay.
                 var vk = (int)wParam.ToInt64();
@@ -213,6 +213,12 @@ internal static class FormulaBarKeyHook
                 var kind = EditingKeys.Classify(vk, IsDown(VkControl), IsDown(VkMenu), typed);
                 if (kind == ForwardedKey.Enter && IsDown(VkShift))
                     kind = ForwardedKey.ShiftEnter;
+                if (kind != ForwardedKey.None && owner == KeyOwner.Nobody)
+                {
+                    KeyGate.LoseKey((ushort)vk);
+                    return KeyGate.Swallow();
+                }
+
                 if (kind != ForwardedKey.None)
                 {
                     forward(kind, kind == ForwardedKey.Text ? typed : null, vk);
@@ -248,6 +254,21 @@ internal static class FormulaBarKeyHook
         }
 
         return FormulaBarNative.CallNextHookEx(_hook, code, wParam, lParam);
+    }
+
+    private static KeyOwner OwnerNow()
+    {
+        var onEditor = IsOnEditor();
+        return KeyOwners.Of(!onEditor && IsOnGridOrNowhere(), onEditor, KeyGate.IsOverlayCaughtUp);
+    }
+
+    /// <summary>The overlay has the keyboard, or is just getting it: no window is in front for a moment then.</summary>
+    private static bool IsOnEditor()
+    {
+        var editor = FormulaBarOverlay.HandleAnyThread;
+        var focus = FormulaBarNative.GetFocus();
+        var front = FormulaBarNative.GetForegroundWindow();
+        return editor != IntPtr.Zero && (focus == editor || front == editor || (focus == IntPtr.Zero && front == IntPtr.Zero));
     }
 
     private static string? _leftTo;
