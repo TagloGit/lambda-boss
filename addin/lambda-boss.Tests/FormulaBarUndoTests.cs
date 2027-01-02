@@ -131,6 +131,15 @@ public class CommitRouteTests
     public void ThroughExcel_WhenPastedTextMeansTheSame(string text, string format) =>
         Assert.Null(CommitRoute.WhyDirect(text, "excel", Uk, format));
 
+    [Theory]
+    [InlineData("01/02/2027", true)]
+    [InlineData("hello", true)]
+    [InlineData("1.5", false)]
+    [InlineData("=DATE(2027,2,1)", false)]
+    [InlineData("", false)]
+    public void WrittenDirectly_ADateIsReadInTheUsersOrder(string text, bool local) =>
+        Assert.Equal(local, CommitRoute.IsLocal(text));
+
     [Fact]
     public void Directly_WhenExcelWouldReadTheTextDifferently()
     {

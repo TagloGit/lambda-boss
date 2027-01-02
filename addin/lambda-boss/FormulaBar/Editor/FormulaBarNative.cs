@@ -45,6 +45,33 @@ internal static class FormulaBarNative
         return new PixelRect(info.rcWork.Left, info.rcWork.Top, info.rcWork.Width, info.rcWork.Height);
     }
 
+    /// <summary>The whole screen the window is on, and every screen, in physical pixels.</summary>
+    public static (PixelRect Screen, List<PixelRect> All) Screens(IntPtr hwnd)
+    {
+        var all = new List<PixelRect>();
+        var mine = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MonitorDefaultToNearest);
+        var screen = default(PixelRect);
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (monitor, _, _, _) =>
+        {
+            var info = NativeMethods.Monitorinfo.Create();
+            if (NativeMethods.GetMonitorInfo(monitor, ref info))
+            {
+                var r = new PixelRect(info.rcMonitor.Left, info.rcMonitor.Top, info.rcMonitor.Width, info.rcMonitor.Height);
+                all.Add(r);
+                if (monitor == mine)
+                    screen = r;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        return (screen, all);
+    }
+
+    private delegate bool MonitorProc(IntPtr monitor, IntPtr dc, IntPtr rect, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
+
     public static string ClassOf(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero)
@@ -68,10 +95,29 @@ internal static class FormulaBarNative
     /// <summary>The top-level window <paramref name="hwnd"/> sits in (a grid's <c>XLMAIN</c>), or zero.</summary>
     public static IntPtr TopLevelOf(IntPtr hwnd) => hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
 
+    /// <summary>The same, and from there on to its owner: for the overlay or a dialog, the workbook's window.</summary>
+    public static IntPtr RootOwnerOf(IntPtr hwnd)
+    {
+        // Not GA_ROOTOWNER: it only knows the owner of a popup window, and the overlay isn't one.
+        var top = TopLevelOf(hwnd);
+        for (var i = 0; i < 10 && GetWindow(top, 4) is var owner && owner != IntPtr.Zero; i++) // GW_OWNER
+            top = owner;
+        return top;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+
     private const uint GaRoot = 2;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    /// <summary>In front of this program's other windows, without the keyboard.</summary>
+    public static void Raise(IntPtr hwnd) =>
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, NativeMethods.SwpNoSize | SwpNoMove | NativeMethods.SwpNoActivate);
+
+    private const uint SwpNoMove = 0x2;
 
     public static void MoveTo(IntPtr hwnd, PixelRect rect) =>
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
