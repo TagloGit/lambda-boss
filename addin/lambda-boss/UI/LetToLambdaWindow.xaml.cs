@@ -576,7 +576,7 @@ public partial class LetToLambdaWindow
                 var breaks = Theme.Options.On ? BreaksCalls(existingRefersTo) : null;
                 ShowNameInfo(!Theme.Options.On ? $"'{name}' already exists — Save will overwrite the existing LAMBDA."
                     : breaks == null && _edited != null && FormulaScopes.NameEquals(name, _edited.Name)
-                        ? $"Edited from {name}. Ctrl+Enter saves it back, and the calls to it still fit."
+                        ? $"This is {name}. Ctrl+Enter saves over it, and the calls to it still fit."
                     : breaks != null ? $"'{name}' already exists. {breaks} Ctrl+Enter overwrites it."
                     : $"'{name}' already exists. Ctrl+Enter overwrites it.");
             }

@@ -62,6 +62,36 @@ public class RoundFiveTests
     }
 
     [Fact]
+    public void A_default_edited_to_name_a_step_is_not_kept()
+    {
+        const string cell = "[tst]Sheet1!$E$1";
+        LambdaEdits.Remember(cell, Edit(Old, "=tst_go(A1, B1)"));
+        var let = LetParser.Parse("=LET(from, A1, rights, B1, slots, 31, cap, slots, MIN(cap, MOD(from + rights, slots)))");
+        Assert.Null(LambdaEdits.For(cell, let, _ => Old)!.Inputs[2].Default);
+    }
+
+    [Fact]
+    public void Once_saved_the_lambdas_own_default_counts_and_not_the_one_the_let_still_holds()
+    {
+        const string cell = "[tst]Sheet1!$F$1";
+        LambdaEdits.Remember(cell, Edit(Old, "=tst_go(A1, B1)"));
+        var let = LetParser.Parse("=LET(from, A1, rights, B1, cap, $B$3, slots, 31, MIN(cap, MOD(from + rights, slots)))");
+        LambdaEdits.Saved(cell, "tst_go", Old.Replace("$B$2", "$B$3"), let, LambdaEdits.For(cell, let, _ => Old));
+        Assert.Equal("10", LambdaEdits.For(cell, let, _ => Old.Replace("$B$2", "10"))!.Inputs[2].DefaultNow("$B$3"));
+        Assert.Equal("$B$4", LambdaEdits.For(cell, let, _ => Old.Replace("$B$2", "10"))!.Inputs[2].DefaultNow("$B$4"));
+    }
+
+    [Fact]
+    public void A_let_saved_once_is_offered_with_the_same_name_and_inputs_again()
+    {
+        const string cell = "[tst]Sheet1!$G$1", lambda = "=LAMBDA(x, LET(y, $B$1, x + y))";
+        LambdaEdits.Saved(cell, "tst_new", lambda, LetParser.Parse("=LET(x, A1, y, $B$1, x + y)"), null);
+        var again = LambdaEdits.For(cell, LetParser.Parse("=LET(x, A1, y, $B$1, x + y * 2)"), _ => lambda);
+        Assert.Equal("tst_new", again?.Name);
+        Assert.Equal(new[] { "x" }, again!.Inputs.Select(i => i.Name));
+    }
+
+    [Fact]
     public void A_short_lambda_is_known_by_having_the_same_names()
     {
         const string cell = "[tst]Sheet1!$C$1", lambda = "=LAMBDA(x, x + 1)";
