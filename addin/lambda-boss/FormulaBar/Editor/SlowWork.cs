@@ -3,8 +3,6 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Threading;
 
-using LambdaBoss.Common;
-
 namespace LambdaBoss.FormulaBar.Editor;
 
 /// <summary>
@@ -45,19 +43,24 @@ internal sealed class SlowWork
     public static void Watch(Dispatcher dispatcher)
     {
         if (_watched == dispatcher)
-            return; // the bar switched off and on again: the thread stays
+        {
+            _current?.Restart(); // the bar switched off and on again: the thread stays, and nobody looked meanwhile
+            return;
+        }
+
         _watched = dispatcher;
-        var work = new SlowWork(() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency, ProcessorMs, m => Logger.Info("FormulaBar: " + m));
+        var work = new SlowWork(() => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency, ProcessorMs, m => Undo.KeyGate.Log("FormulaBar: " + m));
         _current = work;
         dispatcher.Hooks.OperationStarted += (_, e) => work.Begin(e.Operation);
-        dispatcher.Hooks.OperationCompleted += (_, e) => work.End(e.Operation, () => NameOf(e.Operation));
-        // A key isn't an operation: it comes as a message, and goes through here.
-        InputManager.Current.PreProcessInput += (_, e) => work.Begin(e.StagingItem);
+        dispatcher.Hooks.OperationCompleted += (_, e) => work.End(e.Operation, () => WorkName.Of(e.Operation));
+        // A key isn't an operation: it comes as a message, and goes through here. One that WPF calls off (the mouse
+        // leaving the bar) never ends, but doesn't get as far as this first event either.
+        InputManager.Current.PreNotifyInput += (_, e) => work.Begin(e.StagingItem);
         InputManager.Current.PostProcessInput += (_, e) => work.End(e.StagingItem, () => e.StagingItem.Input.RoutedEvent?.Name ?? e.StagingItem.Input.GetType().Name);
     }
 
     /// <summary>The overlay's thread has nothing waiting.</summary>
-    public static void NotePause() => _current?.Pause();
+    public static void NotePause() => _current?.Pause(System.Windows.Interop.ComponentDispatcher.IsThreadModal);
 
     public void Begin(object work) => _open.Add(new Piece(work, _now(), _processor()));
 
@@ -81,15 +84,20 @@ internal sealed class SlowWork
             Say($"slow on the editor's thread: {name()} took {own:0} ms{(piece.Within >= 1 ? $" and {piece.Within:0} ms in others" : "")}, processor {_processor() - piece.Processor:0} ms in all");
     }
 
-    public void Pause()
+    /// <param name="modal">A dialog of this thread is open: what opened it is still going on.</param>
+    public void Pause(bool modal = false)
     {
-        if (_open.Count > 0)
-            return; // within a piece of work that lets messages through
+        if (modal && _open.Count > 0)
+            return;
+        _open.Clear(); // ended by an exception
         var (now, processor) = (_now(), _processor());
         if (now - _pausedAt >= BusyMs)
             Say($"editor's thread without a pause for {now - _pausedAt:0} ms: {_pieces} pieces of work, {_worked:0} ms in all, the longest {_longest:0} ms, processor {processor - _processorThen:0} ms");
-        (_pausedAt, _processorThen, _worked, _longest, _pieces) = (now, processor, 0, 0, 0);
+        Restart();
     }
+
+    /// <summary>Counts from now on.</summary>
+    public void Restart() => (_pausedAt, _processorThen, _worked, _longest, _pieces) = (_now(), _processor(), 0, 0, 0);
 
     private void Say(string line)
     {
@@ -97,13 +105,6 @@ internal sealed class SlowWork
             (_minute, _lines) = (_now(), 0);
         if (_lines++ < LinesAMinute)
             _log(line);
-    }
-
-    private static string NameOf(DispatcherOperation operation)
-    {
-        var method = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            ?.GetValue(operation) as Delegate;
-        return $"{method?.Method.DeclaringType?.FullName}.{method?.Method.Name} ({operation.Priority})";
     }
 
     private static double ProcessorMs() =>
