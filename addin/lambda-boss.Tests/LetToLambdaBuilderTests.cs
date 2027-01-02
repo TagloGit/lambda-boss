@@ -498,6 +498,14 @@ public class LetToLambdaBuilderTests
     [InlineData("LAMBDA(a, a:a)", "LAMBDA(a, a:a)")]
     [InlineData("t[A]:t[B]", "t[A]:t[B]")]
     [InlineData("rate:INDEX(A1, 1)", "rate:INDEX($A$1, 1)")]
+    [InlineData("SUM(A:B:C) + SUM(1:2:3)", "SUM($A:$B:$C) + SUM($1:$2:$3)")]
+    [InlineData("SUM(Data!A:Data!B) + SUM(Data!1:'Q1 data'!$2)", "SUM(Data!$A:Data!$B) + SUM(Data!$1:'Q1 data'!$2)")]
+    [InlineData("SUM(Jan:Mar!A:B)", "SUM(Jan:Mar!$A:$B)")]
+    [InlineData("A1.:.B9 + A1.:B9 + A1:.B9", "$A$1.:.$B$9 + $A$1.:$B$9 + $A$1:.$B$9")]
+    [InlineData("SUM(A.:.A, Data!1.:.2, \"A1.:.B9\")", "SUM($A.:.$A, Data!$1.:.$2, \"A1.:.B9\")")]
+    [InlineData("REDUCE(0, A:A, LAMBDA(a, v, a+v))", "REDUCE(0, $A:$A, LAMBDA(a, v, a+v))")]
+    [InlineData("REDUCE(0, A.:.A, LAMBDA(a, v, a+v))", "REDUCE(0, $A.:.$A, LAMBDA(a, v, a+v))")]
+    [InlineData("MAP(A1:A3, B1:B3, LAMBDA(x1, b1, x1*b1)) + B1", "MAP($A$1:$A$3, $B$1:$B$3, LAMBDA(x1, b1, x1*b1)) + $B$1")]
     [InlineData("A1#", "$A$1#")]
     [InlineData("{1,\"A1\"}", "{1,\"A1\"}")]
     [InlineData("#N/A", "#N/A")]
@@ -709,6 +717,20 @@ public class LetToLambdaBuilderTests
         Assert.Equal(Lines("=LAMBDA(", "    k,", "    k * 2 + $A$1", ")"),
             Build("=LET(k, 3, k * 2 + A1)", "Calc", ("k", "k", true)));
     }
+
+    // A name shadows a cell or column only where it's in scope.
+    [Theory]
+    [InlineData("=LET(a, SUM(A:A), a+1)", "a, SUM($A:$A),")]
+    [InlineData("=LET(t, X1*2, x1, t+1, t+x1)", "t, $X$1*2,")]
+    [InlineData("=LET(t, X1*2, x1, t+1, t+x1)", "t+x1\n")]
+    [InlineData("=LET(a, B1+1, b, a*2, SUM(a:a)+b)", "SUM(a:a)+b\n")]
+    public void StepRefs_FollowScope(string formula, string expected) =>
+        Assert.Contains(expected, Build(formula, "Calc"));
+
+    // The reference is settled before the parameter takes a cell's spelling.
+    [Fact]
+    public void ParamRenamedToACellSpelling_LeavesThatCell() =>
+        Assert.Contains("r1*2+$R$1", Build("=LET(k, 3, k*2+R1)", "Calc", ("k", "r1", true)));
 
     // Parameters, steps and inner names that look like cells or columns, strings and tables stay.
     [Fact]
