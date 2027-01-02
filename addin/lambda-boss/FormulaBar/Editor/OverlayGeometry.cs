@@ -26,6 +26,18 @@ internal static class OverlayGeometry
     public static double ToDips(int pixels, double scale) => scale <= 0 ? pixels : pixels / scale;
 
     /// <summary>
+    ///     The rows <paramref name="lines" /> lines take, from the height the editor gives them: fewer when
+    ///     some are folded away and, only when it wraps, more.
+    /// </summary>
+    public static int Rows(int lines, double height, double lineHeight, bool wrap)
+    {
+        if (!(height > 0) || !(lineHeight > 0))
+            return lines;
+        var rows = Math.Max(1, (int)Math.Ceiling(height / lineHeight - 0.01));
+        return wrap ? rows : Math.Min(lines, rows);
+    }
+
+    /// <summary>
     ///     The editor's height in DIPs for <paramref name="lineCount"/> lines, capped at
     ///     <see cref="MaxEditLines"/>, plus the space the window adds around the text and the panels
     ///     under it (<paramref name="extraDips"/>).
@@ -48,5 +60,18 @@ internal static class OverlayGeometry
         }
 
         return new PixelRect(bar.Left, bar.Top, bar.Width, height);
+    }
+
+    /// <summary>
+    ///     Where a box of this size goes by <paramref name="line" />: under it, or above it when there
+    ///     is no room below and more above; moved left to stay inside <paramref name="area" />.
+    /// </summary>
+    public static PixelRect Near(PixelRect line, int width, int height, PixelRect area, int gap)
+    {
+        var left = Math.Max(area.Left, Math.Min(line.Left, area.Right - width));
+        var below = line.Bottom + gap;
+        var above = line.Top - gap - height;
+        var top = below + height <= area.Bottom || line.Top - area.Top < area.Bottom - line.Bottom ? below : Math.Max(area.Top, above);
+        return new PixelRect(left, top, width, height);
     }
 }

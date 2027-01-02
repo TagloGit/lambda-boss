@@ -252,9 +252,10 @@ internal sealed class GridPointing
 
     private static Key KeyOf(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
 
+    /// <summary>F23 is the Shift that <see cref="KeyGate" /> plays back: WPF reads it off the scan code.</summary>
     private static bool IsModifier(KeyEventArgs e) =>
         KeyOf(e) is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt
-            or Key.LWin or Key.RWin or Key.CapsLock;
+            or Key.LWin or Key.RWin or Key.CapsLock or Key.F23;
 
     private static PointKey? MoveFor(Key key, ModifierKeys mods)
     {
@@ -439,7 +440,7 @@ internal sealed class GridPointing
         {
             Key.Enter or Key.Tab or Key.Escape => false,
             Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown
-                or Key.Back or Key.Delete or Key.Insert or (>= Key.F1 and <= Key.F24) => true,
+                or Key.Back or Key.Delete or Key.Insert or (>= Key.F1 and <= Key.F12) => true,
             Key.Space when mods == ModifierKeys.Shift => true,
             _ => ctrl && !alt // with Alt it is AltGr, which types
         };

@@ -17,13 +17,17 @@ namespace LambdaBoss.FormulaBar.Assist;
 internal sealed class KeyTrace
 {
     private readonly List<double> _painted = new();
-    private readonly List<double> _queued = new();
+    private int _seen;
     private readonly List<double> _edits = new();
     private readonly List<double> _passes = new();
     private readonly FormulaBarOverlay _overlay;
     private readonly List<(double Ms, string What)> _slow = new();
     private long _keyAt;
     private bool _changed;
+
+    // The opening of an edit: from the F2 or = that Excel's thread took, by step.
+    private static readonly List<(long At, string What)> Steps = new();
+    private static long _gcAt;
     private int _longest;
 
     private KeyTrace(FormulaBarOverlay overlay)
@@ -39,7 +43,12 @@ internal sealed class KeyTrace
             var from = _keyAt;
             _edits.Add(Since(from));
             // Loaded is the priority straight after Render: this runs when the change has been drawn.
-            overlay.Dispatcher.BeginInvoke(new Action(() => _painted.Add(Since(from))), DispatcherPriority.Loaded);
+            overlay.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _painted.Add(Since(from));
+                if (_painted.Count == 1)
+                    Step("first drawn");
+            }), DispatcherPriority.Loaded);
         };
         overlay.EditEnded += (_, _) => Write();
 
@@ -60,6 +69,23 @@ internal sealed class KeyTrace
 
     public static KeyTrace? Attach(FormulaBarOverlay overlay) => IsOn ? new KeyTrace(overlay) : null;
 
+    /// <summary>A step in opening an edit. Any thread; <paramref name="first" /> starts the list again.</summary>
+    public static void Step(string what, bool first = false)
+    {
+        if (!IsOn)
+            return;
+        lock (Steps)
+        {
+            if (first)
+            {
+                Steps.Clear();
+                _gcAt = GC.CollectionCount(0);
+            }
+
+            Steps.Add((Now, what));
+        }
+    }
+
     /// <summary>The time a pass after the drawing (list, tip, markers) took.</summary>
     public void Pass(long from) => _passes.Add(Since(from));
 
@@ -69,7 +95,10 @@ internal sealed class KeyTrace
     {
         _keyAt = Now;
         _changed = false;
-        _queued.Add(Math.Max(0, Environment.TickCount - e.Timestamp));
+        // No wait before the key: WPF's time for it is often that of an earlier message, so a pause looked like a wait.
+        _seen++;
+        if (_seen == 1)
+            Step("first key");
     }
 
     private static double Since(long from) => (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency;
@@ -78,12 +107,22 @@ internal sealed class KeyTrace
     {
         if (_painted.Count > 0)
             Logger.Info($"FormulaBar/keytrace: {_painted.Count} keys, up to {_longest} characters; key to drawn {Stats(_painted)}; "
-                        + $"of which the edit {Stats(_edits)}; waiting before it {Stats(_queued)}; list and tip after it {Stats(_passes)}");
+                        + $"of which the edit {Stats(_edits)}; list and tip after it {Stats(_passes)}");
         if (_slow.Count > 0)
             Logger.Info("FormulaBar/keytrace: slow work: " + string.Join("; ", _slow.OrderByDescending(s => s.Ms).Take(6)
                 .Select(s => $"{s.Ms.ToString("0", CultureInfo.InvariantCulture)} ms {s.What}")));
+        lock (Steps)
+        {
+            if (Steps.Count > 0)
+                Logger.Info("FormulaBar/keytrace: opening: " + string.Join(", ", Steps.Select(s =>
+                    $"{((s.At - Steps[0].At) * 1000.0 / Stopwatch.Frequency).ToString("0", CultureInfo.InvariantCulture)} {s.What}"))
+                    + $"; {GC.CollectionCount(0) - _gcAt} collections");
+            Steps.Clear();
+        }
+
+        _seen = 0;
         _slow.Clear();
-        foreach (var list in new[] { _painted, _queued, _edits, _passes })
+        foreach (var list in new[] { _painted, _edits, _passes })
             list.Clear();
         _longest = 0;
         _keyAt = 0;
