@@ -124,6 +124,21 @@ internal static class FormulaBarNative
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
 
+    /// <summary>Windows is shutting down, or the user is logging off.</summary>
+    public static bool IsSessionEnding => GetSystemMetrics(0x2000) != 0; // SM_SHUTTINGDOWN
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    public const int WmSysCommand = 0x112;
+    public const int ScClose = 0xF060;
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowEnabled(IntPtr hwnd);
+
     public const int SwHide = 0;
     private const int GwlpHwndParent = -8;
 

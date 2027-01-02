@@ -246,7 +246,7 @@ internal static class CellNames
     /// <summary>The cells of an A1 reference (not a spill or a name).</summary>
     public static CellBox Box(SheetRef r)
     {
-        var ends = r.Address.Split(':');
+        var ends = r.Address.Replace(".", "").Split(':'); // A1:.B9 is drawn as all of A1:B9
         var (first, last) = (ends[0], ends[^1]);
         switch (r.Kind)
         {

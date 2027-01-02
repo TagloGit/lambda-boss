@@ -33,6 +33,9 @@ internal sealed class Opening
         _lookedAt = _now();
     }
 
+    /// <summary>For the log.</summary>
+    public string State => Volatile.Read(ref _state) switch { Asked => "asked", Started => "started", Focusing => "taking the keyboard", Open => "open", _ => "failed" };
+
     public bool IsOpen => Volatile.Read(ref _state) == Open;
 
     /// <summary>Excel has the keys: nothing may go to this edit any more, even before the overlay has ended it.</summary>

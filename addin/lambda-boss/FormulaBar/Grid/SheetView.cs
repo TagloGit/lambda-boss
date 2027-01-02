@@ -194,6 +194,23 @@ internal sealed class SheetView : ISheetView, IDisposable
         }
     }
 
+    /// <summary>The display's scaling alone; 1: 100%.</summary>
+    public double DisplayScale(object pane) => PixelsPerPoint(pane) * 0.75 / ((double)_window.Zoom / 100);
+
+    /// <summary>The cells of a selection in one piece, the only kind with a fill handle; else null.</summary>
+    public CellBox? SelectedBox(object? selection)
+    {
+        Keep(selection);
+        try
+        {
+            return selection is not null && ((dynamic)Keep((object)((dynamic)selection).Areas)).Count == 1 ? BoxOf(selection) : null;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        {
+            return null; // a picture or a chart
+        }
+    }
+
     /// <summary>Scrolls as little as brings the cell fully into view; frozen cells never scroll.</summary>
     public void Reveal(int row, int column, bool rows = true, bool columns = true)
     {

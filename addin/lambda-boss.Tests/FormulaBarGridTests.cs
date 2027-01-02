@@ -221,6 +221,46 @@ public class PrefixTests
         Assert.Equal((text, row), TableReference.WithoutRow(reference));
 }
 
+public class SelectionEdgeTests
+{
+    // Cells of 64 by 20; the selection is from (100,200) to (292,260). The cell under the point is at (left,top).
+    [Theory]
+    [InlineData(292, 260, 292, 260, 1, true)] // the handle
+    [InlineData(297, 265, 292, 260, 1, true)]
+    [InlineData(300, 265, 292, 260, 1, false)]
+    [InlineData(300, 265, 292, 260, 1.5, true)]
+    [InlineData(196, 261, 164, 260, 1, true)] // the border
+    [InlineData(99, 230, 36, 220, 1, true)]
+    [InlineData(196, 230, 164, 220, 1, false)]
+    [InlineData(196, 265, 164, 260, 1, false)]
+    [InlineData(324, 270, 292, 260, 1, false)]
+    public void Tells_the_handle_and_the_border_from_a_cell(int x, int y, int left, int top, double scale, bool edge) =>
+        Assert.Equal(edge, SelectionEdge.IsOn(new PixelRect(100, 200, 192, 60), new PixelRect(left, top, 64, 20), x, y, scale));
+
+    // A map of small squares, or a sheet zoomed far out.
+    [Theory]
+    [InlineData(12)]
+    [InlineData(6)]
+    [InlineData(4)]
+    public void The_middle_of_a_small_cell_is_the_cell(int size)
+    {
+        var selection = new PixelRect(100, 100, size, size);
+        foreach (var (column, row) in new[] { (0, 0), (1, 1), (1, 0), (0, 1), (-1, 0), (0, -1) })
+        {
+            var cell = new PixelRect(100 + column * size, 100 + row * size, size, size);
+            Assert.False(SelectionEdge.IsOn(selection, cell, cell.Left + size / 2, cell.Top + size / 2, 1));
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 3, 1048576, 4, "9,3,41,4")] // whole columns, scrolled down
+    [InlineData(12, 3, 14, 4, "12,3,14,4")]
+    [InlineData(5, 3, 9, 4, null)] // scrolled away
+    public void Cuts_the_selection_to_what_a_pane_shows(int top, int left, int bottom, int right, string? shown) =>
+        Assert.Equal(shown, SelectionEdge.Shown(new CellBox(10, 1, 40, 20), new CellBox(top, left, bottom, right)) is { } b
+            ? $"{b.Top},{b.Left},{b.Bottom},{b.Right}" : null);
+}
+
 public class TableReferenceTests
 {
     // Tbl is G2:I8: Item, Qty, Unit Price.
