@@ -343,6 +343,17 @@ a click, outside an edit) goes ahead; with nothing to undo it doesn't ask.
 - **Key trace:** `LAMBDABOSS_KEYTRACE=1`, or `"key-trace": "on"` under `FormulaBar.Changed` in
   settings.json, logs the time from key to drawn text for each edit.
 
+### Colours on the sheet (`grid-colours`, `FormulaBar/Grid/`)
+
+- **Excel's way, read off its screen:** seven colours in the order the references come, the same cells the
+  same colour, from the start again after the seventh. A 2 px outline just outside the first row and column, a
+  10% tint and a square at each corner. The range being pointed at is dashed. References to another
+  sheet are black.
+- **Text** is coloured at once. **Outlines** follow 100 ms after the last key, or up to 60 ms after a scroll,
+  a zoom or a change of sheet: a timer on Excel's thread compares the window's position. Typing never waits.
+- Table parts, names and spills are outlined too. Excel is asked about each once an edit.
+- One see-through window over the cells, owned by Excel's window, under the editor. Clicks go through it.
+
 ### Options
 
 `FormulaBar/Options/FormulaBarOptions.cs` declares every option once, with its value in the three

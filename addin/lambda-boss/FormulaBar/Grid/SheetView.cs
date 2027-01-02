@@ -136,16 +136,63 @@ internal sealed class SheetView : ISheetView, IDisposable
         double top = range.Top;
         double width = range.Width;
         double height = range.Height;
-        int x = p.PointsToScreenPixelsX((int)Math.Round(left));
-        int y = p.PointsToScreenPixelsY((int)Math.Round(top));
-        int x2 = p.PointsToScreenPixelsX((int)Math.Round(left + width));
-        int y2 = p.PointsToScreenPixelsY((int)Math.Round(top + height));
+        int x = AcrossAt(p, left);
+        int y = DownAt(p, top);
+        int x2 = AcrossAt(p, left + width);
+        int y2 = DownAt(p, top + height);
         return new PixelRect(x, y, x2 - x, y2 - y);
     }
 
     /// <summary>The zoom and the display together.</summary>
     public double PixelsPerPoint(object pane) =>
         ((int)((dynamic)pane).PointsToScreenPixelsX(300) - (int)((dynamic)pane).PointsToScreenPixelsX(0)) / 300.0;
+    // Excel turns whole points into pixels only; between two of them, in proportion.
+    private static int AcrossAt(dynamic pane, double points)
+    {
+        var whole = (int)Math.Floor(points);
+        int x = pane.PointsToScreenPixelsX(whole);
+        return points - whole < 0.01 ? x : x + (int)Math.Round((points - whole) * ((int)pane.PointsToScreenPixelsX(whole + 1) - x));
+    }
+
+    private static int DownAt(dynamic pane, double points)
+    {
+        var whole = (int)Math.Floor(points);
+        int y = pane.PointsToScreenPixelsY(whole);
+        return points - whole < 0.01 ? y : y + (int)Math.Round((points - whole) * ((int)pane.PointsToScreenPixelsY(whole + 1) - y));
+    }
+
+    /// <summary>Where the window is scrolled and zoomed to: different when anything on it has moved.</summary>
+    public string Position()
+    {
+        var at = $"{_window.Zoom} {_window.FreezePanes}";
+        for (var i = 1; i <= PaneCount; i++)
+        {
+            dynamic pane = Pane(i);
+            at += $" {pane.ScrollRow},{pane.ScrollColumn}";
+        }
+
+        return at;
+    }
+
+    /// <summary>The cells a name, a table part or a spill stands for, and their sheet; null when it is no range.</summary>
+    public (string Book, string Sheet, IReadOnlyList<CellBox> Boxes)? RangeOf(string reference)
+    {
+        try
+        {
+            dynamic range = Keep((object)_sheet.Range[reference]);
+            dynamic sheet = Keep((object)range.Worksheet);
+            dynamic book = Keep((object)sheet.Parent);
+            dynamic areas = Keep((object)range.Areas);
+            var boxes = new List<CellBox>();
+            for (var i = 1; i <= Math.Min((int)areas.Count, 20); i++)
+                boxes.Add(BoxOf((object)Keep((object)areas.Item(i))));
+            return ((string)book.Name, (string)sheet.Name, boxes);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return null; // a LET name, a function, a name half typed
+        }
+    }
 
     /// <summary>Scrolls as little as brings the cell fully into view; frozen cells never scroll.</summary>
     public void Reveal(int row, int column, bool rows = true, bool columns = true)

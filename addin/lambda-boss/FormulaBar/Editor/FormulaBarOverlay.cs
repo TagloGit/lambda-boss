@@ -654,12 +654,36 @@ internal sealed class FormulaBarOverlay : Window
         Editor.CaretOffset = result.Caret;
         Editor.TextArea.Caret.BringCaretToView();
         Pointing?.OnPointed();
+        Outlines?.OnPointed();
         _refocusWhenMouseUp = true;
         RefocusIfMouseUp();
     }
 
     /// <summary>Arrow keys, F2 and F4 (<see cref="OnSheet.GridPointing" />).</summary>
     internal OnSheet.GridPointing? Pointing { get; set; }
+
+    /// <summary>The ranges' colours, in the text and on the sheet.</summary>
+    internal OnSheet.RangeOutlines? Outlines
+    {
+        get => _outlines;
+        set
+        {
+            _outlines = value;
+            _colorizer.Ranges = value is null ? null : value.Coloured;
+        }
+    }
+
+    private OnSheet.RangeOutlines? _outlines;
+
+    /// <summary>The syntax of the text as it is now.</summary>
+    internal IReadOnlyList<FormulaSpan> Syntax => _colorizer.SyntaxOf(Editor.Document);
+
+    /// <summary>The ranges' colours changed though the text didn't.</summary>
+    internal void RecolourRanges()
+    {
+        _colorizer.Forget();
+        Editor.TextArea.TextView.Redraw();
+    }
 
     /// <summary>The caret is right after the reference last pointed at: the next one replaces it.</summary>
     internal bool PointedIsLive =>
@@ -680,6 +704,7 @@ internal sealed class FormulaBarOverlay : Window
         var later = _pointed is { } p && p.Start >= start + length ? p : null;
         Editor.Document.Replace(start, length, reference);
         _pointed = later is null ? new PointedReference(start, reference) : later with { Start = later.Start + reference.Length - length };
+        Outlines?.OnPointed();
     }
 
     /// <summary>The reference last pointed at is text like any other from now on.</summary>

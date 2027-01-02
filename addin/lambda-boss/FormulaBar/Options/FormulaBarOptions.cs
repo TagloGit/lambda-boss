@@ -165,7 +165,7 @@ internal static class FormulaBarOptions
         (Off, "Off"), ("pause", "After a pause"), ("live", "As you type"));
 
     public static readonly BarOption GridColours = Switch("grid-colours", "Help while typing", "Colour the cells a formula uses",
-        "Coloured outlines on the sheet while editing, as Excel does.", true, true, true);
+        "Coloured outlines on the sheet while editing, as Excel does.", false, true, true);
 
     // ---- results
     public static readonly BarOption F9 = Pick("f9", "Results", "F9",

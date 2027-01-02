@@ -112,6 +112,7 @@ internal static partial class FormulaBarCommand
                         overlay.Pointing = new FormulaBar.OnSheet.GridPointing(overlay);
                         overlay.EditStarted += (_, _) => ExcelAsyncUtil.QueueAsMacro(NoteEditSelection);
                         KeyGate.Install(excelThread: false);
+                        overlay.Outlines = new FormulaBar.OnSheet.RangeOutlines(overlay);
                         Overlay = overlay;
                         Results = new FormulaBarResults(overlay);
                         Debugger = new FormulaBarDebugger(overlay, Results);
@@ -183,12 +184,14 @@ internal static partial class FormulaBarCommand
 
         _app = null;
         EndDrag();
+        StopWatching();
 
         // Detach the overlay from XLMAIN now, from this thread: a window owned across threads can't
         // be destroyed with its owner, and Excel is about to destroy XLMAIN.
-        var hwnd = FormulaBarOverlay.HandleAnyThread;
-        if (hwnd != IntPtr.Zero)
+        foreach (var hwnd in new[] { FormulaBar.OnSheet.OutlineWindow.HandleAnyThread, FormulaBarOverlay.HandleAnyThread })
         {
+            if (hwnd == IntPtr.Zero)
+                continue;
             try
             {
                 FormulaBarNative.ShowWindowAsync(hwnd, FormulaBarNative.SwHide);
@@ -205,6 +208,7 @@ internal static partial class FormulaBarCommand
             // Timers first: a tick after the switch is off mustn't queue an evaluation.
             Debugger?.Shutdown();
             Results?.Shutdown();
+            Overlay?.Outlines?.Shutdown();
             Overlay?.Shutdown();
             Overlay = null;
             Results = null;

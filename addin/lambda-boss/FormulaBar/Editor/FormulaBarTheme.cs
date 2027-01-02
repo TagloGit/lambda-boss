@@ -100,7 +100,8 @@ internal static class FormulaBarTheme
 
     /// <summary>The foreground for a span, or null to leave the default.</summary>
     public static Brush? BrushFor(FormulaSpan span) =>
-        span.Kind != FormulaSpanKind.Bracket ? BrushFor(span.Kind)
+        span.Range >= 0 ? Ranges[span.Range % Ranges.Length]
+        : span.Kind != FormulaSpanKind.Bracket ? BrushFor(span.Kind)
         : span.Depth == 0 ? null
         : span.Depth < 0 ? Error
         : Brackets[(span.Depth - 1) % Brackets.Length];
