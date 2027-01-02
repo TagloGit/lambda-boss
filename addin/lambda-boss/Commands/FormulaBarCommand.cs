@@ -953,6 +953,9 @@ internal static partial class FormulaBarCommand
     /// <summary>Writes directly, without selecting anything: the user is in another workbook.</summary>
     private static CommitEnd WriteFromElsewhere(dynamic cell, CommitRequest request, IntPtr window)
     {
+        // What was typed since is for where the edit began, not for the window the user has gone to.
+        if (((List<IntPtr>)WindowsOf(cell)).Contains(_editWindow))
+            window = _editWindow;
         if (request.Fills && _editSelection is { } noted && noted.Source == request.Source)
             request = request with { Fill = cell.Worksheet.Range[noted.Address] };
         return WriteInstead(request, window, "another window of Excel is in front", tell: true);
