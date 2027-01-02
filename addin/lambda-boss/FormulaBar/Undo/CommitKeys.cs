@@ -87,22 +87,25 @@ internal static class CommitKeys
     }
 
     /// <summary>
-    ///     In Excel's edit: held keys up, select all the text, paste, the finishing key. Ctrl+End then
-    ///     Ctrl+Shift+Home selects; Ctrl+A would open the Function Arguments dialog.
+    ///     In Excel's edit: held keys up, select all the text, paste. Ctrl+End then Ctrl+Shift+Home
+    ///     selects; Ctrl+A would open the Function Arguments dialog.
     /// </summary>
-    public static List<KeyStroke> Fill(IEnumerable<ushort> heldKeys, Content content, FinishKey finish)
+    public static List<KeyStroke> Fill(IEnumerable<ushort> heldKeys, Content content)
     {
         var keys = LetGo(heldKeys);
-        if (content != Content.Unchanged)
-        {
-            Press(keys, VkEnd, VkControl);
-            Press(keys, VkHome, VkControl, VkShift);
-            if (content == Content.Paste)
-                Press(keys, VkV, VkControl);
-            else
-                Press(keys, VkDelete);
-        }
+        Press(keys, VkEnd, VkControl);
+        Press(keys, VkHome, VkControl, VkShift);
+        if (content == Content.Paste)
+            Press(keys, VkV, VkControl);
+        else
+            Press(keys, VkDelete);
+        return keys;
+    }
 
+    /// <summary>Held keys up, then the finishing key: on its own, once the text is seen to be in the edit.</summary>
+    public static List<KeyStroke> Finish(IEnumerable<ushort> heldKeys, FinishKey finish)
+    {
+        var keys = LetGo(heldKeys);
         switch (finish)
         {
             case FinishKey.ShiftEnter:

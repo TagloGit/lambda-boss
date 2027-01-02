@@ -1172,8 +1172,12 @@ public class KeyGateRandomTests
                 return;
             }
 
-            var filled = false;
+            var filled = false; // the text has been sent
             var looks = 0;
+            var steps = new Queue<Func<List<ushort>, List<KeyStroke>>>(new Func<List<ushort>, List<KeyStroke>>[]
+            {
+                m => CommitKeys.Fill(m, CommitKeys.Content.Paste), m => CommitKeys.Finish(m, FinishKey.Enter)
+            });
             var refuse = _random.Next(6) == 0;
             var away = false;
             var switching = -1;
@@ -1247,10 +1251,15 @@ public class KeyGateRandomTests
                     return;
                 }
 
-                if (!filled)
+                if (steps.Count > 0)
                 {
                     _gate.HoldOn();
-                    filled = Batch(m => CommitKeys.Fill(m, CommitKeys.Content.Paste, FinishKey.Enter));
+                    if (Batch(steps.Peek()))
+                    {
+                        steps.Dequeue();
+                        filled = true;
+                    }
+
                     return;
                 }
 
