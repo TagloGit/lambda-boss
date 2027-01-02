@@ -69,11 +69,13 @@ internal static class KeyGate
     /// <summary>The keyboard is going from Excel to the overlay, not back.</summary>
     private static bool _fromExcel;
 
-    private const int OpenLookMs = 10;
-    private const int MaxOpenLooks = 50;
-    private static TimerProc? _openProc; // kept alive while the timer runs
-    private static UIntPtr _openTimer;
-    private static int _openLooks;
+    private const int LookMs = 10;
+    private const int MaxLooks = 50;
+    private static TimerProc? _timerProc; // kept alive while the timer runs
+    private static Func<bool>? _ready;
+    private static Action? _release;
+    private static UIntPtr _timer;
+    private static int _looks;
 
     /// <summary>Installs one thread's hook: call on Excel's thread and on the overlay's.</summary>
     public static void Install(bool excelThread)
@@ -101,7 +103,7 @@ internal static class KeyGate
             if (_overlayHook != IntPtr.Zero)
                 FormulaBarNative.UnhookWindowsHookEx(_overlayHook);
             _excelHook = _overlayHook = IntPtr.Zero;
-            StopOpenTimer();
+            StopTimer();
             GiveUpLocked();
         }
     }
@@ -152,33 +154,44 @@ internal static class KeyGate
     }
 
     /// <summary>
-    ///     <see cref="Release" /> once the overlay has the keyboard and Excel has taken every key that
-    ///     was still waiting for it: released sooner, such a key would come after later ones. A timer
-    ///     message only comes when nothing else waits. Excel's thread.
+    ///     For when the overlay has the keyboard, and Excel has taken every key that was still waiting
+    ///     for it: released sooner, such a key would come after later ones. Excel's thread.
     /// </summary>
-    public static void ReleaseOnceOpen()
+    /// <param name="releaseThere">Calls <see cref="Release" /> on the overlay's thread. See <see cref="ReleaseWhen" />.</param>
+    public static void ReleaseOnceOpen(Action releaseThere) =>
+        ReleaseWhen(() => !FormulaBarOverlay.OpeningAnyThread && (!IsKeyWaiting || _looks >= MaxLooks), releaseThere);
+
+    /// <summary>
+    ///     Looks from a timer on Excel's thread, whose message only comes when nothing else waits.
+    ///     <paramref name="release" /> must play the keys back on the thread that gets them: sent from
+    ///     another while that one is taking a key, Windows lost some and let others through.
+    /// </summary>
+    public static void ReleaseWhen(Func<bool> ready, Action release)
     {
-        StopOpenTimer();
-        _openLooks = 0;
-        _openProc ??= OnOpenTimer;
-        _openTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, OpenLookMs, _openProc);
-        if (_openTimer == UIntPtr.Zero)
-            Logger.Info("FormulaBar: no timer for the key gate: it opens by itself after 10 s");
+        StopTimer();
+        _looks = 0;
+        _ready = ready;
+        _release = release;
+        _timerProc ??= OnTimer;
+        _timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, LookMs, _timerProc);
+        if (_timer == UIntPtr.Zero)
+            release();
     }
 
-    private static void OnOpenTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
+    private static void OnTimer(IntPtr hwnd, uint msg, UIntPtr id, uint time)
     {
-        if (FormulaBarOverlay.OpeningAnyThread || (IsKeyWaiting && ++_openLooks < MaxOpenLooks))
+        _looks++;
+        if (_ready?.Invoke() == false)
             return;
-        StopOpenTimer();
-        Release();
+        StopTimer();
+        _release?.Invoke();
     }
 
-    private static void StopOpenTimer()
+    private static void StopTimer()
     {
-        if (_openTimer != UIntPtr.Zero)
-            KillTimer(IntPtr.Zero, _openTimer);
-        _openTimer = UIntPtr.Zero;
+        if (_timer != UIntPtr.Zero)
+            KillTimer(IntPtr.Zero, _timer);
+        _timer = UIntPtr.Zero;
     }
 
     /// <summary>A key waits for this thread to take it.</summary>
