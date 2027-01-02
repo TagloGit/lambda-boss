@@ -10,6 +10,9 @@ namespace LambdaBoss.FormulaBar.Undo;
 internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
 {
     private readonly List<KeyStroke> _keys = new();
+
+    /// <summary>For each, when the user made it and whether Excel's thread took it; null: it has its place, whatever came when.</summary>
+    private readonly List<(int At, bool OnExcel)?> _made = new();
     private int _fromFirst;
 
     public int Count => _keys.Count;
@@ -19,43 +22,69 @@ internal sealed class HeldKeys : IReadOnlyList<KeyStroke>
     /// <summary>The keyboard changes hands again: every key so far was typed before.</summary>
     public void HandOver() => _fromFirst = _keys.Count;
 
-    public void Add(KeyStroke key, bool onFirstThread)
+    /// <param name="made">See <see cref="AddClick" />.</param>
+    public void Add(KeyStroke key, bool onFirstThread, (int At, bool OnExcel)? made = null)
     {
-        if (onFirstThread)
-            _keys.Insert(_fromFirst++, key);
-        else
-            _keys.Add(key);
+        var at = onFirstThread ? _fromFirst++ : _keys.Count;
+        _keys.Insert(at, key);
+        _made.Insert(at, made);
+    }
+
+    /// <summary>
+    ///     A click Excel's thread took, in its place by the time it was made. Right after Enter the keyboard is
+    ///     still the overlay's, whose thread takes the keys typed after the click while that waits for Excel's.
+    ///     Windows' times are some 15 ms apart: at the same one, a key of the other thread counts as later.
+    /// </summary>
+    /// <param name="madeAt">Null: not known, so after every key so far.</param>
+    public void AddClick(int? madeAt)
+    {
+        var at = _keys.Count;
+        while (madeAt is { } click && at > 0 && _made[at - 1] is { } key && (key.At - click > 0 || (key.At == click && !key.OnExcel)))
+            at--;
+        _keys.Insert(at, CommitKeys.Click);
+        _made.Insert(at, null);
+        _fromFirst = _keys.Count;
     }
 
     /// <summary>A key typed before all of these.</summary>
     public void PutFirst(KeyStroke key)
     {
         _keys.Insert(0, key);
+        _made.Insert(0, null);
         _fromFirst++;
     }
 
     public void RemoveFirst(int count)
     {
         _keys.RemoveRange(0, count);
+        _made.RemoveRange(0, count);
         _fromFirst = Math.Max(0, _fromFirst - count);
     }
 
     public void RemoveLast()
     {
         _keys.RemoveAt(_keys.Count - 1);
+        _made.RemoveAt(_keys.Count);
         _fromFirst = Math.Min(_fromFirst, _keys.Count);
     }
 
     /// <summary>Only what Shift, Ctrl, Alt, Win and the locks did stays.</summary>
     public void RemoveLetters()
     {
-        _keys.RemoveAll(k => !CommitKeys.IsModifier(k.Vk) && !CommitKeys.IsLock(k.Vk));
+        for (var i = _keys.Count - 1; i >= 0; i--)
+            if (!CommitKeys.IsModifier(_keys[i].Vk) && !CommitKeys.IsLock(_keys[i].Vk))
+            {
+                _keys.RemoveAt(i);
+                _made.RemoveAt(i);
+            }
+
         _fromFirst = _keys.Count;
     }
 
     public void Clear()
     {
         _keys.Clear();
+        _made.Clear();
         _fromFirst = 0;
     }
 
