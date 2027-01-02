@@ -713,6 +713,28 @@ public class UnnestEngineTests
         Assert.Equal("=LET(\n    b, (B1 + 1) * 3,\n    b\n)", result.SynthesisedLet);
     }
 
+    // #620: in Excel the sign comes before the power, so -B1^2 is (-B1)^2.
+    [Theory]
+    [InlineData("=-B1^2+1", "calc1, -B1 ^ 2,\n    calc1 + 1")]
+    [InlineData("=LET(aa, B1, MAX(-aa^2, 3))", "calc1, -aa ^ 2,\n    MAX(calc1, 3)")]
+    [InlineData("=0-B1^2", "calc1, B1 ^ 2,\n    0 - calc1")]
+    [InlineData("=-(B1^2)", "calc1, B1 ^ 2,\n    -(calc1)")]
+    [InlineData("=1+2^-B1", "calc1, 2 ^ -B1,\n    1 + calc1")]
+    public void Unnest_SignBeforePower_StaysWithItsNumber(string formula, string expected) =>
+        Assert.Contains(expected, UnnestEngine.Unnest(formula).SynthesisedLet);
+
+    // #622: a negative exponent couldn't be read, so the name inside it was left behind.
+    [Fact]
+    public void Recompute_NegativeExponent_IsRead()
+    {
+        const string formula = "=LET(n, B1+1, k, 2^-n, k*3)";
+        Assert.Equal("=2 ^ -(B1 + 1) * 3", CollapseAll(formula));
+
+        var renamed = UnnestEngine.Unnest(formula).Steps
+            .Select(s => new UnnestRowState(s.Key, s.Name == "n" ? "years" : s.Name)).ToList();
+        Assert.Contains("k, 2 ^ -years,", UnnestEngine.Recompute(formula, renamed).SynthesisedLet);
+    }
+
     // A part that stays a step is a name where the binding goes back, and a name needs no brackets.
     [Fact]
     public void Recompute_UnIncludedBinding_WithAKeptStepInside()

@@ -13,9 +13,10 @@ namespace LambdaBoss;
 ///     character-for-character via <see cref="FormulaAst.ToFormula" />.
 ///     Operator precedence, tightest-binding first:
 ///     reference <c>:</c> · intersection (space) · spill <c>#</c> · <c>@</c> ·
-///     <c>%</c> · <c>^</c> · unary <c>+ -</c> · <c>* /</c> · <c>+ -</c> ·
+///     unary <c>+ -</c> · <c>%</c> · <c>^</c> · <c>* /</c> · <c>+ -</c> ·
 ///     <c>&amp;</c> · comparisons. Exponentiation is left-associative
-///     (<c>2^3^2</c> = <c>(2^3)^2</c>), matching Excel.
+///     (<c>2^3^2</c> = <c>(2^3)^2</c>), and a sign comes before a power
+///     (<c>-3^2</c> = <c>(-3)^2</c>), matching Excel.
 /// </summary>
 internal static class FormulaParser
 {
@@ -549,27 +550,15 @@ internal static class FormulaParser
 
         private FormulaNode ParseMultiplicative()
         {
-            var left = ParseUnary();
+            var left = ParseExponent();
             while (IsOp("*") || IsOp("/"))
             {
                 var op = Advance();
-                var right = ParseUnary();
+                var right = ParseExponent();
                 left = new BinaryNode(left, op.Text, op, right);
             }
 
             return left;
-        }
-
-        private FormulaNode ParseUnary()
-        {
-            if (IsOp("+") || IsOp("-"))
-            {
-                var op = Advance();
-                var operand = ParseUnary();
-                return new UnaryNode(op, operand);
-            }
-
-            return ParseExponent();
         }
 
         private FormulaNode ParseExponent()
@@ -588,7 +577,7 @@ internal static class FormulaParser
 
         private FormulaNode ParsePercent()
         {
-            var operand = ParseAt();
+            var operand = ParseSign();
             while (IsOp("%"))
             {
                 var op = Advance();
@@ -596,6 +585,19 @@ internal static class FormulaParser
             }
 
             return operand;
+        }
+
+        private FormulaNode ParseSign()
+        {
+            // Excel takes a sign before % and ^: -3^2 is 9, and 2^-3^2 is (2^-3)^2 (#620).
+            if (IsOp("+") || IsOp("-"))
+            {
+                var op = Advance();
+                var operand = ParseSign();
+                return new UnaryNode(op, operand);
+            }
+
+            return ParseAt();
         }
 
         private FormulaNode ParseAt()
