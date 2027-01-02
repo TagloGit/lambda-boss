@@ -92,10 +92,10 @@ internal static class Looks
         LookLayout.Minimal, "windows",
         Make(false, window: "#FCFCFD", surface: "#FCFCFD", field: "#F2F2F5", border: "#E3E3E8", fieldBorder: "#F2F2F5",
             text: "#1B1B1F", muted: "#62626B", accent: "#1B1B1F", onAccent: "#FFFFFF", heading: "#62626B",
-            name: "#1B1B1F", hint: "#55556A", selection: "#E9E9F0", hover: "#F2F2F5", edge: "#C9C9D1"),
+            name: "#1B1B1F", hint: "#55556A", selection: "#E9E9F0", hover: "#F2F2F5", edge: "#C9C9D1", textSelection: "#5B9BFF"),
         Make(true, window: "#18181B", surface: "#18181B", field: "#232327", border: "#303036", fieldBorder: "#232327",
             text: "#F4F4F6", muted: "#A6A6B0", accent: "#F4F4F6", onAccent: "#18181B", heading: "#A6A6B0",
-            name: "#F4F4F6", hint: "#B9B9CC", selection: "#2F2F37", hover: "#232327", edge: "#45454E"),
+            name: "#F4F4F6", hint: "#B9B9CC", selection: "#2F2F37", hover: "#232327", edge: "#45454E", textSelection: "#6C9CFF"),
         new LookMetrics(Fluent, 12, 12.5, 14, 15, 18, 12, 20, 16, 12, 6, 12, 5, 10, 6, 16, 8, 0, false));
 
     public static readonly Look Arena = new(
@@ -156,12 +156,12 @@ internal static class Looks
     /// </summary>
     private static Palette Make(bool dark, string window, string surface, string field, string border, string fieldBorder,
         string text, string muted, string accent, string onAccent, string heading, string name, string hint,
-        string selection, string hover, string edge)
+        string selection, string hover, string edge, string? textSelection = null)
     {
         var c = new Dictionary<string, string>
         {
             [Window] = window, [Surface] = surface, [Field] = field, [FieldInset] = field,
-            [Border] = border, [FieldBorder] = fieldBorder, [FocusBorder] = accent,
+            [Border] = border, [FieldBorder] = fieldBorder, [FocusBorder] = accent, [TextSelection] = textSelection ?? accent,
             [Text] = text, [Muted] = muted, [Faint] = muted, [Off] = muted,
             [Heading] = heading, [Name] = name, [Hint] = hint, [Info] = hint,
             [Accent] = accent, [OnAccent] = onAccent, [Button] = field, [ButtonBorder] = fieldBorder,

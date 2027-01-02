@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 using LambdaBoss.Common;
 
@@ -16,7 +17,7 @@ internal static class Precompile
     public static void Start(params Type[] types) =>
         new Thread(() => Run(types)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Formula bar precompile" }.Start();
 
-    /// <summary>How many methods were compiled. One that can't be is left for its first call.</summary>
+    /// <summary>How many methods were compiled, or (Windows' own) looked up. One that can't be is left for its first call.</summary>
     internal static int Run(IEnumerable<Type> types)
     {
         const BindingFlags own = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
@@ -32,11 +33,15 @@ internal static class Precompile
                 continue;
             foreach (var method in type.GetMethods(own).Cast<MethodBase>().Concat(type.GetConstructors(own)))
             {
-                if (method.IsAbstract || method.ContainsGenericParameters || method.GetMethodBody() is null)
+                var windows = (method.Attributes & MethodAttributes.PinvokeImpl) != 0;
+                if (!windows && (method.IsAbstract || method.ContainsGenericParameters || method.GetMethodBody() is null))
                     continue;
                 try
                 {
-                    RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                    if (windows)
+                        Marshal.Prelink((MethodInfo)method); // finds it, doesn't call it
+                    else
+                        RuntimeHelpers.PrepareMethod(method.MethodHandle);
                     done++;
                 }
                 catch (Exception ex)

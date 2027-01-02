@@ -283,6 +283,9 @@ internal static class KeyGate
     /// <summary>For this thread.</summary>
     public static bool IsKeyWaiting => (GetQueueStatus(QsKey) >> 16 & QsKey) != 0;
 
+    /// <summary>A key or a click waits for this thread to take it.</summary>
+    public static bool IsInputWaiting => GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0;
+
     /// <summary>
     ///     Opens the gate without the kept keys: a refused formula (they were meant for the next cell),
     ///     or another program in front. Any thread.
@@ -299,6 +302,15 @@ internal static class KeyGate
         FormulaBarNative.GetWindowThreadProcessId(window, out var process);
         return window != IntPtr.Zero && process == OwnProcess;
     }
+
+    /// <summary>
+    ///     A window of the rest of the add-in is in front: the popup, Gather, or the one that catches what is
+    ///     typed until they are up. They have a thread of their own. The overlay's thread.
+    /// </summary>
+    public static bool IsInWindowOfAddIn =>
+        FormulaBarNative.GetForegroundWindow() is var front && IsOurs(front)
+        && FormulaBarNative.GetWindowThreadProcessId(front, out _) is var thread
+        && thread != _excelThread && thread != FormulaBarNative.GetCurrentThreadId();
 
     /// <summary>The overlay or a workbook's window is in front, with no dialog, and a key goes to the cells or the overlay. Any thread.</summary>
     public static bool IsInCells
@@ -845,7 +857,7 @@ internal static class KeyGate
             using (Gate.Enter())
                 Keeper.LookForStall(ExcelEditCommit.IsRunning || FormulaBarOverlay.CommittingAnyThread || ExcelEditCommit.IsTheirDialogUp,
                     hung: Environment.TickCount - _overlayRan > 500);
-        if (GetQueueStatus(QsKey | QsMouseButton) >> 16 != 0)
+        if (IsInputWaiting)
             return;
         if (onExcel)
             _excelFree = Environment.TickCount;

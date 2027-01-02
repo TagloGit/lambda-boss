@@ -129,6 +129,16 @@ internal sealed record RenameImpact(
 internal static class NameRenaming
 {
     /// <summary>
+    ///     By name; with <paramref name="ownFirst" />, the library's LAMBDAs come after the workbook's own
+    ///     names, and the hidden ones and the <c>IQ_</c> ones a data
+    ///     add-in leaves in a workbook by the dozen come last.
+    /// </summary>
+    public static IReadOnlyList<RenameTarget> InOrder(IEnumerable<RenameTarget> all, bool ownFirst) => all
+        .OrderBy(t => !ownFirst ? 0 : t.Hidden || t.Name.StartsWith("IQ_", StringComparison.OrdinalIgnoreCase) ? 2 : t.IsLibrary ? 1 : 0)
+        .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    /// <summary>
     ///     True when <paramref name="use" />, in a formula resolved on <paramref name="contextSheet" />,
     ///     reads <paramref name="target" />. Unqualified: a name on the context sheet wins over the
     ///     workbook's. Qualified (<c>Other!mp</c>): Other's own name, else the workbook's.
@@ -391,7 +401,7 @@ internal sealed class RenameModel : INameBoxModel
             if (p.IsLibrary)
                 warnings.Add($"{p.Name} is a library LAMBDA: renaming breaks library refresh.");
             warning = warnings.Count == 0 ? null : string.Join(" ", warnings);
-            note = $"= {p.RefersTo}";
+            note = $"= {p.RefersTo.TrimStart('=')}";
         }
         else
         {

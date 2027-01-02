@@ -103,27 +103,13 @@ internal static class ExampleCheckWindow
                 if (mode == ExampleCheckModes.Prompt)
                     ShowPrompt(where, findings, shortcut);
                 else
-                    ShowToast(where, findings, shortcut, Union(written, source));
+                    ShowToast(where, findings, shortcut, written, source);
             }
             catch (Exception ex)
             {
                 Logger.Error("ExampleCheckWindow", ex);
             }
         })));
-    }
-
-    /// <summary>The written cells and the matching cell together, so the panel covers neither.</summary>
-    private static NativeMethods.Rect? Union(NativeMethods.Rect? a, NativeMethods.Rect? b)
-    {
-        if (a is not { } x)
-            return b;
-        if (b is not { } y || y.Top > x.Bottom || y.Bottom < x.Top)
-            return a; // the matching cell isn't beside the written cells: place by those alone
-        return new NativeMethods.Rect
-        {
-            Left = Math.Min(x.Left, y.Left), Top = Math.Min(x.Top, y.Top),
-            Right = Math.Max(x.Right, y.Right), Bottom = Math.Max(x.Bottom, y.Bottom)
-        };
     }
 
     public static void CloseAll() =>
@@ -208,7 +194,7 @@ internal static class ExampleCheckWindow
     // ------------------------------------------------------------ toast
 
     private static void ShowToast(CheckedWrite where, IReadOnlyList<ExampleCheckFinding> findings, string shortcut,
-        NativeMethods.Rect? near)
+        NativeMethods.Rect? written, NativeMethods.Rect? source)
     {
         var close = new Button
         {
@@ -250,8 +236,8 @@ internal static class ExampleCheckWindow
             ex | NativeMethods.WsExNoActivate | NativeMethods.WsExToolWindow);
         Open.Add(w);
         // Placed before it shows (WPF moves a window placed after), and again once it has its height.
-        Place(hwnd, where.ExcelHwnd, near);
-        w.ContentRendered += (_, _) => Place(hwnd, where.ExcelHwnd, near);
+        Place(hwnd, where.ExcelHwnd, written, source);
+        w.ContentRendered += (_, _) => Place(hwnd, where.ExcelHwnd, written, source);
         w.Show();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
         timer.Tick += (_, _) =>
@@ -262,28 +248,17 @@ internal static class ExampleCheckWindow
         timer.Start();
     }
 
-    /// <summary>Just right of the written cells' top, or Excel's bottom-right corner; on screen.</summary>
-    private static void Place(IntPtr hwnd, IntPtr excelHwnd, NativeMethods.Rect? near)
+    /// <summary>Just right of the written cells' top where there is room, or Excel's bottom-right corner; on screen.</summary>
+    private static void Place(IntPtr hwnd, IntPtr excelHwnd, NativeMethods.Rect? written, NativeMethods.Rect? source)
     {
         if (!NativeMethods.GetWindowRect(hwnd, out var me) || !NativeMethods.GetWindowRect(excelHwnd, out var xl))
             return;
-        int left, top;
-        if (near is { } n)
-        {
-            left = n.Right + 12;
-            top = n.Top;
-            if (left + me.Width > xl.Right)
-                left = Math.Max(xl.Left, n.Left - me.Width - 12);
-        }
-        else
-        {
-            left = xl.Right - me.Width - 40;
-            top = xl.Bottom - me.Height - 60;
-        }
-
         var monitor = NativeMethods.MonitorFromWindow(excelHwnd, NativeMethods.MonitorDefaultToNearest);
         var info = NativeMethods.Monitorinfo.Create();
         NativeMethods.GetMonitorInfo(monitor, ref info);
+        int left = xl.Right - me.Width - 40, top = xl.Bottom - me.Height - 60;
+        if ((written ?? source) is { } cells)
+            (left, top) = ToastPlace.Choose(me.Width, me.Height, cells, source, xl, info.rcWork);
         left = Math.Max(info.rcWork.Left, Math.Min(left, info.rcWork.Right - me.Width));
         top = Math.Max(info.rcWork.Top, Math.Min(top, info.rcWork.Bottom - me.Height));
         NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0,
