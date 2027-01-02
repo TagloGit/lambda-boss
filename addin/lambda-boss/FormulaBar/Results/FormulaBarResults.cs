@@ -650,6 +650,7 @@ internal sealed class FormulaBarResults
         _current = null;
         _ladder = null;
         _yes = null;
+        _line.Text = "";
         foreach (var card in _cards.Children.OfType<ResultCard>().Where(c => !c.IsPinned).ToList())
             _cards.Children.Remove(card);
         _highlighter.ClearEvaluated();
@@ -1110,7 +1111,8 @@ internal sealed class FormulaBarResults
 
     /// <summary>
     ///     Ctrl alone is held. Read from the physical keyboard: the read-only overlay isn't focused, so
-    ///     its thread's key state may not have seen the Ctrl press that went to Excel.
+    ///     its thread's key state may not have seen the Ctrl press that went to Excel. And from that key
+    ///     state: when the click is handled late, Ctrl may be up by now though it was down at the click.
     /// </summary>
     internal static bool IsCtrlClick() =>
         IsDown(VkControl) && !IsDown(VkShift) && !IsDown(VkMenu);
@@ -1119,10 +1121,13 @@ internal sealed class FormulaBarResults
     private const int VkControl = 0x11;
     private const int VkMenu = 0x12;
 
-    private static bool IsDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+    private static bool IsDown(int vk) => ((GetAsyncKeyState(vk) | GetKeyState(vk)) & 0x8000) != 0;
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int vKey);
 
     /// <summary>Runs <paramref name="then" /> with the task's result on the overlay's thread.</summary>
     private void OnUi<T>(Task<T> task, Action<T> then)
