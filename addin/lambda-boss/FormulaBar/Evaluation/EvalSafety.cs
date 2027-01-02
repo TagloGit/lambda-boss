@@ -64,6 +64,8 @@ internal sealed class EvalSafety
                 case LeafNode { TokenType: FormulaTokenType.Name } leaf:
                     if (leaf.Text.Contains("[@") || leaf.Text.IndexOf("#This Row", StringComparison.OrdinalIgnoreCase) >= 0)
                         why ??= "a table's own row";
+                    if (IsOtherWorkbook(leaf.Text))
+                        why ??= "another workbook"; // #REF! here while it's closed; a cell keeps its last value
                     if (isName && IsRelative(leaf.Text))
                         position = true;
                     break;
@@ -83,9 +85,20 @@ internal sealed class EvalSafety
         return name;
     }
 
+    /// <summary><c>[Book.xlsx]Sheet!A1</c>, <c>'C:\x\[Book.xlsx]Sheet'!A1</c>, <c>Book.xlsx!name</c>.</summary>
+    private static bool IsOtherWorkbook(string text)
+    {
+        var sheet = text.LastIndexOf('!');
+        return sheet > 0 && (text.IndexOf('[', 0, sheet) >= 0 || text.IndexOf(".xl", 0, sheet, StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
     private static bool IsRelative(string text)
     {
         var address = text.Substring(text.LastIndexOf('!') + 1);
+        // A:A or 1:1, each half without its $.
+        if (address.Split(':') is { Length: 2 } ends
+            && (ends.All(e => e.TrimStart('$').All(char.IsLetter)) || ends.All(e => e.TrimStart('$').All(char.IsDigit))))
+            return ends.Any(e => !e.StartsWith("$", StringComparison.Ordinal));
         return LetToLambdaBuilder.IsGridCell(address.Replace("$", "")) && address.Count(c => c == '$') < 2;
     }
 
