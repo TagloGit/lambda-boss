@@ -633,9 +633,14 @@ internal sealed class FormulaBarOverlay : Window
     /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
     public void TellOfKeys(string message)
     {
-        if (IsEditing && !_committing)
-            SetStatus(string.IsNullOrEmpty(Status) || Status == message ? message : $"{Status} {message}");
+        if (!IsEditing || _committing)
+            return;
+        var before = _keysMessage is { } last && Status.EndsWith(last, StringComparison.Ordinal) ? Status.Substring(0, Status.Length - last.Length).TrimEnd() : Status;
+        _keysMessage = message; // the count goes up
+        SetStatus($"{before} {message}".TrimStart());
     }
+
+    private string? _keysMessage;
 
     /// <summary>
     ///     Pointing (spec 0023, P3): a selection made on the sheet while editing types its reference
@@ -725,11 +730,7 @@ internal sealed class FormulaBarOverlay : Window
     }
 
     /// <summary>Enters the formula, then makes the move that asked for it.</summary>
-    internal void CommitThenMove()
-    {
-        if (!KeyGate.BlocksMove())
-            Commit(FinishKey.Pointed);
-    }
+    internal void CommitThenMove() => Commit(FinishKey.Pointed);
 
     /// <summary>
     ///     A key that reached Excel's grid mid-edit and isn't text: pressed again here, so a shortcut
