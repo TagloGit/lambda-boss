@@ -142,6 +142,9 @@ internal static class KeyGate
             return Keeper.PutBack(turn, busy);
     }
 
+    /// <summary>No key is kept or on its way. Any thread.</summary>
+    public static bool IsIdle => Keeper.IsIdle;
+
     /// <summary>The same hold goes on, but the keyboard goes back from the overlay to Excel. Before it does.</summary>
     public static void TurnBack()
     {

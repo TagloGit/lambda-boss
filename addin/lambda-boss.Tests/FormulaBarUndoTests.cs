@@ -1,3 +1,4 @@
+using LambdaBoss.FormulaBar.Editor;
 using LambdaBoss.FormulaBar.Evaluation;
 using LambdaBoss.FormulaBar.Undo;
 
@@ -336,6 +337,30 @@ public class SheetEvaluatorTests
         held.Add(new KeyStroke('3', false), onFirstThread: true);
 
         Assert.Equal("1234", string.Concat(held.Select(k => (char)k.Vk)));
+    }
+}
+
+public class CellViewTests
+{
+    [Theory]
+    [InlineData(true, false, false, false, CellView.Covered)]
+    [InlineData(false, false, false, false, CellView.Excels)]
+    [InlineData(false, false, false, true, CellView.Covered)]
+    [InlineData(false, true, false, false, CellView.Spilled)]
+    [InlineData(false, true, false, true, CellView.Spilled)]
+    [InlineData(true, false, true, true, CellView.Excels)]
+    public void WhoShowsTheCell(bool hasFormula, bool spilled, bool legacyArray, bool all, object expected) =>
+        Assert.Equal((CellView)expected, CellViews.Of(hasFormula, spilled, legacyArray, all));
+}
+
+public class AtCellTests
+{
+    [Fact]
+    public void WidensFromTheCell_AndStaysOnScreen()
+    {
+        Assert.Equal(new PixelRect(100, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(100, 50, 64, 20), 400, 0, 1000));
+        Assert.Equal(new PixelRect(600, 50, 400, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 400, 0, 1000));
+        Assert.Equal(new PixelRect(0, 50, 1000, 20), OverlayGeometry.AtCell(new PixelRect(900, 50, 64, 20), 4000, 0, 1000));
     }
 }
 

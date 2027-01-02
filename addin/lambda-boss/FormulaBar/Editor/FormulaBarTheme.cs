@@ -15,6 +15,10 @@ internal static class FormulaBarTheme
 
     public static readonly Brush Background = Frozen(0xFF, 0xFF, 0xFF);
     public static readonly Brush Foreground = Frozen(0x1F, 0x1F, 0x1F);
+
+    /// <summary>A formula that can't be edited here: another cell's spill.</summary>
+    public static readonly Brush SpilledForeground = Frozen(0x9A, 0x9A, 0x9A);
+    public static readonly Brush HelpForeground = Frozen(0x6A, 0x6A, 0x6A);
     public static readonly Brush ReadOnlyBorder = Frozen(0xD4, 0xD4, 0xD4);
     public static readonly Brush EditingBorder = Frozen(0x21, 0x73, 0x46);
     public static readonly Brush LineNumbers = Frozen(0xA0, 0xA0, 0xA0);
@@ -71,6 +75,15 @@ internal static class FormulaBarTheme
         Frozen(0xC0, 0x39, 0x2B), Frozen(0x7B, 0x3F, 0xC4), Frozen(0x1E, 0x84, 0x49), Frozen(0xC2, 0x6A, 0x00),
         Frozen(0x00, 0x6D, 0xB3), Frozen(0xB0, 0x2A, 0x7C)
     };
+
+    // ---- the options window
+    public const double OptionsWidth = 620;
+    public const double OptionsHeight = 600;
+    public const double OptionsChoiceWidth = 230;
+    public const double OptionsGroupFontSize = 14;
+
+    /// <summary>The least room for editing at a narrow cell.</summary>
+    public const double CellEditMinWidth = 320;
 
     // ---- the completion list and the argument tip
     public static readonly FontFamily ListFont = new("Segoe UI");
