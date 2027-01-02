@@ -1469,7 +1469,7 @@ internal static partial class FormulaBarCommand
             CloseHold.NoteNewEdit();
             if (FormulaBarOverlay.EditSourceAnyThread is { } source && ExcelGate.Allows("the selection"))
             {
-                if (ActiveSource() is var active && active != source)
+                if (ActiveSource(source) is var active && active != source)
                 {
                     Logger.Info($"FormulaBar: the edit opened on {source}, but the active cell is {active}: left");
                     _wrongCell = source;
@@ -1563,14 +1563,18 @@ internal static partial class FormulaBarCommand
     }
 
     /// <summary>The active cell; null when there is none.</summary>
-    private static SourceCell? ActiveSource()
+    /// <param name="of">With another workbook in front by now, the active cell in this one's.</param>
+    private static SourceCell? ActiveSource(SourceCell? of = null)
     {
         Excel.Range? cell = null;
         Excel.Worksheet? sheet = null;
         Excel.Workbook? book = null;
+        Excel.Window? window = null;
         try
         {
-            cell = App.ActiveCell;
+            if (of is not null && App.ActiveWorkbook?.Name != of.Workbook)
+                window = App.Workbooks[of.Workbook].Windows[1];
+            cell = window is null ? App.ActiveCell : window.ActiveCell;
             if (cell is null)
                 return null;
             sheet = cell.Worksheet;
@@ -1579,6 +1583,7 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
+            HiddenSheetEvaluator.Release(window);
             HiddenSheetEvaluator.Release(book);
             HiddenSheetEvaluator.Release(sheet);
             HiddenSheetEvaluator.Release(cell);
