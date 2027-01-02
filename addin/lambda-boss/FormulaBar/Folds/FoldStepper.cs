@@ -98,12 +98,12 @@ internal sealed class FoldStepper
         "LAMBDA(_fbV,LET(_fbW,VSTACK(_fbV),IF(ROWS(_fbW)*COLUMNS(_fbW)=1,INDEX(_fbW,1,1),ARRAYTOTEXT(_fbW))))";
 
     /// <summary>Evaluates a ready formula: <see cref="FormulaEvaluator.EvaluateFormulaAsync" /> unless a test swaps it.</summary>
-    public delegate Task<EvalResult> EvaluateFormula(string formula, string? sourceAddress, string? workbookName);
+    public delegate Task<EvalResult> EvaluateFormula(string formula, string? sourceAddress, string? workbookName, string? sheetName);
 
     private readonly EvaluateFormula _evaluate;
 
     public FoldStepper(EvaluateFormula? evaluate = null) =>
-        _evaluate = evaluate ?? ((f, a, w) => FormulaEvaluator.EvaluateFormulaAsync(f, a, w));
+        _evaluate = evaluate ?? ((f, a, w, s) => FormulaEvaluator.EvaluateFormulaAsync(f, a, w, sheetName: s));
 
     // ================================================================ bindings (pure)
 
@@ -599,7 +599,7 @@ internal sealed class FoldStepper
             return Task.FromResult(EvalResult.Refused(sub.Refusal!, null, sub.NodeStart, sub.NodeEnd));
         if (sub.IsFunctionValued)
             return Task.FromResult(EvalResult.Function(sub.Formula, sub.NodeStart, sub.NodeEnd));
-        return Continue(_evaluate(sub.Formula!, ctx.SourceAddress, ctx.WorkbookName), sub);
+        return Continue(_evaluate(sub.Formula!, ctx.SourceAddress, ctx.WorkbookName, ctx.SheetName), sub);
 
         static async Task<EvalResult> Continue(Task<EvalResult> task, SubExpression sub) =>
             (await task.ConfigureAwait(false)) with { NodeStart = sub.NodeStart, NodeEnd = sub.NodeEnd };
