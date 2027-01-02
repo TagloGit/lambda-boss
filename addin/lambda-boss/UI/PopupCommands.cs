@@ -22,6 +22,7 @@ internal static class PopupCommands
     public const string Library = "Library";
     public const string ImportAllPrefixed = "Import All Lambdas";
     public const string Settings = "Settings";
+    public const string NextLook = "Next look";
 
     public static readonly IReadOnlyList<string> Order = new[]
     {
@@ -40,7 +41,8 @@ internal static class PopupCommands
         NamesUndo,
         Library,
         ImportAllPrefixed,
-        Settings
+        Settings,
+        NextLook
     };
 
     /// <summary>

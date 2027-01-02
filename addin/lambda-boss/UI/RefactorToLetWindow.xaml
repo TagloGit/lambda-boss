@@ -8,10 +8,10 @@
         ShowInTaskbar="True"
         Topmost="True"
         ResizeMode="CanResizeWithGrip"
-        Background="#1e1e1e"
+        Background="{DynamicResource Lb.Window}"
         PreviewKeyDown="Window_PreviewKeyDown">
 
-    <Grid Margin="12">
+    <Grid x:Name="Root" Margin="{DynamicResource Lb.Pad.Dialog}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -25,39 +25,39 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0"
+        <TextBlock x:Name="OriginalLabel" Grid.Row="0"
                    Text="Original formula"
-                   FontSize="13"
-                   FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,0,0,4" />
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
 
         <TextBox x:Name="OriginalFormulaText"
                  Grid.Row="1"
                  IsReadOnly="True"
                  IsReadOnlyCaretVisible="False"
-                 Padding="6,4"
-                 FontSize="12"
-                 FontFamily="Consolas"
-                 Background="#2d2d2d"
-                 Foreground="#cccccc"
-                 BorderBrush="#3e3e3e"
+                 Padding="{DynamicResource Lb.Pad.Field}"
+                 FontSize="{DynamicResource Lb.Size.Note}"
+                 FontFamily="{DynamicResource Lb.CodeFont}"
+                 Background="{DynamicResource Lb.Field}"
+                 Foreground="{DynamicResource Lb.Text}"
+                 BorderBrush="{DynamicResource Lb.FieldBorder}"
                  BorderThickness="1"
                  TextWrapping="Wrap"
                  AcceptsReturn="True"
                  VerticalScrollBarVisibility="Auto"
                  MaxHeight="80" />
 
-        <TextBlock Grid.Row="2"
+        <TextBlock x:Name="EditLabel" Grid.Row="2"
                    Text="Inputs"
-                   FontSize="13"
-                   FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,12,0,4" />
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.Heading}" />
 
-        <Border Grid.Row="3"
-                Background="#252526"
-                BorderBrush="#3e3e3e"
+        <Border x:Name="EditFrame" Grid.Row="3"
+                Background="{DynamicResource Lb.Surface}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
                 MaxHeight="200">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -68,7 +68,7 @@
                               dd:DragDrop.UseDefaultEffectDataTemplate="True">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <DockPanel Margin="4,3"
+                            <DockPanel Margin="{DynamicResource Lb.Pad.Row}"
                                        PreviewKeyDown="InputRow_PreviewKeyDown">
                                 <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                                 <Border DockPanel.Dock="Left"
@@ -78,8 +78,8 @@
                                         Cursor="SizeAll"
                                         ToolTip="Drag to reorder (or Alt+Up / Alt+Down)">
                                     <TextBlock Text="&#x22EE;&#x22EE;"
-                                               Foreground="#808080"
-                                               FontSize="14"
+                                               Foreground="{DynamicResource Lb.Muted}"
+                                               FontSize="{DynamicResource Lb.Size.Input}"
                                                HorizontalAlignment="Center"
                                                VerticalAlignment="Center"
                                                IsHitTestVisible="False" />
@@ -94,9 +94,9 @@
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding BadgeText}"
                                            Visibility="{Binding BadgeVisibility}"
-                                           Foreground="#9cdcfe"
-                                           FontFamily="Consolas"
-                                           FontSize="11"
+                                           Foreground="{DynamicResource Lb.Hint}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Small}"
                                            FontStyle="Italic"
                                            VerticalAlignment="Center"
                                            Margin="8,0,0,0"
@@ -104,8 +104,8 @@
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding Rhs}"
                                            Foreground="{Binding RhsBrush}"
-                                           FontFamily="Consolas"
-                                           FontSize="12"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Note}"
                                            VerticalAlignment="Center"
                                            Margin="8,0,0,0"
                                            TextTrimming="CharacterEllipsis"
@@ -113,12 +113,12 @@
                                 <TextBox dd:DragDrop.DragSourceIgnore="True"
                                          Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                          IsEnabled="{Binding Include}"
-                                         Padding="4,2"
-                                         FontFamily="Consolas"
-                                         FontSize="13"
-                                         Background="#1e1e1e"
+                                         Padding="{DynamicResource Lb.Pad.FieldRow}"
+                                         FontFamily="{DynamicResource Lb.CodeFont}"
+                                         FontSize="{DynamicResource Lb.Size.Body}"
+                                         Background="{DynamicResource Lb.FieldInset}"
                                          Foreground="{Binding NameBrush}"
-                                         CaretBrush="#cccccc"
+                                         CaretBrush="{DynamicResource Lb.Text}"
                                          BorderBrush="{Binding NameBorderBrush}"
                                          BorderThickness="1"
                                          GotFocus="NameTextBox_GotFocus"
@@ -134,16 +134,16 @@
         <TextBlock x:Name="PromotablesHeader"
                    Grid.Row="4"
                    Text="Promote to input"
-                   FontSize="13"
-                   FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,12,0,4"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.Heading}"
                    Visibility="Collapsed" />
 
         <Border x:Name="PromotablesBorder"
                 Grid.Row="5"
-                Background="#252526"
-                BorderBrush="#3e3e3e"
+                Background="{DynamicResource Lb.Surface}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
                 MaxHeight="160"
                 Visibility="Collapsed">
@@ -151,7 +151,7 @@
                 <ItemsControl x:Name="PromotablesList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <DockPanel Margin="4,3">
+                            <DockPanel Margin="{DynamicResource Lb.Pad.Row}">
                                 <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                                 <CheckBox DockPanel.Dock="Left"
                                           IsChecked="{Binding Promote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -161,24 +161,24 @@
                                           ToolTip="Check to add this as a LAMBDA input binding" />
                                 <TextBlock DockPanel.Dock="Left"
                                            Text="{Binding KindLabel}"
-                                           Foreground="#808080"
-                                           FontFamily="Consolas"
-                                           FontSize="11"
+                                           Foreground="{DynamicResource Lb.Muted}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Small}"
                                            FontStyle="Italic"
                                            VerticalAlignment="Center"
                                            MinWidth="72"
                                            Margin="0,0,8,0" />
                                 <TextBlock DockPanel.Dock="Right"
                                            Text="{Binding OccurrencesLabel}"
-                                           Foreground="#808080"
-                                           FontFamily="Consolas"
-                                           FontSize="11"
+                                           Foreground="{DynamicResource Lb.Muted}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Small}"
                                            VerticalAlignment="Center"
                                            Margin="8,0,0,0" />
                                 <TextBlock Text="{Binding Token}"
-                                           Foreground="#cccccc"
-                                           FontFamily="Consolas"
-                                           FontSize="13"
+                                           Foreground="{DynamicResource Lb.Text}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Body}"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding Token}" />
@@ -193,16 +193,16 @@
         <TextBlock x:Name="CalcBindingsHeader"
                    Grid.Row="6"
                    Text="Calculation bindings"
-                   FontSize="13"
-                   FontWeight="Bold"
-                   Foreground="#dcdcaa"
-                   Margin="0,12,0,4"
+                   FontSize="{DynamicResource Lb.Size.Heading}"
+                   FontWeight="{DynamicResource Lb.Weight.Heading}"
+                   Foreground="{DynamicResource Lb.Heading}"
+                   Margin="{DynamicResource Lb.Gap.Heading}"
                    Visibility="Collapsed" />
 
         <Border x:Name="CalcBindingsBorder"
                 Grid.Row="7"
-                Background="#252526"
-                BorderBrush="#3e3e3e"
+                Background="{DynamicResource Lb.Surface}"
+                BorderBrush="{DynamicResource Lb.Border}"
                 BorderThickness="1"
                 MaxHeight="120"
                 Visibility="Collapsed">
@@ -210,20 +210,20 @@
                 <ItemsControl x:Name="CalcBindingsList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <DockPanel Margin="4,3">
+                            <DockPanel Margin="{DynamicResource Lb.Pad.Row}">
                                 <!-- ReSharper disable Xaml.BindingWithContextNotResolved -->
                                 <TextBlock DockPanel.Dock="Left"
                                            Text="{Binding Name}"
-                                           Foreground="#9cdcfe"
-                                           FontFamily="Consolas"
-                                           FontSize="13"
+                                           Foreground="{DynamicResource Lb.Hint}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Body}"
                                            VerticalAlignment="Center"
                                            MinWidth="120"
                                            Margin="0,0,8,0" />
                                 <TextBlock Text="{Binding RewrittenRhs}"
-                                           Foreground="#cccccc"
-                                           FontFamily="Consolas"
-                                           FontSize="12"
+                                           Foreground="{DynamicResource Lb.Text}"
+                                           FontFamily="{DynamicResource Lb.CodeFont}"
+                                           FontSize="{DynamicResource Lb.Size.Note}"
                                            VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding RewrittenRhs}" />
@@ -235,27 +235,27 @@
             </ScrollViewer>
         </Border>
 
-        <Grid Grid.Row="8" Margin="0,12,0,0">
+        <Grid x:Name="ResultPanel" Grid.Row="8" Margin="{DynamicResource Lb.Gap.Block}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0"
                        Text="Preview"
-                       FontSize="13"
-                       FontWeight="Bold"
-                       Foreground="#dcdcaa"
-                       Margin="0,0,0,4" />
+                       FontSize="{DynamicResource Lb.Size.Heading}"
+                       FontWeight="{DynamicResource Lb.Weight.Heading}"
+                       Foreground="{DynamicResource Lb.Heading}"
+                       Margin="{DynamicResource Lb.Gap.HeadingFirst}" />
             <TextBox x:Name="PreviewText"
                      Grid.Row="1"
                      IsReadOnly="True"
                      IsReadOnlyCaretVisible="False"
-                     Padding="6,4"
-                     FontSize="12"
-                     FontFamily="Consolas"
-                     Background="#252526"
-                     Foreground="#cccccc"
-                     BorderBrush="#3e3e3e"
+                     Padding="{DynamicResource Lb.Pad.Field}"
+                     FontSize="{DynamicResource Lb.Size.Note}"
+                     FontFamily="{DynamicResource Lb.CodeFont}"
+                     Background="{DynamicResource Lb.Surface}"
+                     Foreground="{DynamicResource Lb.Text}"
+                     BorderBrush="{DynamicResource Lb.FieldBorder}"
                      BorderThickness="1"
                      TextWrapping="NoWrap"
                      AcceptsReturn="True"
@@ -263,30 +263,30 @@
                      HorizontalScrollBarVisibility="Auto" />
         </Grid>
 
-        <DockPanel Grid.Row="9" Margin="0,12,0,0">
+        <DockPanel x:Name="Footer" Grid.Row="9" Margin="{DynamicResource Lb.Gap.Block}">
             <Button x:Name="CancelButton"
                     DockPanel.Dock="Right"
                     Content="Cancel"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Margin="6,0,0,0"
                     Background="Transparent"
-                    Foreground="#cccccc"
-                    BorderBrush="#3e3e3e"
+                    Foreground="{DynamicResource Lb.Text}"
+                    BorderBrush="{DynamicResource Lb.Border}"
                     BorderThickness="1"
                     Cursor="Hand"
                     Click="CancelButton_Click" />
             <Button x:Name="SaveButton"
                     DockPanel.Dock="Right"
                     Content="Save"
-                    Padding="16,4"
+                    Padding="{DynamicResource Lb.Pad.Button}"
                     Cursor="Hand"
-                    Background="#0e639c"
-                    Foreground="#ffffff"
+                    Background="{DynamicResource Lb.Accent}"
+                    Foreground="{DynamicResource Lb.OnAccent}"
                     BorderThickness="0"
                     Click="SaveButton_Click" />
             <TextBlock x:Name="StatusText"
-                       Foreground="#808080"
-                       FontSize="11"
+                       Foreground="{DynamicResource Lb.Muted}"
+                       FontSize="{DynamicResource Lb.Size.Small}"
                        VerticalAlignment="Center" />
         </DockPanel>
     </Grid>
