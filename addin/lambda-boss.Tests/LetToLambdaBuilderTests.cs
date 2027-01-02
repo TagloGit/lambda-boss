@@ -197,7 +197,7 @@ public class LetToLambdaBuilderTests
         Assert.Equal(Lines(
             "=LAMBDA(",
             "    LET(",
-            "        m, MAX(A1:A10),",
+            "        m, MAX($A$1:$A$10),",
             "        m + 1",
             "    )",
             ")"), result);
