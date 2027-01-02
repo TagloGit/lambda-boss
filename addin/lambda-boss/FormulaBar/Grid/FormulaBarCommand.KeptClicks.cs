@@ -167,6 +167,8 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
+            if (!done && !pointing && click.Kind == PointerPhase.Down)
+                FormulaBarMouseHook.LoseSecondPress();
             if (done && _dragging)
                 _dragTurn = turn.Number; // the drag goes on live: what is typed comes after all of it
             else if (pointing)
@@ -230,20 +232,29 @@ internal static partial class FormulaBarCommand
     /// <summary>
     ///     Asked when the click's turn has come: a key before it may have moved the selection under the pointer.
     /// </summary>
-    private static bool IsOnSelectionEdge(SheetView view, int x, int y)
+    private static bool IsOnSelectionEdge(SheetView view, (int Row, int Column) cell, int x, int y)
     {
-        dynamic app = _app!;
-        if (!(bool)app.CellDragAndDrop || view.SelectedBox((object?)app.Selection) is not { } box)
-            return false;
-        for (var i = 1; i <= view.PaneCount; i++)
+        try
         {
-            var pane = view.Pane(i);
-            var scale = view.DisplayScale(pane);
-            var shown = view.ScreenRect(pane, view.Visible(pane));
-            var near = (int)(6 * scale);
-            if (x >= shown.Left - near && x <= shown.Right + near && y >= shown.Top - near && y <= shown.Bottom + near
-                && SelectionEdge.IsOn(view.ScreenRect(pane, box), x, y, scale))
-                return true;
+            dynamic app = _app!;
+            if (!(bool)app.CellDragAndDrop || view.SelectedBox((object?)app.Selection) is not { } box)
+                return false;
+            var under = new CellBox(cell.Row, cell.Column, cell.Row, cell.Column);
+            for (var i = 1; i <= view.PaneCount; i++)
+            {
+                var pane = view.Pane(i);
+                var v = view.Visible(pane);
+                if (SelectionEdge.Shown(v, under) is null || SelectionEdge.Shown(v, box) is not { } shown)
+                    continue;
+                var at = view.ScreenRect(pane, under);
+                if (x >= at.Left && x <= at.Right && y >= at.Top && y <= at.Bottom
+                    && SelectionEdge.IsOn(view.ScreenRect(pane, shown), at, x, y, view.DisplayScale(pane)))
+                    return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("FormulaBar/selection's edge", ex); // then it's a click like any other
         }
 
         return false;
@@ -266,16 +277,17 @@ internal static partial class FormulaBarCommand
             string sheetName = ((dynamic)sheet).Name;
             using var view = new SheetView(sheet, window);
             _dragRows = _dragColumns = false;
-            if (IsOnSelectionEdge(view, click.X, click.Y))
-            {
-                Logger.Info("FormulaBar/mouse: a click kept was on the fill handle or the selection's border: not done");
-                FormulaBarMouseHook.LoseSecondPress();
-                return false;
-            }
-
             PointBlock? start = null;
             if (view.CellAt(click.X, click.Y) is { } cell)
+            {
+                if (IsOnSelectionEdge(view, cell, click.X, click.Y))
+                {
+                    Logger.Info("FormulaBar/mouse: a click kept was on the fill handle or the selection's border: not done");
+                    return false;
+                }
+
                 start = PointBlock.At(cell.Row, cell.Column);
+            }
             else if (!OnOutline(view, click.X, click.Y, click.Grid))
                 start = HeaderAt(view, click.X, click.Y);
             if (start is null)
