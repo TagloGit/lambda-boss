@@ -43,17 +43,24 @@ public class RoundThreeTests
     }
 
     [Fact]
+    public void Usable_AParagraph_IsNoName()
+    {
+        Assert.Null(LetNameSanitizer.Usable(string.Join(" ", Enumerable.Repeat("instructions", 40))));
+        Assert.EndsWith("Shorten it before saving.", GatherNameValidator.Problem(new string('a', 300), Array.Empty<string>()));
+    }
+
+    [Fact]
     public void Problem_Empty_AsksForAName() =>
         Assert.Equal("Give every variable a name before saving", GatherNameValidator.Problem("", Array.Empty<string>()));
 
     [Fact]
     public void InOrder_OwnFirst_PutsHiddenAndAddInNamesLast()
     {
-        var all = new[] { "zeta", "IQ_CH", "hid", "alpha" }
-            .Select(n => new RenameTarget(RenameTargetKind.DefinedName, n, Hidden: n == "hid")).ToList();
+        var all = new[] { "zeta", "IQ_CH", "hid", "alpha", "LIB" }
+            .Select(n => new RenameTarget(RenameTargetKind.DefinedName, n, Hidden: n == "hid", IsLibrary: n == "LIB")).ToList();
 
-        Assert.Equal(new[] { "alpha", "zeta", "hid", "IQ_CH" }, NameRenaming.InOrder(all, true).Select(t => t.Name));
-        Assert.Equal(new[] { "alpha", "hid", "IQ_CH", "zeta" }, NameRenaming.InOrder(all, false).Select(t => t.Name));
+        Assert.Equal(new[] { "alpha", "zeta", "LIB", "hid", "IQ_CH" }, NameRenaming.InOrder(all, true).Select(t => t.Name));
+        Assert.Equal(new[] { "alpha", "hid", "IQ_CH", "LIB", "zeta" }, NameRenaming.InOrder(all, false).Select(t => t.Name));
     }
 
     [Fact]

@@ -49,6 +49,8 @@ internal static class GatherNameValidator
             if (why.IndexOf(name!, StringComparison.Ordinal) < 0)
                 why = $"'{name}': {char.ToLowerInvariant(why[0])}{why.Substring(1)}";
             var other = LetNameSanitizer.Usable(name);
+            if (name!.Length > 60)
+                return "A name is too long. Shorten it before saving.";
             return IsCanonical(other) ? $"{why}. Try {other}." : why + ".";
         }
 

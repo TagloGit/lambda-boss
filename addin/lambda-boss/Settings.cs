@@ -253,7 +253,7 @@ public sealed class Settings
     [JsonConverter(typeof(LooseTextConverter))]
     public string InputRows { get; set; } = "value";
 
-    /// <summary>Enter after a new variable in State: "save" or "next" (to the next one; Enter on the empty row saves).</summary>
+    /// <summary>Enter after a variable's name in State: "save" or "next" (to the next one; Enter on the empty row saves).</summary>
     [JsonConverter(typeof(LooseTextConverter))]
     public string StateEnter { get; set; } = "save";
 

@@ -129,11 +129,12 @@ internal sealed record RenameImpact(
 internal static class NameRenaming
 {
     /// <summary>
-    ///     By name; with <paramref name="ownFirst" />, the hidden ones and the <c>IQ_</c> ones a data
-    ///     add-in leaves in a workbook by the dozen come after the rest.
+    ///     By name; with <paramref name="ownFirst" />, the library's LAMBDAs come after the workbook's own
+    ///     names, and the hidden ones and the <c>IQ_</c> ones a data
+    ///     add-in leaves in a workbook by the dozen come last.
     /// </summary>
     public static IReadOnlyList<RenameTarget> InOrder(IEnumerable<RenameTarget> all, bool ownFirst) => all
-        .OrderBy(t => ownFirst && (t.Hidden || t.Name.StartsWith("IQ_", StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(t => !ownFirst ? 0 : t.Hidden || t.Name.StartsWith("IQ_", StringComparison.OrdinalIgnoreCase) ? 2 : t.IsLibrary ? 1 : 0)
         .ThenBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
         .ToList();
 

@@ -86,7 +86,7 @@ public static class LetNameSanitizer
 
     /// <summary>
     ///     <see cref="Sanitize" />, as a name Excel takes: a label such as <c>p1</c> is also a cell
-    ///     address, so it becomes <c>p_1</c>, and a reserved word gets a <c>_</c>.
+    ///     address, so it becomes <c>p_1</c>, and a reserved word gets a <c>_</c>. Null when none will do.
     /// </summary>
     public static string? Usable(string? text)
     {
@@ -100,7 +100,8 @@ public static class LetNameSanitizer
                  })
             if (ExcelNameValidator.Validate(other).IsValid)
                 return other;
-        return name;
+        // Such as a whole paragraph beside the cell: no name at all, and the next label is tried.
+        return null;
     }
 
     private static List<string> SplitWords(string text)

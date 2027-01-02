@@ -19,7 +19,8 @@ internal sealed record NameBoxView(
     bool CanCommit,
     string Footer,
     IReadOnlyList<NameBoxListItem>? ListItems = null,
-    int ListIndex = -1);
+    int ListIndex = -1,
+    bool Replaces = false);
 
 /// <summary>What the box does after Enter: stay open, close, or take a new seed (a name was picked from the list).</summary>
 internal enum NameBoxOutcome
@@ -154,7 +155,8 @@ internal sealed class DefineNameModel : INameBoxModel
         var footer = (replacing ? "Enter: replace" : "Enter: define")
                      + (_options.Count > 1 ? $" · Tab: {NextLabel()}" : "")
                      + " · Ctrl+Enter: sheet";
-        return new NameBoxView(reference, opt.Warning, check.IsValid ? null : check.Error, note, check.IsValid, footer);
+        return new NameBoxView(reference, opt.Warning, check.IsValid ? null : check.Error, note, check.IsValid, footer,
+            Replaces: replacing && note?.Contains("is taken") == true);
     }
 
     private string NextLabel() => _options[(_index + 1) % _options.Count].KindLabel;

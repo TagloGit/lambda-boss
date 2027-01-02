@@ -23,6 +23,9 @@ internal sealed class LookSettings : StackPanel
     private readonly List<Action> _show = new();
     private bool _showing;
 
+    /// <summary>Tabs or one page has been chosen: a matter for the window alone, which the theme knows nothing of.</summary>
+    public event Action? PagesChanged;
+
     public LookSettings()
     {
         Margin = new Thickness(0, 0, 0, 14);
@@ -62,7 +65,11 @@ internal sealed class LookSettings : StackPanel
         Choice(grid, "Popup commands", "look-command-order", CommandOrder.Choices, s => s.CommandOrder, (s, v) => s.CommandOrder = v);
         Choice(grid, "Enter in State", "look-state-enter", LookOptions.StateEnters, s => s.StateEnter, (s, v) => s.StateEnter = v);
         Choice(grid, "Prefix when loading", "look-load-prefix", LookOptions.LoadPrefixes, s => s.LoadPrefix, (s, v) => s.LoadPrefix = v);
-        Choice(grid, "Settings", "look-settings", LookOptions.SettingsPages, s => s.SettingsShows, (s, v) => s.SettingsShows = v);
+        Choice(grid, "Settings", "look-settings", LookOptions.SettingsPages, s => s.SettingsShows, (s, v) =>
+        {
+            s.SettingsShows = v;
+            PagesChanged?.Invoke();
+        });
 
         var forget = new Button
         {

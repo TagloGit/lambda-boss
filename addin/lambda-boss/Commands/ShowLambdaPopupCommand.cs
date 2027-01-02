@@ -416,9 +416,10 @@ public static class ShowLambdaPopupCommand
                                     n.Equals(one, StringComparison.OrdinalIgnoreCase)
                                     || n.EndsWith("." + one, StringComparison.OrdinalIgnoreCase))
                                 : null;
-                            StatusNote.Show(picked is null
+                            StatusNote.Show((picked is null
                                 ? $"{request.DisplayName} loaded: {summary}"
-                                : $"{picked} is ready, with the rest of {request.DisplayName} ({summary})");
+                                : $"{picked} is ready, with the rest of {request.DisplayName} ({summary})")
+                                + (loadNote is null ? "" : $". {loadNote}"), loadNote is null ? 6 : 15);
                         }
 
                         _windowDispatcher?.Invoke(() =>

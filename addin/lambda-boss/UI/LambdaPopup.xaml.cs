@@ -414,6 +414,11 @@ public partial class LambdaPopup
                 e.Handled = true;
                 break;
 
+            // Held from the row before, it would run on through the prefix and the load.
+            case Key.Enter when Theme.Options.On && e.IsRepeat:
+                e.Handled = true;
+                break;
+
             case Key.Enter:
                 if (_mode == PopupMode.Commands)
                     ExecuteSelectedCommand();
@@ -691,7 +696,7 @@ public partial class LambdaPopup
 
     private void BeginLoad(bool fromSearchBox)
     {
-        string? defaultPrefix = null;
+        string? defaultPrefix = null, loadedPrefix = null;
         _exactLibrary = null;
 
         // Typed a library's name or prefix and pressed Enter in the box: load that
@@ -700,30 +705,36 @@ public partial class LambdaPopup
             && ExactLibraryMatch.Find(_allLibraries, SearchBox.Text) is { } exact)
         {
             _exactLibrary = exact;
-            ShowPrefixPrompt(exact.DefaultPrefix);
+            ShowPrefixPrompt(exact.DefaultPrefix, exact.LoadedPrefix);
             return;
         }
 
         if (_mode == PopupMode.Library && LibraryList.SelectedItem is LibraryDisplayItem libItem)
         {
             defaultPrefix = libItem.DefaultPrefix;
+            loadedPrefix = libItem.LoadedPrefix;
         }
         else if (_mode == PopupMode.Search && LambdaList.SelectedItem is LambdaDisplayItem lambdaItem)
         {
             defaultPrefix = lambdaItem.LibraryInfo.DefaultPrefix;
+            var from = lambdaItem.LibraryInfo;
+            loadedPrefix = _allLibraries.FirstOrDefault(l => l.FolderName == from.FolderName && l.IsLocal == from.IsLocal
+                && (l.IsLocal ? l.LocalSourceConfig?.Path == from.LocalSourceConfig?.Path : l.RepoConfig?.Url == from.RepoConfig?.Url))?.LoadedPrefix;
         }
 
         if (defaultPrefix == null)
             return;
 
-        ShowPrefixPrompt(defaultPrefix);
+        ShowPrefixPrompt(defaultPrefix, loadedPrefix);
     }
 
-    private void ShowPrefixPrompt(string defaultPrefix)
+    private void ShowPrefixPrompt(string defaultPrefix, string? loadedPrefix)
     {
         _prefixPromptActive = true;
         PrefixPanel.Visibility = Visibility.Visible;
-        PrefixBox.Text = Theme.Options.On && (Settings.Current.LoadPrefix == "none"
+        // The workbook's own copy is brought up to date, rather than a second one put beside it.
+        PrefixBox.Text = Theme.Options.On && loadedPrefix != null ? loadedPrefix
+            : Theme.Options.On && (Settings.Current.LoadPrefix == "none"
                                               || (Settings.Current.LoadPrefix == "last" && Settings.Current.LastLoadBare))
             ? ""
             : defaultPrefix;

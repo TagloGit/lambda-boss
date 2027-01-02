@@ -150,7 +150,7 @@ public partial class StateWindow
     private readonly FrameworkElement _preview;
     private readonly DialogLayout _layout;
 
-    /// <summary>Enter after a new name goes to the next one (a choice in Settings); Ctrl+Enter still saves.</summary>
+    /// <summary>Enter after a name goes to the next one (a choice in Settings); Ctrl+Enter still saves.</summary>
     private static bool EnterGoesOn => Theme.Options.On && Settings.Current.StateEnter == "next";
 
     // To the name above or below, or from a new name to the next.
@@ -178,7 +178,7 @@ public partial class StateWindow
         Resources[typeof(TextBox)] = classic ? _classicBoxes : LookFrame.TextBoxStyle;
         KeysText.Text = classic
             ? _classicKeys
-            : (EnterGoesOn ? "Enter next name · " : "") + "↑↓ names · Alt+A answer · Alt+↑↓ order · Alt+D debug · Alt+G guard · Alt+L LET names";
+            : (EnterGoesOn ? "Enter next name · " : "") + "↑↓ names · with Alt: A answer, ↑↓ order, D debug, G guard, L LET names";
         OptionsPanel.RowDefinitions.Clear();
         OptionsPanel.ColumnDefinitions[1].Width = classic ? new GridLength(200) : new GridLength(1, GridUnitType.Star);
         var boxes = new[] { DebugBox, GuardBox, AnswerLetBox };
@@ -385,7 +385,10 @@ public partial class StateWindow
             + (dropping ? ". Save drops them." : ".");
 
         MessageText.Text = string.Join(Environment.NewLine, lines);
-        MessageText.SetResourceReference(TextBlock.ForegroundProperty, result.Error != null ? ThemeKeys.Error : ThemeKeys.Warning);
+        MessageText.SetResourceReference(TextBlock.ForegroundProperty, result.Error == null ? ThemeKeys.Warning
+            // Nothing typed yet is no mistake.
+            : Theme.Options.On && _rows.All(r => r.Name.Text.Trim().Length == 0) ? ThemeKeys.Muted
+            : ThemeKeys.Error);
         MessageText.Visibility = lines.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -477,8 +480,13 @@ public partial class StateWindow
             GoToName(e.Key == Key.Up ? -1 : 1);
             e.Handled = true;
         }
+        else if (EnterGoesOn && e is { Key: Key.Enter, IsRepeat: true })
+        {
+            // Held a little long, it would save from the next, empty row.
+            e.Handled = true;
+        }
         else if (EnterGoesOn && e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None
-                 && _rows.Any(r => r.OriginalKey == null && r.Name.Text.Trim().Length > 0 && r.Name.IsKeyboardFocusWithin))
+                 && _rows.Any(r => r.Name.Text.Trim().Length > 0 && r.Name.IsKeyboardFocusWithin))
         {
             GoToName(1);
             e.Handled = true;

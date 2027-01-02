@@ -53,7 +53,12 @@ public partial class SettingsWindow
             Root.RowDefinitions.Clear();
             if (on)
             {
-                _look ??= new LookSettings();
+                if (_look == null)
+                {
+                    _look = new LookSettings();
+                    _look.PagesChanged += ShowTab;
+                }
+
                 _page = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
                 MakeTabs();
                 // The sources last: once set, they are seldom touched.
@@ -107,7 +112,7 @@ public partial class SettingsWindow
         var sources = _sections.Where(s => s != StatusText && s != ChannelPanel && s != LabsPanel).ToArray();
         foreach (var (name, parts) in new (string, FrameworkElement[])[]
                  {
-                     ("Look", new FrameworkElement[] { _look! }), ("Popup and hints", new FrameworkElement[] { ChannelPanel }),
+                     ("Look", new FrameworkElement[] { _look! }), ("General", new FrameworkElement[] { ChannelPanel }),
                      ("Labs", new FrameworkElement[] { LabsPanel }), ("Sources", sources)
                  })
         {

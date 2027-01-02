@@ -38,7 +38,7 @@ internal static class Samples
         new("settings", () => new SettingsWindow()),
         new("settings-labs", () => new SettingsWindow(), w => Tab(w, "tab-labs")),
         new("settings-sources", () => new SettingsWindow(), w => Tab(w, "tab-sources")),
-        new("settings-popup", () => new SettingsWindow(), w => Tab(w, "tab-popup")),
+        new("settings-popup", () => new SettingsWindow(), w => Tab(w, "tab-general")),
         new("settings-end", () => new SettingsWindow(), ScrollToEnd),
         new("gather-short", () => Gather(ShortCells(), "D5", false)),
         new("gather-long", () => Gather(LongCells(), "K20", true), w => Type(w, "LambdaNameBox", "ticketTotal")),

@@ -42,7 +42,14 @@ public static class Ui
         Show();
     }
 
-    private static readonly Brush OffWords = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x5A));
+    private static readonly Brush OffWords = Frozen(Color.FromRgb(0x5A, 0x5A, 0x5A));
+
+    private static Brush Frozen(Color colour)
+    {
+        var brush = new SolidColorBrush(colour);
+        brush.Freeze();
+        return brush;
+    }
 
     /// <summary>A row's place in its list to the keys that run it; empty past the ninth.</summary>
     public static readonly IValueConverter RowDigit = new RowDigitConverter();

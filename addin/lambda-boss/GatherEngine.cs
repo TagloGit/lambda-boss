@@ -1290,7 +1290,7 @@ public static class GatherEngine
         {
             var at = new CellRef(sheet, range.End.Column, labelRow);
             var text = inCalc(at) ? null : source.ReadCell(at).Text;
-            var second = LetNameSanitizer.Sanitize(text)?.TrimStart('_');
+            var second = LetNameSanitizer.Usable(text)?.TrimStart('_');
             if (!string.IsNullOrEmpty(second))
             {
                 var joined = $"{startLabel.Name}_{second}";
