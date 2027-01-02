@@ -38,6 +38,9 @@ internal static partial class FormulaBarCommand
         public bool Ctrl { get; }
         public (int X, int Y) To { get; set; }
 
+        /// <summary>Not a drag: the hand can move by a pixel or two in a click.</summary>
+        public bool IsStill => Math.Abs(To.X - X) <= 2 && Math.Abs(To.Y - Y) <= 2;
+
         private volatile bool _released;
 
         /// <summary>The button came up, and <see cref="To" /> is where.</summary>
@@ -155,11 +158,11 @@ internal static partial class FormulaBarCommand
         if (_keptDown == click)
             _keptDown = null;
         var pointing = FormulaBarOverlay.EditingAnyThread;
-        var done = false;
+        bool? done = false; // null: its end is still to come
         try
         {
             if (ExcelGate.Allows("a click"))
-                done = pointing ? PointWith(click) : SelectWith(click);
+                done = pointing ? PointWith(click) : click.Kind == PointerPhase.DoubleDown ? FillWith(click, turn.Number) : SelectWith(click);
         }
         catch (Exception ex)
         {
@@ -167,14 +170,17 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
-            if (!done && !pointing && click.Kind == PointerPhase.Down)
+            if (done == false && !pointing && click.Kind == PointerPhase.Down)
                 FormulaBarMouseHook.LoseSecondPress();
-            if (done && _dragging)
-                _dragTurn = turn.Number; // the drag goes on live: what is typed comes after all of it
-            else if (pointing)
-                Post(_ => KeyGate.EndTurn(turn.Number, done)); // after the reference, or the commit, it asked for
-            else
-                OnceEditorHasItsKeys(() => KeyGate.EndTurn(turn.Number, done));
+            if (done is { } isDone)
+            {
+                if (isDone && _dragging)
+                    _dragTurn = turn.Number; // the drag goes on live: what is typed comes after all of it
+                else if (pointing)
+                    Post(_ => KeyGate.EndTurn(turn.Number, isDone)); // after the reference, or the commit, it asked for
+                else
+                    OnceEditorHasItsKeys(() => KeyGate.EndTurn(turn.Number, isDone));
+            }
         }
     }
 
@@ -204,6 +210,98 @@ internal static partial class FormulaBarCommand
         return true;
     }
 
+    /// <summary>Excel's thread: the double click being made again.</summary>
+    private static PlayedDoubleClick? _played;
+
+    /// <summary>
+    ///     The second press of a double click: on the fill handle, as the selection is by now, the whole double
+    ///     click is made again. Anything else (an edit in the cell, the border's jump to the end) is lost.
+    /// </summary>
+    /// <returns>False: lost. Null: on its way, and its turn ends after it.</returns>
+    private static bool? FillWith(KeptClick click, int number)
+    {
+        if (click.Ctrl || click.Shift || !click.IsStill || PlayedDoubleClick.Pointer is not { } at)
+            return false;
+        // The hand can have moved by a pixel since. Both points have to be on the handle.
+        if (EdgeUnder(click.Grid, click.X, click.Y) != Edge.Handle || EdgeUnder(click.Grid, at.X, at.Y) != Edge.Handle)
+        {
+            Logger.Info("FormulaBar/mouse: a double click kept isn't on the fill handle now: not done");
+            return false;
+        }
+
+        if (ActiveSource() is not { } cell)
+            return false;
+        ExcelEditCommit.FocusGrid(FormulaBarNative.TopLevelOf(click.Grid));
+        var why = PlayedDoubleClick.Pointer != at ? "the mouse moved" : PlayedDoubleClick.WhyNot(click.Grid, at.X, at.Y);
+        if (why is not null)
+        {
+            Logger.Info($"FormulaBar/mouse: a double click kept on the fill handle: not done ({why})");
+            return false;
+        }
+
+        var played = new PlayedDoubleClick(click.Grid, at.X, at.Y, cell);
+        _played = played;
+        FormulaBarMouseHook.Played = (message, window, x, y) =>
+        {
+            if (_played is not { } now)
+                return false;
+            var passes = now.Passes(message, window, x, y);
+            if (now.IsThrough)
+            {
+                _played = null;
+                ExcelAsyncUtil.QueueAsMacro(() => EndPlayed(now, number)); // as a macro it comes after the fill
+            }
+
+            return passes;
+        };
+        if (!PlayedDoubleClick.Send())
+        {
+            _played = null;
+            return false;
+        }
+
+        WatchPlayed(played, number, FormulaBarNative.TopLevelOf(click.Grid));
+        return null;
+    }
+
+    private static void EndPlayed(PlayedDoubleClick played, int number)
+    {
+        if (!played.End())
+            return;
+        var isDone = false;
+        try
+        {
+            isDone = played.IsDoneWith(ActiveSource());
+            Logger.Info("FormulaBar/mouse: a double click kept on the fill handle: "
+                        + (isDone ? "made again" : played.IsDone ? "not done, another cell is active now" : "not done, the mouse moved"));
+            ReadActiveCell();
+        }
+        finally
+        {
+            OnceEditorHasItsKeys(() => KeyGate.EndTurn(number, isDone));
+        }
+    }
+
+    /// <summary>Gives it up when Excel doesn't get it, or answers with a dialog or an edit in a cell: what was typed isn't for that.</summary>
+    private static void WatchPlayed(PlayedDoubleClick played, int number, IntPtr excelWindow) =>
+        _dispatcher?.BeginInvoke(new Action(() =>
+        {
+            var began = Environment.TickCount;
+            var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ClickLookMs) };
+            timer.Tick += (_, _) =>
+            {
+                var why = played.WhyGiveUp(Environment.TickCount - began, FormulaBarKeyHook.ExcelEditingAnyThread, ExcelEditCommit.HasDialog(excelWindow));
+                if (!played.IsEnded && why is null)
+                    return;
+                timer.Stop();
+                if (!played.End())
+                    return;
+                Logger.Info($"FormulaBar/mouse: a double click made again on the fill handle: {why}");
+                KeyGate.EndTurn(number, done: false);
+            };
+            timer.Start();
+        }));
+
     /// <summary>The edit has ended: what Excel's own click or drag would have selected. False when it is more than that.</summary>
     private static bool SelectWith(KeptClick click)
     {
@@ -229,16 +327,45 @@ internal static partial class FormulaBarCommand
         }
     }
 
+    private enum Edge
+    {
+        None,
+
+        /// <summary>The selection's border, or too near the handle to tell.</summary>
+        Border,
+        Handle
+    }
+
+    private static Edge EdgeUnder(IntPtr grid, int x, int y)
+    {
+        object? window = null;
+        object? sheet = null;
+        try
+        {
+            window = WindowOf(grid);
+            if (window is null || !IsActive(window))
+                return Edge.None;
+            sheet = (object)((dynamic)window).ActiveSheet;
+            using var view = new SheetView(sheet, window);
+            return view.CellAt(x, y) is { } cell ? EdgeUnder(view, cell, x, y) : Edge.None;
+        }
+        finally
+        {
+            HiddenSheetEvaluator.Release(sheet);
+            HiddenSheetEvaluator.Release(window);
+        }
+    }
+
     /// <summary>
     ///     Asked when the click's turn has come: a key before it may have moved the selection under the pointer.
     /// </summary>
-    private static bool IsOnSelectionEdge(SheetView view, (int Row, int Column) cell, int x, int y)
+    private static Edge EdgeUnder(SheetView view, (int Row, int Column) cell, int x, int y)
     {
         try
         {
             dynamic app = _app!;
             if (!(bool)app.CellDragAndDrop || view.SelectedBox((object?)app.Selection) is not { } box)
-                return false;
+                return Edge.None;
             var under = new CellBox(cell.Row, cell.Column, cell.Row, cell.Column);
             for (var i = 1; i <= view.PaneCount; i++)
             {
@@ -247,9 +374,14 @@ internal static partial class FormulaBarCommand
                 if (SelectionEdge.Shown(v, under) is null || SelectionEdge.Shown(v, box) is not { } shown)
                     continue;
                 var at = view.ScreenRect(pane, under);
-                if (x >= at.Left && x <= at.Right && y >= at.Top && y <= at.Bottom
-                    && SelectionEdge.IsOn(view.ScreenRect(pane, shown), at, x, y, view.DisplayScale(pane)))
-                    return true;
+                if (x < at.Left || x > at.Right || y < at.Top || y > at.Bottom)
+                    continue;
+                var (selection, scale) = (view.ScreenRect(pane, shown), view.DisplayScale(pane));
+                // Where the selection goes on below or to the right, its handle is elsewhere.
+                if (shown.Bottom == box.Bottom && shown.Right == box.Right && SelectionEdge.IsOnHandle(selection, at, x, y, scale))
+                    return Edge.Handle;
+                if (SelectionEdge.IsOn(selection, at, x, y, scale))
+                    return Edge.Border;
             }
         }
         catch (Exception ex)
@@ -257,7 +389,7 @@ internal static partial class FormulaBarCommand
             Logger.Error("FormulaBar/selection's edge", ex); // then it's a click like any other
         }
 
-        return false;
+        return Edge.None;
     }
 
     private static bool SelectCells(KeptClick click)
@@ -280,7 +412,15 @@ internal static partial class FormulaBarCommand
             PointBlock? start = null;
             if (view.CellAt(click.X, click.Y) is { } cell)
             {
-                if (IsOnSelectionEdge(view, cell, click.X, click.Y))
+                var edge = EdgeUnder(view, cell, click.X, click.Y);
+                // Alone it does nothing in Excel either. The second press of a double click has a turn of its own.
+                if (edge == Edge.Handle && !click.Shift && click.IsStill)
+                {
+                    FormulaBarMouseHook.KeepSecondPress();
+                    return true;
+                }
+
+                if (edge != Edge.None)
                 {
                     Logger.Info("FormulaBar/mouse: a click kept was on the fill handle or the selection's border: not done");
                     return false;

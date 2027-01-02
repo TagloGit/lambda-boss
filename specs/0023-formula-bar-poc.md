@@ -331,6 +331,12 @@ Ctrl+End stops before a hidden last row or column; Ctrl+Shift+End takes it in, s
   into the other workbook. Ctrl+Enter fills the cells noted as the commit began, never what is selected by then.
   A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
   (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
+- **A double click on the fill handle** that waited behind typed keys is made again with the real mouse
+  (`PlayedDoubleClick`), if the handle is still under both the click and the mouse, and no key or button is
+  down. So the fill and its undo are Excel's own; `AutoFill` would clear the undo list. The keys typed after it
+  wait until Excel is done. If Excel answers with a dialog (a protected sheet, merged cells) or an edit, or
+  another cell is active afterwards, it counts as not done and those keys are dropped with the message.
+  Drags, the border and anything near the handle are still lost, with the message.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
   rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that

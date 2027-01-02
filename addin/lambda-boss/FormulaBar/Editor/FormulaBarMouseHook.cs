@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 
 using LambdaBoss.Common;
+using LambdaBoss.FormulaBar.OnSheet;
 using LambdaBoss.FormulaBar.Undo;
 
 namespace LambdaBoss.FormulaBar.Editor;
@@ -56,6 +57,17 @@ internal static class FormulaBarMouseHook
     /// </summary>
     public static void LoseSecondPress() => _isFirstLost = true;
 
+    private static bool _keepsSecond;
+
+    /// <summary>
+    ///     A press on the fill handle was ours, and Excel never saw it: if a double click began with it, the
+    ///     second press is the handler's too, also once nothing is kept any more.
+    /// </summary>
+    public static void KeepSecondPress() => _keepsSecond = true;
+
+    /// <summary>A press or release of our own came by, in the grid window at the screen point: true lets Excel have it.</summary>
+    public static Func<int, IntPtr, int, int, bool>? Played { get; set; }
+
     /// <summary>
     ///     Installs the hook. <paramref name="handler"/> runs on Excel's main thread, inside the hook,
     ///     with the phase, the screen point and the grid window under it. For a press it returns whether
@@ -80,6 +92,7 @@ internal static class FormulaBarMouseHook
         _proc = null;
         _handler = null;
         _dragging = false;
+        Played = null;
     }
 
     private static IntPtr Proc(int code, IntPtr wParam, IntPtr lParam)
@@ -87,6 +100,14 @@ internal static class FormulaBarMouseHook
         using var quiet = QuietWaits.Begin();
         try
         {
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmLButtonDblClk && Marshal.PtrToStructure<MouseHookStruct>(lParam) is var played && played.ExtraInfo == PlayedDoubleClick.Mark)
+            {
+                // A late one of a double click given up finds no one to let it through.
+                return Played?.Invoke((int)wParam.ToInt64(), played.Hwnd, played.X, played.Y) == true
+                    ? FormulaBarNative.CallNextHookEx(_hook, code, wParam, lParam)
+                    : new IntPtr(1);
+            }
+
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmRButtonDown)
                 KeyGate.NoteClick();
             if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonUp or WmNcLButtonDown or WmNcLButtonUp)
@@ -100,10 +121,13 @@ internal static class FormulaBarMouseHook
                 return new IntPtr(1);
             }
 
+            var isSecond = code == 0 && _keepsSecond && wParam.ToInt64() is WmLButtonDblClk;
+            if (code == 0 && wParam.ToInt64() is WmLButtonDown or WmLButtonDblClk)
+                _keepsSecond = false;
             if (code == 0 && _handler is { } handler)
             {
                 var keeping = KeyGate.IsKeeping;
-                if (!FormulaBarOverlay.EditingAnyThread && !keeping)
+                if (!FormulaBarOverlay.EditingAnyThread && !keeping && !isSecond)
                 {
                     _dragging = false;
                 }
