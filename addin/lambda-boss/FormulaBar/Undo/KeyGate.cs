@@ -292,11 +292,13 @@ internal static class KeyGate
                 if (FormulaBarNative.GetCurrentThreadId() == _excelThread)
                     _emptyNext = false;
                 var scan = ScanOf(lParam);
+                var withAlt = (lParam.ToInt64() & 0x20000000L) != 0;
                 if (scan == BatchScan)
                 {
                     var ofBatch = new KeyStroke((ushort)wParam.ToInt64(), (lParam.ToInt64() & 0x80000000L) != 0);
+                    var refused = ofBatch is { Vk: CommitKeys.VkF2, Up: false } && !ExcelEditCommit.MayOpen();
                     using (Gate.Enter())
-                        if (Keeper.TakesBatchKey(ofBatch))
+                        if (Keeper.TakesBatchKey(ofBatch, withAlt, refused))
                             return Swallow();
                     return IntPtr.Zero; // to Excel, past every other hook
                 }
@@ -307,7 +309,7 @@ internal static class KeyGate
                         return Swallow(); // held down it repeats, and turns nothing over
                     var key = new KeyStroke(SideOf((ushort)wParam.ToInt64(), lParam), (lParam.ToInt64() & 0x80000000L) != 0);
                     using (Gate.Enter())
-                        if (Keeper.Takes(key, IsPlayBackScan(scan)))
+                        if (Keeper.Takes(key, IsPlayBackScan(scan), withAlt))
                             return Swallow();
                 }
             }
@@ -322,7 +324,7 @@ internal static class KeyGate
     }
 
     /// <summary>Not from the hook itself: the log is a file with a lock of its own.</summary>
-    private static void Log(string message) => ThreadPool.QueueUserWorkItem(_ => Logger.Info(message));
+    public static void Log(string message) => ThreadPool.QueueUserWorkItem(_ => Logger.Info(message));
 
     /// <summary>The hook is told of a key that was played back.</summary>
     public static bool IsPlayedBack(IntPtr lParam) => IsPlayBackScan(ScanOf(lParam));
@@ -431,10 +433,40 @@ internal static class KeyGate
         // A timer of this thread: the one that gets the keys is to send them.
         public void LookAgainIn(int ms) => SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)ms, LookProc);
 
-        public void Dropped(IReadOnlyList<KeyStroke> keys, string why) =>
+        public void Dropped(IReadOnlyList<KeyStroke> keys, string why)
+        {
             KeyGate.Log($"FormulaBar: {keys.Count} key(s) typed meanwhile dropped ({why})");
+            Tell?.Invoke(why == GateKeeper.Refused
+                ? $"{Keys(keys.Count)} typed after Enter {(keys.Count == 1 ? "was" : "were")} dropped."
+                : $"{Keys(keys.Count)} you typed {(keys.Count == 1 ? "was" : "were")} lost.");
+        }
+
+        public long Window => FormulaBarNative.RootOwnerOf(FormulaBarNative.GetForegroundWindow()).ToInt64();
+
+        // Excel's own mode only on its thread, and only what may be asked at any time.
+        public bool IsEntryOpen => FormulaBarOverlay.EditingAnyThread || (OnExcelThread && !FormulaBarKeyHook.IsExcelReady());
+
+        public void Blocked(int missing)
+        {
+            MessageBeep(0xFFFFFFFF);
+            Tell?.Invoke($"Not entered: {Keys(missing)} you typed {(missing == 1 ? "is" : "are")} missing. Check the formula, then press Enter again.");
+        }
+
+        private static string Keys(int count) => count == 1 ? "1 key" : $"{count} keys";
 
         public void Log(string message) => KeyGate.Log(message);
+    }
+
+    /// <summary>Told what the user has to know of keys that are gone. Any thread, under the gate's lock.</summary>
+    public static Action<string>? Tell { get; set; }
+
+    /// <summary>The mouse was pressed in a window of ours: see <see cref="GateKeeper.NoteClick" />. Any thread.</summary>
+    public static void NoteClick()
+    {
+        if (Keeper.IsIdle)
+            return;
+        using (Gate.Enter())
+            Keeper.NoteClick();
     }
 
     private const int ExcelGapMs = 1000;
@@ -476,6 +508,9 @@ internal static class KeyGate
 
     [DllImport("user32.dll")]
     private static extern uint GetQueueStatus(uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool MessageBeep(uint type);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, Input[] inputs, int size);

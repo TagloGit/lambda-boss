@@ -67,7 +67,7 @@ public class KeyGateRandomTests
             PlayBack
         }
 
-        private readonly record struct Event(ushort Vk, bool Up, From From, int Number, bool Caps, HashSet<ushort>? Sync = null);
+        private readonly record struct Event(ushort Vk, bool Up, From From, int Number, bool Caps, bool Alt, HashSet<ushort>? Sync = null);
 
         /// <summary>A key as typed, or as it arrived.</summary>
         private readonly record struct Typed(ushort Vk, bool Shift, bool Ctrl, bool Alt, bool Caps);
@@ -94,8 +94,7 @@ public class KeyGateRandomTests
         private bool? _kind;
         private int _newest;
         private Who _running = Who.Excel;
-        private int _lookAt = -1;
-        private Who _looker;
+        private readonly List<(int At, Who Who)> _looksDue = new();
 
         // The user
         private readonly Queue<(int Gap, Action Do)> _script = new();
@@ -198,15 +197,16 @@ public class KeyGateRandomTests
             return sent;
         }
 
-        public void LookAgainIn(int ms) => (_lookAt, _looker) = (Now + ms, _running);
+        public void LookAgainIn(int ms) => _looksDue.Add((Now + ms, _running));
 
         public void Dropped(IReadOnlyList<KeyStroke> keys, string why)
         {
             Note($"dropped {keys.Count} ({why})");
+            _droppedAt = Now;
             _dropped.AddRange(keys.Select(k => k.Vk));
             // Only after a refusal, or with another program in front, or Alt's release lost. And what goes is
             // all that was typed since, without a gap: everything typed before it has arrived.
-            if (!(why == "refused" && _refusing) && !(why == "another program is in front" && (_front == Who.Other || _loose > 0)) && !_lostAlt)
+            if (!(why == "refused" && _refusing) && !(_clicked && why == "another cell was clicked first") && !(why == "another program is in front" && (_front == Who.Other || _loose > 0)) && !_lostAlt)
                 _wrongDrop ??= $"{keys.Count} key(s): {why}";
             else if (why == "refused" && !_wentElsewhere && _arrived.Count + _dropped.Count - keys.Count is var at && _loose <= at
                      && keys.Where((k, i) => at + i >= _typed.Count || _typed[at + i].Vk != k.Vk).Any())
@@ -214,6 +214,53 @@ public class KeyGateRandomTests
         }
 
         public void Log(string message) => Note(message);
+
+        public long Window => 1;
+        public bool IsEntryOpen => _excelEdits || _opening || (_editing && !_committing);
+
+        public void Blocked(int missing)
+        {
+            Note($"Enter kept, {missing} missing");
+            _dropped.Add(Enter);
+            _told = true;
+        }
+
+        // ------------------------------------------------------------ no formula with a hole in it
+
+        /// <summary>The letters that came for the cell now being edited.</summary>
+        private readonly List<ushort> _entry = new();
+        private bool _told;
+        private bool _afterRefusal;
+        private int _droppedAt;
+        private int _typedAt;
+        private int _pausedAt;
+        private string? _hole;
+        private bool _clicked;
+
+        private void CheckEntry()
+        {
+            if (_told || (_afterRefusal && (_entry.Count == 0 || _pausedAt > _droppedAt)))
+                return;
+            // One of the formulas typed has just these letters.
+            var letters = new List<ushort>();
+            foreach (var t in _typed)
+                if (t.Vk is Enter or Esc)
+                {
+                    if (letters.SequenceEqual(_entry))
+                        return;
+                    letters.Clear();
+                }
+                else if (t.Vk != Equal)
+                    letters.Add(t.Vk);
+            _hole ??= $"entered with only {(_entry.Count == 0 ? "=" : string.Join("", _entry.Select(v => (char)v)))}";
+        }
+
+        private void NewEntry(bool afterRefusal = false)
+        {
+            _entry.Clear();
+            _told = false;
+            _afterRefusal = afterRefusal;
+        }
 
         // ------------------------------------------------------------ the user
 
@@ -233,6 +280,9 @@ public class KeyGateRandomTests
 
             Note($"user {Show(new KeyStroke(vk, false))}");
             Inject(vk, false, From.User);
+            if (Now - _typedAt > 1000)
+                _pausedAt = Now;
+            _typedAt = Now;
             if (toUs && _front != Who.Other && !CommitKeys.IsModifier(vk) && vk != Caps)
                 _typed.Add(new Typed(vk, _fingers.Contains(LShift) || _fingers.Contains(RShift), _fingers.Contains(LCtrl) || _fingers.Contains(RCtrl),
                     _fingers.Contains(AltGr), _userCaps));
@@ -372,14 +422,24 @@ public class KeyGateRandomTests
                 _front = _front == Who.Other ? _ours : Who.Other;
                 _noFrontUntil = Now + _random.Next(15);
                 _wasAway |= _front == Who.Other;
+                if (_gaps && _front == Who.Other)
+                    _state.Remove(LAlt); // our keys still waiting have it only in their own message
                 if (_front == Who.Other && !_gate.IsIdle)
                     _loose = _typed.Count;
                 Note(_front == Who.Other ? "another program in front" : "back in front");
+                if (_front != Who.Other && _random.Next(4) == 0)
+                {
+                    Note("by a click");
+                    _clicked = true;
+                    _gate.NoteClick();
+                }
             }));
             Let(LAlt);
         }
 
         // ------------------------------------------------------------ Windows
+
+        private bool IsAltDown => _down.Contains(LAlt) || _down.Contains(AltGr);
 
         private void Inject(ushort vk, bool up, From from)
         {
@@ -395,11 +455,11 @@ public class KeyGateRandomTests
             {
                 // What changed while we weren't in front, our queue hears of now.
                 _wasAway = false;
-                _queues[_front].Enqueue(new Event(vk, up, from, ++_events, _capsNow, new HashSet<ushort>(_down)));
+                _queues[_front].Enqueue(new Event(vk, up, from, ++_events, _capsNow, IsAltDown, new HashSet<ushort>(_down)));
                 return;
             }
 
-            _queues[_front].Enqueue(new Event(vk, up, from, ++_events, _capsNow));
+            _queues[_front].Enqueue(new Event(vk, up, from, ++_events, _capsNow, IsAltDown));
         }
 
         private void Focus(Who window)
@@ -442,7 +502,7 @@ public class KeyGateRandomTests
             var key = new KeyStroke(e.Vk, e.Up);
             if (e.From == From.Batch)
             {
-                if (_gate.TakesBatchKey(key))
+                if (_gate.TakesBatchKey(key, e.Alt))
                 {
                     Note($"  Excel isn't given {Show(key)}");
                     return;
@@ -450,13 +510,15 @@ public class KeyGateRandomTests
 
                 if (_meant.TryGetValue(e.Number, out var meant))
                 {
-                    if (!meant.SetEquals(_state.Select(CommitKeys.KindOf).Where(k => k != 0)))
+                    if (e.Alt || !meant.SetEquals(_state.Select(CommitKeys.KindOf).Where(k => k != 0)))
                         _wrongKeys ??= $"{Show(key)} of a commit came with {string.Join(" ", _state.Where(CommitKeys.IsModifier).Select(m => Show(new KeyStroke(m, false))))}";
+                    if (_down.Contains(LAlt))
+                        _wrongKeys ??= $"Excel took {Show(key)} of a commit with Alt just pressed";
                     if (!_done.Add(key.Vk))
                         _wrongKeys ??= $"{Show(key)} came twice in one commit";
                 }
             }
-            else if (!_gate.IgnoresKeys && _gate.Takes(key, e.From == From.PlayBack))
+            else if (!_gate.IgnoresKeys && _gate.Takes(key, e.From == From.PlayBack, e.Alt))
             {
                 Note($"  {_running} kept {Show(key)}");
                 if (_swallows && _running == Who.Excel && _queues[Who.Excel].Any(x => x.Up == e.Up))
@@ -487,7 +549,7 @@ public class KeyGateRandomTests
             bool Is(ICollection<ushort> view, ushort a, ushort b) => view.Contains(a) || view.Contains(b);
             var typed = new Typed(e.Vk, Is(_state, LShift, RShift), Is(_state, LCtrl, RCtrl), _state.Contains(AltGr), _capsTaken);
             Note($"  {_running} got {Show(typed)}");
-            if (e.From == From.PlayBack && _state.Contains(LAlt) && !_lostAlt)
+            if (e.From == From.PlayBack && (_state.Contains(LAlt) || (e.Alt && !_usesAltGr)) && !_lostAlt)
                 _wrongKeys ??= Show(typed) + " was played back with Alt down";
             if (_arrived.Count + _dropped.Count >= _loose && (Is(_seen, LShift, RShift) != typed.Shift || Is(_seen, LCtrl, RCtrl) != typed.Ctrl))
                 _unheard ??= $"{Show(typed)} came while the program had not heard of Shift or Ctrl changing";
@@ -521,6 +583,10 @@ public class KeyGateRandomTests
                 release();
             }
 
+            if (key.Vk is not (Enter or Esc or Equal) && ((_editing && !_committing) || _excelEdits))
+                _entry.Add(key.Vk);
+            if (key.Vk == Enter && ((_editing && !_committing) || (_running == Who.Excel && !_editing && _excelEdits)))
+                CheckEntry();
             if (_editing && !_committing)
             {
                 if (key.Vk == Enter)
@@ -548,6 +614,7 @@ public class KeyGateRandomTests
                 {
                     _leaveNext = false;
                     _excelEdits = true; // the overlay doesn't take it: Excel's own edit
+                    NewEntry();
                     _expected = Who.Excel;
                     return;
                 }
@@ -606,6 +673,7 @@ public class KeyGateRandomTests
                                 _arrived.Add(key);
                                 _editing = true;
                                 _committing = false;
+                                NewEntry();
                                 return;
                             }
 
@@ -658,8 +726,10 @@ public class KeyGateRandomTests
                     away = true;
                     _awayInCommit = true;
                     _overtakes.Add((_typed.Count, _typed.Count));
-                    _gate.Drop("another program is in front");
                 }
+
+                if (Front == FrontWindow.Other)
+                    _gate.HoldOn(); // what comes after Enter is dropped with the refusal
 
                 if (away && Front != FrontWindow.Ours)
                     return;
@@ -742,6 +812,7 @@ public class KeyGateRandomTests
             {
                 Note("refused");
                 _committing = false;
+                NewEntry(afterRefusal: true);
                 Focus(Who.Overlay);
                 _opening = false;
             });
@@ -805,9 +876,9 @@ public class KeyGateRandomTests
                 _excelRan = Now;
             }
 
-            if (_lookAt >= 0 && Now >= _lookAt && _looker == _running && _queues[_running].Count == 0)
+            if (_queues[_running].Count == 0 && _looksDue.FindIndex(l => l.Who == _running && Now >= l.At) is var due and >= 0)
             {
-                _lookAt = -1;
+                _looksDue.RemoveAt(due);
                 _gate.LookAgain();
                 return;
             }
@@ -862,6 +933,8 @@ public class KeyGateRandomTests
             foreach (var (view, name) in new[] { (_down, "Windows"), (_state, "the thread"), (_seen, "the program") })
                 if (view.Where(CommitKeys.IsModifier).ToList() is { Count: > 0 } stuck)
                     return $"STUCK for {name}: {string.Join(" ", stuck.Select(m => Show(new KeyStroke(m, false))))}";
+            if (_hole is not null)
+                return "HOLE: " + _hole;
             if (_wrongKeys is not null)
                 return "WRONG KEYS: " + _wrongKeys;
             if (!_gate.IsIdle)

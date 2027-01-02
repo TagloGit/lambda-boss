@@ -247,7 +247,11 @@ internal sealed class FormulaBarOverlay : Window
             if (IsMouseDown())
                 NoteClick(null);
         };
-        PreviewMouseDown += (_, e) => NoteClick(e.OriginalSource as DependencyObject);
+        PreviewMouseDown += (_, e) =>
+        {
+            KeyGate.NoteClick();
+            NoteClick(e.OriginalSource as DependencyObject);
+        };
         AddHandler(PreviewMouseUpEvent, new MouseButtonEventHandler((_, _) =>
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(ReturnKeyboardAfterClick))), handledEventsToo: true);
         LocationChanged += (_, _) => RememberFloatingRect();
@@ -600,6 +604,13 @@ internal sealed class FormulaBarOverlay : Window
         SetStatus(message);
         Activate();
         Keyboard.Focus(Editor.TextArea);
+    }
+
+    /// <summary>Keys the user typed are gone: said under the formula, behind what is there already.</summary>
+    public void TellOfKeys(string message)
+    {
+        if (IsEditing && !_committing)
+            SetStatus(string.IsNullOrEmpty(Status) || Status == message ? message : $"{Status} {message}");
     }
 
     /// <summary>

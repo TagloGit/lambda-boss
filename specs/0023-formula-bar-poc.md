@@ -260,6 +260,14 @@ taste decides, both ways exist behind an option.
   are sent again, for about a second of Excel being ready. Then the commit is refused, with the text kept.
   Keys played back are checked the same way. What can't be closed: another program coming in front in that
   same moment gets keys that were being played back; the log says how many.
+  **No formula with a hole in it.** If any key typed for an entry was given up, that entry's Enter (or Tab) is
+  kept once: the overlay stays open and says how many are missing; the next Enter is meant. Keys typed after
+  an Enter that Excel refused are dropped, and the same message says how many.
+  With another program in front, kept keys wait, however long, for the cell they were typed for. They are
+  given up if the user comes back by clicking or to another workbook window. What is typed in the other
+  program is never kept.
+  A commit's F2 is also kept from Excel unless the formula's own cell is active, asked as Excel takes the F2
+  (a macro or a click on a tab can have moved it). Never ask for the active cell during an edit: Excel hung.
 - **When the overlay doesn't open** for an `=` or F2 it took (not begun within 1 s, not ready
   for the keyboard within 5 s, or unable to get it), the grid gets the keyboard, that key and then the
   rest, and Excel's own edit takes over. Time in which Excel was busy doesn't count. An overlay that
