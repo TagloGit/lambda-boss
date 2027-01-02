@@ -7,7 +7,11 @@ using LambdaBoss.Common;
 namespace LambdaBoss.FormulaBar.Options;
 
 /// <summary>One choice of an option: the id settings.json stores (never rename it) and its label.</summary>
-internal sealed record BarChoice(string Id, string Label);
+internal sealed record BarChoice(string Id, string Label)
+{
+    /// <summary>The theme's drop-down shows its chosen item as plain text.</summary>
+    public override string ToString() => Label;
+}
 
 /// <summary>
 ///     One switchable choice about how the formula bar behaves, with its value in each preset. The

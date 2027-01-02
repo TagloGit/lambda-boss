@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 
 using LambdaBoss.FormulaBar.Editor;
+using LambdaBoss.FormulaBar.Options;
 using LambdaBoss.UI.Theming;
 
 using Xunit;
@@ -139,6 +140,9 @@ public class BarLookTests
 
         Assert.Empty(faint);
     }
+
+    [Fact]
+    public void AChoiceReadsAsItsLabel() => Assert.Equal("Excel's white", new BarChoice("excel", "Excel's white").ToString());
 
     [Fact]
     public void TextSizeAndFontFollowTheLook()
