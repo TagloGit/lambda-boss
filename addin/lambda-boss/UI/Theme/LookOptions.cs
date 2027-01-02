@@ -109,8 +109,8 @@ internal sealed record LookOptions(
 
     public static readonly IReadOnlyList<(string Id, string Label)> Places = new[]
     {
-        ("own", "The look's own place"), ("centre", "Centre of Excel"), ("cell", "Beside the active cell"),
-        ("side", "The side away from the active cell"), ("side-fit", "That side, only as tall as it needs"),
+        ("own", "The look's own place, clear of its cells"), ("centre", "Centre of Excel"), ("top", "Near the top of Excel"), ("cell", "Beside the active cell"),
+        ("side", "The side away from the active cell, full height"), ("side-fit", "That side, only as tall as it needs"),
         ("right", "Right-hand side of the sheet"), ("left", "Where I last left it")
     };
 
@@ -143,6 +143,7 @@ internal sealed record LookOptions(
         LookPlace? place = settings.WindowPlace switch
         {
             "centre" => LookPlace.Centre,
+            "top" => LookPlace.Top,
             "cell" => LookPlace.Cell,
             "side" or "side-fit" => LookPlace.Side,
             "right" => LookPlace.Right,

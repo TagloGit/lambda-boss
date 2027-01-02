@@ -90,6 +90,7 @@ internal sealed class DialogLayout
         _caps = parts.Capped.Select(e => (e, e.MaxHeight)).ToList();
         parts.Root.Loaded += (_, _) =>
         {
+            Enlarge();
             Balance();
             RelaxLater();
         };
@@ -142,6 +143,39 @@ internal sealed class DialogLayout
         rows[Grid.GetRow(_parts.Result)].Height = Star(result);
         _parts.Edit.InvalidateMeasure();
         _parts.Result.InvalidateMeasure();
+    }
+
+    /// <summary>
+    ///     In the look that is read at a glance, a short formula is shown larger: as large as leaves
+    ///     its lines unbroken. Only as it opens, so that nothing changes size while you type.
+    /// </summary>
+    private void Enlarge()
+    {
+        var edit = _parts.Edit;
+        edit.ClearValue(FrameworkElement.LayoutTransformProperty);
+        if (_layout != LookLayout.Side || !_parts.InFormula)
+            return;
+        _parts.Root.UpdateLayout();
+        double width = _parts.Root.ActualWidth, most = SystemParameters.WorkArea.Height * 0.55;
+        double Height(double size)
+        {
+            edit.LayoutTransform = new System.Windows.Media.ScaleTransform(size, size);
+            edit.UpdateLayout();
+            edit.Measure(new Size(width, double.PositiveInfinity));
+            return edit.DesiredSize.Height;
+        }
+
+        if (width < 100)
+            return;
+        var normal = Height(1);
+        foreach (var size in new[] { 1.3, 1.2, 1.1 })
+        {
+            var height = Height(size);
+            if (height <= most && height <= normal * size * 1.03 + 2)
+                return;
+        }
+
+        edit.ClearValue(FrameworkElement.LayoutTransformProperty);
     }
 
     private void Relax()
@@ -209,6 +243,7 @@ internal sealed class DialogLayout
 
         if (!root.IsLoaded)
             return;
+        Enlarge();
         Balance();
         RelaxLater();
     }

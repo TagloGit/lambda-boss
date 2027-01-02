@@ -262,6 +262,9 @@ internal sealed class LookFrame
 
         _window.SizeToContent = SizeToContent.Manual;
         _window.Height = height;
+        // By the height it has now: until here that was a guess.
+        if (KeepsClear)
+            PlaceAgain();
         KeepOnScreen();
     }
 
@@ -437,6 +440,15 @@ internal sealed class LookFrame
 
     private static volatile object? _activeCell;
 
+    /// <summary>Where the cells are that the next window is about; noted like <see cref="ActiveCell" />, and used once.</summary>
+    public static IReadOnlyList<NativeMethods.Rect>? Sources
+    {
+        get => _sources;
+        set => _sources = value;
+    }
+
+    private static volatile IReadOnlyList<NativeMethods.Rect>? _sources;
+
     /// <summary>
     ///     Places a window where the look or the settings say. False when there is nothing to say and
     ///     it should be centred on Excel as always.
@@ -476,7 +488,9 @@ internal sealed class LookFrame
             _window.MaxHeight = work.Height / scale * 0.92;
             if (_window.Width > work.Width / scale)
                 _window.Width = work.Width / scale;
-            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null && !Options.SideFits)
+            // A dialog ends where its content does, unless asked to be as tall as the sheet.
+            var fits = Options.SideFits || (_fits && Options.Place == null);
+            if (place is LookPlace.Right or LookPlace.Side && Layout == LookLayout.Side && Remembered == null && !fits)
             {
                 // As tall as the sheet, and taller where a small screen or big text leaves that too little.
                 _window.SizeToContent = SizeToContent.Manual;
@@ -495,6 +509,13 @@ internal sealed class LookFrame
             MoveTo(hwnd, now, place, excel, sheet, work, scale);
         return true;
     }
+
+    /// <summary>The look in force opens dialogs clear of the cells they are about.</summary>
+    public static bool WantsSources =>
+        Options is { On: true, Place: null, Look: { IsClassic: false, OwnPlace: LookPlace.Centre or LookPlace.Top } };
+
+    /// <summary>A dialog left to the look's own place moves off the cells it is about. Classic stays where it always was.</summary>
+    private bool KeepsClear => _fits && Options.Place == null && !Options.Look.IsClassic;
 
     private bool MoveTo(IntPtr hwnd, NativeMethods.Rect me, LookPlace place, NativeMethods.Rect excel,
         NativeMethods.Rect sheet, NativeMethods.Rect work, double scale)
@@ -517,9 +538,12 @@ internal sealed class LookFrame
                 }
 
                 break;
-            case LookPlace.Top:
+            case LookPlace.Top or LookPlace.Centre when place == LookPlace.Top || KeepsClear:
                 left = excel.Left + (excel.Width - me.Width) / 2;
-                top = excel.Top + excel.Height / 8;
+                top = excel.Top + (place == LookPlace.Top ? excel.Height / 8 : (excel.Height - me.Height) / 2);
+                if (KeepsClear)
+                    (left, top) = ClearPlace.Choose(me.Width, me.Height, (left, top), ActiveCell,
+                        Sources ?? Array.Empty<NativeMethods.Rect>(), sheet, work, (int)(10 * scale));
                 break;
             case LookPlace.Right or LookPlace.Side:
                 left = sheet.Right - me.Width - (int)(20 * scale);

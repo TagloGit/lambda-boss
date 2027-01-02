@@ -20,6 +20,28 @@ namespace LambdaBoss.Commands;
 /// </summary>
 internal static class GatherCommand
 {
+    /// <summary>The gathered cells on screen, for a look that opens clear of them. Excel's thread.</summary>
+    private static IReadOnlyList<NativeMethods.Rect>? WhereItReads(object app, object worksheet, GatherResult result, string sheetName)
+    {
+        if (!UI.Theming.LookFrame.WantsSources)
+            return null;
+        try
+        {
+            var excel = (Microsoft.Office.Interop.Excel.Application)app;
+            var sheet = (Microsoft.Office.Interop.Excel.Worksheet)worksheet;
+            var found = new List<NativeMethods.Rect>();
+            foreach (var (row, column, lastRow, lastColumn) in UI.Theming.ClearPlace.Blocks(result.Bindings.Select(b => b.Source), sheetName))
+                if (NameSelectionReader.ScreenRect(excel, Com.Block(sheet, row, column, lastRow, lastColumn)) is { } at)
+                    found.Add(at);
+            return found;
+        }
+        catch (Exception ex)
+        {
+            Logger.Info($"Gather: where its cells are isn't known ({ex.GetBaseException().Message})");
+            return null;
+        }
+    }
+
     public static void Run()
     {
         try
@@ -98,6 +120,7 @@ internal static class GatherCommand
                 ? (IReadOnlyList<SinkCellInfo>)ReadSinkTargets(app, worksheet, activeCell, sink, firstSinkOffset)
                 : null;
 
+            ShowLambdaPopupCommand.AboutCells(() => WhereItReads((object)app, (object)worksheet, result, sheetName));
             ShowLambdaPopupCommand.InvokeOnWindowThread(dispatcher =>
             {
                 string? saved = null;

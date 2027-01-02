@@ -247,6 +247,10 @@ public static class ShowLambdaPopupCommand
     }
 
     private static IntPtr _excelHwnd;
+    private static Func<IReadOnlyList<Common.NativeMethods.Rect>?>? _sources;
+
+    /// <summary>Where the cells are that the next window is about, so it can open clear of them. Asked only if it will be used.</summary>
+    internal static void AboutCells(Func<IReadOnlyList<Common.NativeMethods.Rect>?> where) => _sources = where;
 
     /// <summary>
     ///     Before a window opens: the look may follow Windows' light or dark, and may place windows
@@ -256,6 +260,8 @@ public static class ShowLambdaPopupCommand
     {
         Theme.Refresh();
         LookFrame.ActiveCell = null;
+        LookFrame.Sources = _sources?.Invoke();
+        _sources = null;
         if (!Theme.Options.On || Environment.CurrentManagedThreadId != ExcelDnaUtil.MainManagedThreadId)
             return;
         try
