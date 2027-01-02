@@ -561,6 +561,14 @@ internal static partial class FormulaBarCommand
             ReleaseCapture();
         _dragging = false;
         _dragCell = null;
+        if (!_keysAfterDrag)
+            return;
+        _keysAfterDrag = false;
+        Post(o =>
+        {
+            o.FinishPointing();
+            LetKeysGo(true);
+        });
     }
 
     /// <summary>While the button is held outside the cells the sheet scrolls, as Excel's does.</summary>
@@ -576,6 +584,8 @@ internal static partial class FormulaBarCommand
             }
             else if (!FormulaBarMouseHook.PrimaryButtonDown())
             {
+                if (IsMouseWaiting)
+                    return; // the hook is about to hear where
                 EndDrag(); // it came up where no one told us
                 Post(o => o.FinishPointing());
             }

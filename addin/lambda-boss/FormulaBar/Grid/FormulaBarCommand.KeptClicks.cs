@@ -72,6 +72,9 @@ internal static partial class FormulaBarCommand
     /// <summary>Less than the gate's own limit, after which the keys would be played without the click.</summary>
     private const int ClickLostMs = 9000;
 
+    /// <summary>Kept keys wait for the end of the drag going on.</summary>
+    private static bool _keysAfterDrag;
+
     /// <summary>The last press kept, while its button is down and it hasn't had its turn.</summary>
     private static KeptClick? _keptDown;
 
@@ -139,17 +142,23 @@ internal static partial class FormulaBarCommand
         }
         finally
         {
-            // A click that enters the formula is a commit, which lets the keys go itself.
-            Post(_ =>
-            {
-                if (!done)
-                    KeyGate.Drop();
-                else if (!FormulaBarOverlay.CommittingAnyThread)
-                    KeyGate.Release();
-            });
+            if (done && _dragging)
+                _keysAfterDrag = true; // the drag goes on live: what is typed comes after all of it
+            else
+                Post(_ => LetKeysGo(done));
         }
     }
 
+    /// <summary>Window thread. A click that enters the formula is a commit, which lets the keys go itself.</summary>
+    private static void LetKeysGo(bool done)
+    {
+        if (!done)
+            KeyGate.Drop();
+        else if (!FormulaBarOverlay.CommittingAnyThread)
+            KeyGate.Release();
+    }
+
+    /// <summary>A move or the button coming up is still to be read: the pointer's last place isn't known yet.</summary>
     private static bool IsMouseWaiting => (GetQueueStatus(QsMouse) >> 16 & QsMouse) != 0;
 
     private const uint QsMouse = 0x0006; // moves and buttons
@@ -165,7 +174,7 @@ internal static partial class FormulaBarCommand
             return false;
         if (_dragging && click.To != (click.X, click.Y))
             DragTo(click.To.X, click.To.Y);
-        if (click.Released || !FormulaBarMouseHook.PrimaryButtonDown())
+        if (click.Released || (!FormulaBarMouseHook.PrimaryButtonDown() && !IsMouseWaiting))
         {
             EndDrag();
             Post(o => o.FinishPointing());
