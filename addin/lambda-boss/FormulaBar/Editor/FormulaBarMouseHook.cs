@@ -60,15 +60,16 @@ internal static class FormulaBarMouseHook
     private static bool _swallowsRelease;
 
     /// <summary>
-    ///     Whether a press on the sheet made no later than <paramref name="time" /> still waits for this
-    ///     thread. It is then swallowed when it comes. On the same tick of Windows' clock it counts as before.
+    ///     Whether a press on the sheet made before <paramref name="time" /> still waits for this
+    ///     thread. It is then swallowed when it comes. On the same tick of Windows' clock it
+    ///     counts as made after: Enter and then a click is common.
     /// </summary>
     public static bool LosePressBefore(int time)
     {
         foreach (var press in new[] { WmLButtonDown, WmLButtonDblClk })
         {
             if (!PeekMessage(out var m, IntPtr.Zero, (uint)press, (uint)press, PmNoRemove)
-                || m.Time - time > 0
+                || m.Time - time >= 0
                 || FormulaBarNative.ClassOf(m.Hwnd) != FormulaBarNative.SheetGridClass)
                 continue;
             Logger.Info($"FormulaBar/mouse: a click {time - m.Time} ms before the finishing key was still waiting: lost");
