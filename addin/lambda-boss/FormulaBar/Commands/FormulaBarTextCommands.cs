@@ -111,6 +111,7 @@ internal sealed class FormulaBarTextCommands
         overlay.EditSettled += (_, _) => CaptureNames(_generation, _overlay.Source?.Workbook);
         overlay.EditEnded += (_, _) => OnEditEnded();
         overlay.SourceChanged += (_, _) => UpdateFoldings();
+        overlay.OptionsApplied += (_, _) => UpdateMinimap();
         overlay.CommitFilter = FilterCommit;
         overlay.PointingOverride = reference => _occurrences.ReplaceAll(reference);
         UpdateFoldings();
@@ -484,7 +485,9 @@ internal sealed class FormulaBarTextCommands
 
     // ------------------------------------------------------------ minimap (#18)
 
-    private void UpdateMinimap() => _minimap.Update(_overlay.IsEditing || _overlay.IsFloating);
+    private void UpdateMinimap() => _minimap.Update(
+        LambdaBoss.FormulaBar.Options.FormulaBarOptions.IsOn(LambdaBoss.FormulaBar.Options.FormulaBarOptions.Minimap)
+        && (_overlay.IsEditing || _overlay.IsFloating));
 
     // ------------------------------------------------------------ dot chaining (#25, #28)
 

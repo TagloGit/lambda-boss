@@ -143,6 +143,9 @@ internal static class KeyGate
             return Keeper.PutBack(turn, busy);
     }
 
+    /// <summary>No key is kept or on its way. Any thread.</summary>
+    public static bool IsIdle => Keeper.IsIdle;
+
     /// <summary>See <see cref="GateKeeper.LeadTo" />. Excel's thread.</summary>
     public static void LeadTo(IntPtr window)
     {

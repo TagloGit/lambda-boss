@@ -17,6 +17,10 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     private object? _version;
     private TextDocument? _document;
     private bool _colours;
+
+    /// <summary>Off: everything in the editor's own colour.</summary>
+    public bool Enabled { get; set; } = true;
+
     private IReadOnlyList<FormulaSpan> _spans = Array.Empty<FormulaSpan>();
 
     /// <summary>Draws the long lines instead, when set.</summary>
@@ -26,7 +30,7 @@ internal sealed class FormulaColorizer : IVisualLineTransformer
     public IReadOnlyList<FormulaSpan> SpansOf(TextDocument document)
     {
         var version = document.Version;
-        var colours = Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
+        var colours = Enabled && Options.FormulaBarOptions.IsOn(Options.FormulaBarOptions.SyntaxColours);
         if (!ReferenceEquals(document, _document) || version is null || !ReferenceEquals(version, _version) || colours != _colours)
         {
             _document = document;
