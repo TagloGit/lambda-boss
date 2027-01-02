@@ -545,6 +545,45 @@ public class HiddenSheetCheckTests
     public void AnUnknownNameThatIsntCalled_IsATable() => Assert.Null(WhyNot("=ROWS(Sales)"));
 }
 
+public class TableRefsTests
+{
+    private static TableShape Table(string name, string sheet)
+    {
+        var names = new[] { "Item", "Qty", "Unit price", "A]b", "Total" };
+        return new TableShape(name, sheet, 2, 5, 2, names.Length,
+            n => Array.FindIndex(names, c => c.Equals(n, StringComparison.OrdinalIgnoreCase)) is var i and >= 0 ? i + 1 : null);
+    }
+
+    private static string Rewrite(string formula, int row = 3) => TableRefs.Rewrite(formula, row, () => Table("Sales", "Data"),
+        n => n.Equals("Other", StringComparison.OrdinalIgnoreCase) ? Table("Other", "My sheet") : n == "Sales" ? Table("Sales", "Data") : null);
+
+    [Theory]
+    [InlineData("=[@Qty]*[@[Unit price]]", "=Data!$C$3*Data!$D$3")]
+    [InlineData("=SUM([@[Qty]:[Total]])", "=SUM(Data!$C$3:$F$3)")]
+    [InlineData("=SUM([@])", "=SUM(Data!$B$3:$F$3)")]
+    [InlineData("=Sales[@qty]+1", "=Data!$C$3+1")]
+    [InlineData("=Other[@Qty]+1", "='My sheet'!$C$3+1")]
+    [InlineData("=Sales[[#This Row],[Qty]]", "=Data!$C$3")]
+    [InlineData("=SUM(Sales[[#This Row],[Qty]:[Unit price]])", "=SUM(Data!$C$3:$D$3)")]
+    [InlineData("=[@[A']b]]", "=Data!$E$3")]
+    [InlineData("=SUM([Qty])/[@Qty]", "=SUM(Sales[Qty])/Data!$C$3")]
+    [InlineData("=LET(q,[@Qty],q*2)", "=LET(q,Data!$C$3,q*2)")]
+    public void TableReferences_MeanTheSameOutsideTheTable(string formula, string expected) => Assert.Equal(expected, Rewrite(formula));
+
+    [Theory]
+    [InlineData("=SUM(Sales[Qty])")]
+    [InlineData("=LAMBDA([x],[y],IF(ISOMITTED(x),1,x))(2)")]
+    [InlineData("=\"[@Qty]\"")]
+    [InlineData("=[@Missing]")]
+    [InlineData("=Nowhere[@Qty]")]
+    [InlineData("=[Book.xlsx]Sheet1!A1")]
+    [InlineData("=SUM(A1:B2)")]
+    public void EverythingElse_StaysAsItWas(string formula) => Assert.Equal(formula, Rewrite(formula));
+
+    [Fact]
+    public void OutsideTheDataRows_TheOwnRowStaysAnError() => Assert.Equal("=Sales[@Qty]", Rewrite("=Sales[@Qty]", row: 9));
+}
+
 public class UndoConfirmTests
 {
     private static readonly DateTime T0 = new(2027, 1, 1);
